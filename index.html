@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no" />
+    <meta name="theme-color" content="#18373b" />
+    <title>云端航记 · Skyward</title>
+    <link rel="stylesheet" href="./src/style.css" />
+  </head>
+  <body data-mode="home">
+    <canvas id="scene" aria-label="晨曦山谷三维飞行场景"></canvas>
+    <div class="shade"></div>
+    <div id="error" hidden>无法启动 3D 场景，请在支持 WebGL 2 的浏览器中开启硬件加速后重试。</div>
+    <section id="home">
+      <main>
+        <div class="brand"><i></i> SKYWARD <i></i></div>
+        <h1>云端航记</h1>
+        <div class="location"><span data-icon="pin"></span>晨曦山谷<em></em>DAWN VALLEY</div>
+        <div class="actions">
+          <button id="start" class="primary"><span data-icon="plane"></span>开始飞行</button>
+          <button id="journal" class="glass"><span data-icon="book"></span>旅行手记</button>
+        </div>
+      </main>
+      <div class="tools">
+        <button id="help" aria-label="操作说明"><span data-icon="keyboard"></span></button>
+        <button id="fullscreen" aria-label="全屏"><span data-icon="full"></span></button>
+      </div>
+      <div class="homefoot"><span data-icon="aperture"></span>图鉴收录 <b class="count"></b><i></i></div>
+    </section>
+    <section id="flight">
+      <div class="map"><span data-icon="pin"></span>晨曦山谷</div>
+      <div class="tools">
+        <button id="log" aria-label="旅行手记"><span data-icon="book"></span><b class="count"></b></button>
+        <button id="pause" aria-label="暂停"><span data-icon="pause"></span></button>
+      </div>
+      <div class="heading"><span id="bearing"></span><i></i></div>
+      <div class="stats">
+        <div><span data-icon="speed"></span><b id="speed"></b> km/h</div>
+        <div><span data-icon="mountain"></span><b id="alt"></b> m</div>
+      </div>
+      <div id="joystick"><i></i></div>
+      <button id="camera" class="pill"><span data-icon="camera"></span>取景 <kbd>F</kbd></button>
+      <div id="guide"></div>
+      <div id="nav"></div>
+    </section>
+    <section id="photo">
+      <div class="frame"><i></i><i></i><i></i><i></i></div>
+      <div class="reticle"></div>
+      <button id="exitPhoto" class="back"><span data-icon="back"></span>返回飞行</button>
+      <div id="subject"></div>
+      <div class="cameraBar">
+        <button id="minus" aria-label="缩小">−</button><b id="zoom"></b
+        ><button id="plus" aria-label="放大">+</button> <button id="shutter" aria-label="拍摄"></button
+        ><span>拖动取景<br />按空格拍摄</span>
+      </div>
+    </section>
+    <div id="overlay" hidden><article></article></div>
+    <div id="toast" role="status"></div>
+    <div id="flash"></div>
+    <script type="module" src="./src/main.ts"></script>
+  </body>
+</html>
