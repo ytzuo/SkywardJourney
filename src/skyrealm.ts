@@ -330,8 +330,14 @@ export function createSkyRealm(scene: T.Scene, arch: T.MeshStandardMaterial) {
     return { g: jg, base: [jx, jy, jz], sc, ph, bellMat }
   })
 
+  const whalePos = new T.Vector3(155, 258, 202)
+  const jellyPos = new T.Vector3(195, 256, 175)
+
   return {
+    windmillCenter: new T.Vector3(-245, 256, 235),
     portalCenter: new T.Vector3(255, 275, -245),
+    whalePos,
+    jellyPos,
     animate(t: number, dark: number) {
       skyBlades.rotation.z = t * 0.55
       fallUniforms.clock.value = t
@@ -347,6 +353,7 @@ export function createSkyRealm(scene: T.Scene, arch: T.MeshStandardMaterial) {
       const dx = 275 * cos(a),
         dz = -245 * sin(a)
       whale.position.set(wx, 258 + 7.5 * sin(t * 0.34), wz)
+      whalePos.copy(whale.position)
       whale.rotation.set(0.08 * cos(t * 0.34), Math.atan2(-dx, -dz), 0.1 * sin(t * 0.45), 'YXZ')
       fluke.rotation.x = 0.34 * sin(t * 1.55)
 
@@ -361,6 +368,7 @@ export function createSkyRealm(scene: T.Scene, arch: T.MeshStandardMaterial) {
         j.g.scale.set(j.sc * (1 - 0.12 * pulse), j.sc * (1 + 0.16 * pulse), j.sc * (1 - 0.12 * pulse))
         j.bellMat.opacity = 0.56 + 0.28 * dark
       }
+      jellyPos.copy(jellies[1].g.position)
     },
   }
 }

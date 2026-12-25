@@ -19,6 +19,18 @@ export const routes = [
     paint: '极光青',
     colors: [0x156b73, 0x38cbb8],
   },
+  {
+    name: '云上奇谭',
+    ids: ['skymill', 'skyring', 'skywhale', 'skyjelly'],
+    paint: '云端鎏金',
+    colors: [0xc9b48a, 0xfff3d4],
+  },
+  {
+    name: '四境秘境',
+    ids: ['seaarch', 'redarch', 'auroralake', 'spirittree'],
+    paint: '星夜流光',
+    colors: [0x1f3a68, 0x569cf0],
+  },
 ]
 export function remaining(route: (typeof routes)[number], photos: ReadonlyMap<string, unknown>) {
   return route.ids.filter((id) => !photos.has(id))

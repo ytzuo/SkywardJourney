@@ -758,6 +758,88 @@ export function valley(scene: T.Scene) {
     24,
     18,
   )
+  // High-altitude Sky Realm compendium subjects ("云上奇谭")
+  add(
+    'skymill',
+    '云端风车浮岛',
+    '山河志',
+    '借助热气流爬升至 230 米以上的西南云海，寻找流淌着天际瀑布的风车浮岛。',
+    '云端风车在浮岛上缓缓转动，清泉从草甸边缘倾泻而下，在半空化作轻纱云雾。',
+    skyRealm.windmillCenter.x,
+    skyRealm.windmillCenter.y,
+    skyRealm.windmillCenter.z,
+  )
+  add(
+    'skyring',
+    '云上古代石环',
+    '山河志',
+    '爬升至东北方 250 米高空，八根古石柱正托起一座悬浮着青晶的巨型石环门。',
+    '穿行于古老石环之间，青晶方尖碑与黄铜星仪在云海之上悄然流转。',
+    skyRealm.portalCenter.x,
+    skyRealm.portalCenter.y,
+    skyRealm.portalCenter.z,
+  )
+  const skyWhaleItem = add(
+    'skywhale',
+    '云海巨鲸',
+    '万物志',
+    '在 250 米以上的云海缓缓盘旋，寻找深蓝巨鲸摆动尾鳍穿云而过的身影。',
+    '巨大的云鲸在流云间无声巡游，只有敢于乘风高飞的飞行员能与它并肩而行。',
+    skyRealm.whalePos.x,
+    skyRealm.whalePos.y,
+    skyRealm.whalePos.z,
+  )
+  const skyJellyItem = add(
+    'skyjelly',
+    '发光空水母',
+    '万物志',
+    '在两座云端浮岛之间的高空空域，寻找半透明伞盖轻轻脉动的空水母群。',
+    '它们随高空暖风舒张飘荡，黄昏与夜色降临时会在星海间泛起柔和微光。',
+    skyRealm.jellyPos.x,
+    skyRealm.jellyPos.y,
+    skyRealm.jellyPos.z,
+  )
+  // Deep frontier wonders ("四境秘境")
+  add(
+    'seaarch',
+    '琉璃海拱门',
+    '山河志',
+    '从琉璃群岛继续向南飞越水上集市，珊瑚浅海间矗立着可低空穿行的天然巨石拱门。',
+    '海风与潮汐雕琢出宽阔的天然石拱，低空掠穿时可见拱下清澈斑斓的珊瑚礁。',
+    28,
+    22,
+    1145,
+  )
+  add(
+    'redarch',
+    '丹霞天生桥',
+    '山河志',
+    '沿丹霞峡谷越过悬崖飞瀑继续向东，寻找横跨赤壁之上的天然红岩天生桥。',
+    '万载风沙与河谷流水切开百米红岩，留下一道可凌空穿行的壮丽天生石拱。',
+    1235,
+    96,
+    gorge(1235),
+  )
+  add(
+    'auroralake',
+    '极光冰湖村',
+    '山河志',
+    '从霜冠雪山翻越第一道雪脊向北深入，冰瀑与暖光灯标环抱的冰湖岸边藏着几座木屋。',
+    '越过寒风呼啸的雪脊豁然见湖，屋檐暖灯与夜空极光在静谧冰面上交相辉映。',
+    -22,
+    18,
+    -1345,
+  )
+  add(
+    'spirittree',
+    '杉海树灵古树',
+    '万物志',
+    '在杉海森林深处的萤火大湖北岸，寻找挂满暖灯的巨冠古树与朱红鸟居神社。',
+    '苍劲树冠守护着隐秘的湖畔船屋与苔藓鸟居，入夜时风灯与萤火一同点亮林间。',
+    -1370,
+    26,
+    -114,
+  )
   function cloudMist(pos: T.Vector3) {
     const a = cloudsLow.rotation.y
     const ca = cos(a),
@@ -791,6 +873,8 @@ export function valley(scene: T.Scene) {
       animateWavers(wavers, t, planePos)
       tramwayItem.point.copy(frontierAnchors.tramway)
       dolphinsItem.point.copy(frontierAnchors.dolphins)
+      skyWhaleItem.point.copy(skyRealm.whalePos)
+      skyJellyItem.point.copy(skyRealm.jellyPos)
       beam.visible = dark > 0.04
       beam.rotation.y = t * 0.67
       beam.material.opacity = 0.15 * dark
