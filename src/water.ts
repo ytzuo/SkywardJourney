@@ -1,0 +1,201 @@
+import * as T from 'three'
+import { Reflector } from 'three/addons/objects/Reflector.js'
+import { extent } from './frontier'
+
+// PlaneGeometry uses the same triangle diagonal as the terrain. Keep the last
+// shoreline row intact and add a separate outer row for the open ocean.
+function waterGeometry(heights: Float32Array) {
+  const cells = extent / 5,
+    stride = cells + 1
+  const lake = new T.PlaneGeometry(2 * extent, 2 * extent + 10, cells, cells + 1)
+  lake.translate(0, -5, 0)
+  const vertices = lake.attributes.position
+  const depth = new Float32Array(vertices.count)
+  for (let i = 0; i < heights.length; i++) depth[i] = -heights[i]
+  for (let i = heights.length; i < vertices.count; i++) {
+    vertices.setY(i, -4300)
+    depth[i] = depth[i - stride]
+  }
+  lake.setAttribute('depthBelow', new T.BufferAttribute(depth, 1))
+  const indices = lake.index!.array
+  const wet: number[] = []
+  const patches = new Map<number, T.Box3>()
+  const point = new T.Vector3()
+  for (let i = 0; i < indices.length; i += 3) {
+    const a = indices[i],
+      b = indices[i + 1],
+      c = indices[i + 2]
+    if (Math.max(depth[a], depth[b], depth[c]) <= 0) continue
+    wet.push(a, b, c)
+    const key = Math.floor(a / stride / 16) * stride + Math.floor((a % stride) / 16)
+    let patch = patches.get(key)
+    if (!patch) {
+      patch = new T.Box3()
+      patches.set(key, patch)
+    }
+    for (let j = i; j < i + 3; j++) {
+      const n = indices[j]
+      patch.expandByPoint(point.set(vertices.getX(n), 0, -vertices.getY(n)))
+    }
+  }
+  lake.setIndex(wet)
+  lake.deleteAttribute('normal')
+  lake.deleteAttribute('uv')
+  return { lake, patches: [...patches.values()] }
+}
+
+const vertexShader = `
+  attribute float depthBelow;
+  uniform mat4 textureMatrix;
+  varying float depth;
+  varying vec3 world;
+  varying vec4 mirror;
+  void main(){
+    depth=depthBelow;
+    world=(modelMatrix*vec4(position,1.)).xyz;
+    mirror=textureMatrix*vec4(position,1.);
+    gl_Position=projectionMatrix*viewMatrix*vec4(world,1.);
+  }`
+
+const fragmentShader = `
+  uniform sampler2D tDiffuse;
+  uniform float clock,daylight,sunset,rain,cloud,fogDensity;
+  uniform vec3 sunDir,haze;
+  uniform vec4 wakes[BOAT_COUNT];
+  varying float depth;
+  varying vec3 world;
+  varying vec4 mirror;
+
+  // Slope of four travelling waves. Filter out the short waves in the distance.
+  vec2 wave(vec2 p, vec2 k, float speed){
+    float phase=dot(p,k)+clock*speed;
+    return k*cos(phase)*(1.-smoothstep(.65,2.9,fwidth(phase)));
+  }
+  float rings(vec2 p){
+    vec2 tile=floor(p);
+    vec3 hash=fract(tile.xyx*vec3(.1031,.103,.0973));
+    hash+=dot(hash,hash.yzx+33.33);
+    vec3 random=fract((hash.xxy+hash.yzz)*hash.zyx);
+    float age=fract(clock*1.45+random.z);
+    float r=length(fract(p)-.5-(random.xy-.5)*.3);
+    return (1.-smoothstep(.008,.037,abs(r-age*.34)))*(1.-age)*smoothstep(0.,.1,age);
+  }
+  float foamTrail(vec2 p, vec4 ship, float size, float chop){
+    vec2 delta=(p-ship.xy)/size;
+    float aft=-dot(delta,ship.zw);
+    float across=abs(dot(delta,vec2(-ship.w,ship.z)));
+    float edge=abs(across-.4-.23*aft+.13*chop);
+    float crest=1.-smoothstep(.018,.19,edge);
+    float bubbles=(1.-smoothstep(.08,.64,across))*(.52+.28*sin(12.*aft+clock*4.+chop));
+    return (crest+bubbles)*smoothstep(-.85,.35,aft)*(1.-smoothstep(.65,3.6,aft));
+  }
+  void main(){
+    vec2 p=world.xz;
+    vec3 ray=world-cameraPosition;
+    float dist=length(ray);
+    vec3 view=ray/dist;
+    float sea=smoothstep(740.,920.,p.y);
+    float ice=smoothstep(1180.,1290.,-p.y)*(1.-smoothstep(125.,236.,abs(p.x)));
+    float river=smoothstep(760.,860.,p.x);
+    float shelter=smoothstep(790.,1050.,-p.x);
+    float wind=(.72+.45*sea+.35*river+.55*rain-.26*shelter)*(1.-.55*ice);
+    vec2 flow=p-vec2(river*clock*2.,0.);
+    flow+=vec2(sin(p.y*.16+clock*.34)+sin(p.x*.087),cos(p.x*.22-clock*.29)+sin(p.y*.13));
+    flow+=2.8*vec2(cos(p.y*.041+p.x*.083),sin(p.x*.063-p.y*.073));
+    vec2 slope=wave(flow,vec2(.18,.43),1.27)*.085+
+      wave(flow,vec2(-.57,.31),1.71)*.051+
+      wave(flow,vec2(.75,1.48),-2.24)*.019+
+      wave(flow,vec2(-1.12,2.68),3.35)*.008;
+    float chop=sin(dot(flow,vec2(.41,.29))+clock*1.7)+.55*sin(dot(flow,vec2(-.68,.95))-clock*2.);
+    slope*=wind*(.79+.2*chop);
+    float drops=0.;
+    if(rain>.01 && dist<145.){
+      drops=rain*(rings(p*.84)+rings(p*1.18+23.))*(1.-smoothstep(36.,145.,dist));
+      slope+=drops*vec2(.09,-.08);
+    }
+    vec3 normal=normalize(vec3(slope.x,1.,slope.y));
+    float facing=clamp(dot(normal,-view),0.,1.);
+    float fresnel=pow(1.-facing,3.);
+    float shallows=exp(-max(0.,depth)*.43);
+    vec3 deep=mix(vec3(.035,.39,.49),vec3(.018,.33,.58),sea);
+    deep=mix(deep,vec3(.14,.56,.71),ice);
+    deep=mix(deep,vec3(.04,.29,.30),shelter);
+    vec3 shelf=mix(vec3(.41,.81,.68),vec3(.18,.94,.82),sea);
+    shelf=mix(shelf,vec3(.65,.91,.97),ice);
+    float banks=sin(p.x*.059+p.y*.034)+.55*sin(p.x*.038-p.y*.076);
+    vec3 col=mix(deep,shelf,clamp(shallows+.07*banks+.08,0.,1.));
+    // Narrow caustics on sandbars, fading at the deep edge.
+    vec2 caustic=p*.83+slope*2.8;
+    float net=sin(caustic.x+sin(caustic.y*1.2+clock*.42))+sin(caustic.y-.38*clock);
+    col+=vec3(.19,.19,.11)*(1.-smoothstep(.0,.19,abs(net)))*shallows*(1.-smoothstep(55.,180.,dist));
+    col+=.015*chop+.31*slope.y;
+    col*=mix(vec3(.17,.28,.46),vec3(1.),daylight)*(1.-.35*cloud);
+    vec2 uv=mirror.xy/mirror.w;
+    vec2 distortion=vec2(slope.x*.18,slope.y*.34)*(1.-.48*facing);
+    vec3 reflected=sRGBTransferOETF(texture2D(tDiffuse,clamp(uv+distortion,.002,.998))).rgb;
+    float reflectivity=clamp(.235+.55*fresnel+.14*shelter+.115*ice-.095*sea+.16*sunset,0.,.84);
+    col=mix(col,reflected,reflectivity*(1.-shallows*.5));
+    float sun=max(0.,dot(reflect(view,normal),sunDir));
+    vec3 glow=mix(vec3(.49,.73,1.),mix(vec3(1.,.88,.57),vec3(1.,.52,.22),sunset),daylight);
+    col+=glow*(1.-.98*cloud)*(.33*pow(sun,54.)+.88*pow(sun,940.));
+    // A broken wash line moves over the sand rather than tracing a solid outline.
+    float band=depth-.47-.22*sin(clock*1.75+banks*4.)-.13*chop;
+    float foam=(1.-smoothstep(.04,.31+fwidth(depth),abs(band)))*(.48+.19*chop);
+    foam+=.32*(1.-smoothstep(.0,.16,abs(band-.62)))*smoothstep(.1,1.3,chop);
+    for(int i=0;i<BOAT_COUNT;i++)foam+=foamTrail(p,wakes[i],i==0?16.:6.4,chop);
+    vec3 white=mix(vec3(.18,.32,.49),vec3(.92,1.,.95),daylight)*(1.-.28*cloud);
+    col=mix(col,white,clamp(foam+.41*drops,0.,.88));
+    float fog=1.-exp(-pow(dist*fogDensity,2.));
+    gl_FragColor=vec4(mix(col,haze,fog),1.);
+  }`
+
+// Reuse the drawing-buffer dimensions, including portrait screens and DPR.
+export function reflectionSize(size: T.Vector2) {
+  const scale = Math.min(0.5, 720 / Math.max(size.x, size.y))
+  return size.multiplyScalar(scale).round().clampScalar(1, 720)
+}
+
+export function createWater(heights: Float32Array, sky: Record<string, T.IUniform>, boats: T.Object3D[]) {
+  const { lake, patches } = waterGeometry(heights)
+  const surface = new Reflector(lake, {
+    textureWidth: 640,
+    textureHeight: 400,
+    multisample: 0,
+    shader: {
+      name: 'Skyward water',
+      uniforms: { tDiffuse: { value: null }, color: { value: null }, textureMatrix: { value: null } },
+      vertexShader,
+      fragmentShader,
+    },
+  })
+  const wakes = boats.map(() => new T.Vector4())
+  const shader = surface.material as T.ShaderMaterial
+  shader.defines.BOAT_COUNT = boats.length
+  const clock = { value: 0 }
+  Object.assign(shader.uniforms, sky, { clock, wakes: { value: wakes } })
+  surface.rotation.x = -Math.PI / 2
+  surface.name = 'water'
+  const render = surface.onBeforeRender
+  const target = surface.getRenderTarget()
+  const size = new T.Vector2()
+  const frustum = new T.Frustum(),
+    clip = new T.Matrix4()
+  surface.onBeforeRender = function (renderer, scene, camera, geometry, material, group) {
+    // The water mesh spans the map. Skip its extra scene pass if no wet
+    // patch is in view, including upward-looking photos and tight zooms.
+    frustum.setFromProjectionMatrix(clip.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse))
+    if (!patches.some((patch) => frustum.intersectsBox(patch))) return
+    renderer.getDrawingBufferSize(size)
+    reflectionSize(size)
+    target.setSize(size.x, size.y)
+    if (!renderer.extensions.has('EXT_color_buffer_float')) target.texture.type = T.UnsignedByteType
+    render.call(this, renderer, scene, camera, geometry, material, group)
+  }
+  function update(t: number) {
+    clock.value = t
+    boats.forEach(({ position, rotation }, i) => {
+      wakes[i].set(position.x, position.z, Math.cos(rotation.y), -Math.sin(rotation.y))
+    })
+  }
+  return { surface, update }
+}
