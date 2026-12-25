@@ -256,13 +256,15 @@ export function createFlightTrails(scene: T.Scene) {
 export type ThermalSite = { x: number; yMin: number; yMax: number; z: number; radius: number }
 
 export const thermalSites: ThermalSite[] = [
-  { x: 188, yMin: 56, yMax: 175, z: 58, radius: 34 }, // Mill ridge / Golden Eagle updraft
-  { x: 472, yMin: 82, yMax: 205, z: 48, radius: 36 }, // Starfall Observatory climb assist
-  { x: -178, yMin: 58, yMax: 180, z: -48, radius: 34 }, // West Balloon breeze
-  { x: 72, yMin: 36, yMax: 158, z: 392, radius: 34 }, // South Manta bay thermal
-  { x: 1185, yMin: 48, yMax: 185, z: 18, radius: 38 }, // Danxia Canyon warm current
-  { x: 122, yMin: 95, yMax: 208, z: -1085, radius: 38 }, // Frost Peaks ridge lift
-  { x: -1120, yMin: 52, yMax: 175, z: -26, radius: 38 }, // Cedar Forest clearing lift
+  { x: 188, yMin: 56, yMax: 245, z: 58, radius: 36 }, // Mill ridge / Golden Eagle updraft
+  { x: 472, yMin: 82, yMax: 248, z: 48, radius: 36 }, // Starfall Observatory climb assist
+  { x: -178, yMin: 58, yMax: 235, z: -48, radius: 34 }, // West Balloon breeze
+  { x: -232, yMin: 88, yMax: 268, z: 222, radius: 42 }, // Sky Windmill Isle thermal elevator!
+  { x: 238, yMin: 95, yMax: 274, z: -228, radius: 42 }, // Ancient Cloud Ring thermal elevator!
+  { x: 72, yMin: 36, yMax: 165, z: 392, radius: 34 }, // South Manta bay thermal
+  { x: 1185, yMin: 48, yMax: 195, z: 18, radius: 38 }, // Danxia Canyon warm current
+  { x: 122, yMin: 95, yMax: 220, z: -1085, radius: 38 }, // Frost Peaks ridge lift
+  { x: -1120, yMin: 52, yMax: 185, z: -26, radius: 38 }, // Cedar Forest clearing lift
 ]
 
 export function createThermals(scene: T.Scene) {
@@ -413,9 +415,11 @@ export function createThermals(scene: T.Scene) {
   groupRoot.add(ribbons, motes)
   scene.add(groupRoot)
 
-  function updraft(x: number, y: number, z: number) {
-    let best = 0
-    for (const t of thermalSites) {
+  function thermalAt(x: number, y: number, z: number) {
+    let best = 0,
+      index = -1
+    for (let i = 0; i < thermalSites.length; i++) {
+      const t = thermalSites[i]
       if (y < t.yMin - 12 || y > t.yMax + 8) continue
       const d = hypot(x - t.x, z - t.z)
       if (d >= t.radius) continue
@@ -423,13 +427,18 @@ export function createThermals(scene: T.Scene) {
       const vertical =
         T.MathUtils.smoothstep(y, t.yMin - 12, t.yMin + 14) *
         (1 - T.MathUtils.smoothstep(y, t.yMax - 18, t.yMax + 8))
-      best = max(best, radial * vertical)
+      const val = radial * vertical
+      if (val > best) {
+        best = val
+        index = i
+      }
     }
-    return best
+    return { strength: best, index }
   }
 
   return {
-    updraft,
+    updraft: (x: number, y: number, z: number) => thermalAt(x, y, z).strength,
+    thermalAt,
     animate(t: number, daylight: number, visible = true) {
       groupRoot.visible = visible
       uniforms.clock.value = t

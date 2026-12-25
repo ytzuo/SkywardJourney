@@ -19,6 +19,7 @@ import { addPalmTree, snowPineModel, valleyTreeModels } from './trees'
 import { addPerson, addWaver, animateWavers, createWalker, type Waver } from './people'
 import { createThermals } from './effects'
 import { createPhenomena } from './phenomena'
+import { createSkyRealm } from './skyrealm'
 
 export type Subject = {
   id: string
@@ -307,7 +308,8 @@ export function valley(scene: T.Scene) {
     const r = 215 + (i % 3) * 105
     const x = r * sin(a),
       z = r * cos(a),
-      y = 178 + (i % 4) * 24
+      // Keep the low cloud deck gracefully beneath the y=242..250 floating islands
+      y = 158 + (i % 4) * 14
     lowCloudCenters.push([x, y + 6, z])
     for (let j = -2; j <= 2; j++) {
       const s = (3 - abs(j)) * 7.5
@@ -627,6 +629,7 @@ export function valley(scene: T.Scene) {
 
   const temple = buildPagoda(fixed, scene, ground, wavers)
   const phenomena = createPhenomena(scene, temple.position.y)
+  const skyRealm = createSkyRealm(scene, arch)
   add(
     'pagoda',
     '松月四重塔',
@@ -776,12 +779,15 @@ export function valley(scene: T.Scene) {
     options: weather.options,
     terrain,
     updraft: thermals.updraft,
+    thermalAt: thermals.thermalAt,
     cloudMist,
+    phenomena: phenomena.state,
     animate(t: number, camera: T.Camera, planePos?: T.Vector3) {
       const { dark, rain, cloud, mist, step } = weather.update(t, camera)
       wildlife(t, camera.position, dark, rain, planePos)
       thermals.animate(t, 1 - dark, !!planePos)
-      phenomena.update(t, 1 - dark, cloud, rain, mist, weather.options.forecast)
+      phenomena.update(t, 1 - dark, cloud, rain, mist, weather.options.forecast, camera.position.z)
+      skyRealm.animate(t, dark)
       animateWavers(wavers, t, planePos)
       tramwayItem.point.copy(frontierAnchors.tramway)
       dolphinsItem.point.copy(frontierAnchors.dolphins)

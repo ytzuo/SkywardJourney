@@ -106,6 +106,7 @@ function createRainbow(scene: T.Scene) {
     const vis = presence * smoothstep(daylight, 0.22, 0.58)
     arc.visible = vis > 0.01
     uniforms.strength.value = vis
+    return vis
   }
 }
 
@@ -177,8 +178,9 @@ function createMeteors(scene: T.Scene) {
     const nightClear = (1 - smoothstep(daylight, 0.04, 0.28)) * (1 - smoothstep(cloud, 0.25, 0.72))
     if (nightClear <= 0.01) {
       for (const m of meteors) m.g.visible = false
-      return
+      return 0
     }
+    let active = 0
     for (const m of meteors) {
       const local = ((t + m.spec.offset) % m.spec.period + m.spec.period) % m.spec.period
       if (local > m.spec.dur) {
@@ -192,7 +194,9 @@ function createMeteors(scene: T.Scene) {
       const tailLen = 68 + 82 * sin(u * Math.PI)
       m.tail.scale.set(1, 1, tailLen)
       m.uniforms.opacity.value = fade * nightClear
+      active = max(active, fade * nightClear)
     }
+    return active
   }
 }
 
@@ -232,7 +236,7 @@ function createSkyLanterns(scene: T.Scene, pagodaY: number) {
   return (t: number, daylight: number, rain: number) => {
     const vis = (1 - smoothstep(daylight, 0.08, 0.42)) * (1 - smoothstep(rain, 0.25, 0.72))
     body.visible = halo.visible = vis > 0.02
-    if (!body.visible) return
+    if (!body.visible) return 0
     mat.opacity = 0.92 * vis
     haloMat.opacity = 0.24 * vis
     for (let i = 0; i < count; i++) {
@@ -255,6 +259,7 @@ function createSkyLanterns(scene: T.Scene, pagodaY: number) {
     }
     body.instanceMatrix.needsUpdate = true
     halo.instanceMatrix.needsUpdate = true
+    return vis
   }
 }
 
@@ -262,11 +267,14 @@ export function createPhenomena(scene: T.Scene, pagodaY: number) {
   const rainbow = createRainbow(scene)
   const meteors = createMeteors(scene)
   const lanterns = createSkyLanterns(scene, pagodaY)
+  const state = { rainbow: 0, meteors: 0, lanterns: 0, aurora: 0 }
   return {
-    update(t: number, daylight: number, cloud: number, rain: number, mist: number, forecast: number) {
-      rainbow(t, daylight, rain, mist, forecast)
-      meteors(t, daylight, cloud)
-      lanterns(t, daylight, rain)
+    state,
+    update(t: number, daylight: number, cloud: number, rain: number, mist: number, forecast: number, camZ = 0) {
+      state.rainbow = rainbow(t, daylight, rain, mist, forecast)
+      state.meteors = meteors(t, daylight, cloud)
+      state.lanterns = lanterns(t, daylight, rain)
+      state.aurora = smoothstep(-camZ, 870, 1280) * (1 - cloud) * (1 - daylight)
     },
   }
 }
