@@ -8,7 +8,8 @@ import { biplane } from './plane'
 import { valley, surfaceHeight, clamp, type Subject, clearance } from './world'
 import { Flight, cruise } from './flight'
 import { createFlightTrails } from './effects'
-import { flightStamps, StampTracker } from './stamps'
+import { flightStamps, smokeStyles, StampTracker, type SmokeStyleId } from './stamps'
+import { nearbyUndiscovered, pilotPassport, ratePhoto, recommendNext, type PhotoRating } from './progression'
 
 const sound = new FlightSound()
 const el = (id: string) => document.getElementById(id)!
@@ -58,6 +59,7 @@ let lookX = 0,
   lookY = 0,
   zoom = 1,
   subject: Subject | undefined,
+  focusRating: PhotoRating | undefined,
   goal: Subject | undefined
 const keys = new Set<string>(),
   stick = { x: 0, y: 0 }
@@ -71,15 +73,23 @@ function toast(msg: string) {
   clearTimeout(notice)
   notice = window.setTimeout(() => (el('toast').textContent = ''), 2500)
 }
-type RecordCard = { src: string; date: string }
+type RecordCard = { src: string; date: string; stars?: 1 | 2 | 3; score?: number; tags?: string[] }
 type Postcard = { id: string; src: string; date: string; place: string; mood: string }
 const photos = new Map<string, RecordCard>()
 const storageKey = (s: Subject) => 'skyward.v1.' + s.id
 for (const s of world.items) {
   try {
     const card = JSON.parse(localStorage.getItem(storageKey(s)) || 'null')
-    if (card?.src?.startsWith('data:image/jpeg;base64,') && typeof card.date === 'string')
-      photos.set(s.id, card)
+    if (card?.src?.startsWith('data:image/jpeg;base64,') && typeof card.date === 'string') {
+      const stars = card.stars === 3 || card.stars === 2 || card.stars === 1 ? card.stars : 1
+      photos.set(s.id, {
+        src: card.src,
+        date: card.date,
+        stars,
+        score: typeof card.score === 'number' ? card.score : undefined,
+        tags: Array.isArray(card.tags) ? card.tags.filter((x: unknown): x is string => typeof x === 'string') : [],
+      })
+    }
   } catch {
     /* private browsing or corrupted entry */
   }
@@ -118,17 +128,55 @@ try {
 } catch {
   /* storage unavailable */
 }
+const smokeStyleKey = 'skyward.v1.smokeStyle'
+let smokeStyle: SmokeStyleId = 'classic'
+try {
+  const saved = localStorage.getItem(smokeStyleKey)
+  const found = smokeStyles.find((s) => s.id === saved && stamps.size >= s.needStamps)
+  if (found) {
+    smokeStyle = found.id
+    trails.setSmokeStyle(found.shaderIndex)
+  }
+} catch {
+  /* storage unavailable */
+}
+function equipSmokeStyle(id: SmokeStyleId) {
+  const def = smokeStyles.find((s) => s.id === id)
+  if (!def || stamps.size < def.needStamps) return
+  smokeStyle = def.id
+  trails.setSmokeStyle(def.shaderIndex)
+  try {
+    localStorage.setItem(smokeStyleKey, smokeStyle)
+  } catch {
+    /* storage unavailable */
+  }
+}
+function goldStarCount() {
+  let n = 0
+  for (const c of photos.values()) if (c.stars === 3) n++
+  return n
+}
+function starText(n = 1) {
+  return '★'.repeat(n) + '☆'.repeat(3 - n)
+}
 function awardStamp(id: string) {
   if (stamps.has(id)) return false
   const def = flightStamps.find((s) => s.id === id)
   if (!def) return false
+  const before = stamps.size
   stamps.set(id, new Date().toLocaleDateString('zh-CN'))
   try {
     localStorage.setItem(stampKey, JSON.stringify(Object.fromEntries(stamps)))
   } catch {
     /* storage unavailable */
   }
-  toast('✦ 解锁飞行邮票 · ' + def.name)
+  const newlyUnlockedSmoke = smokeStyles.find((s) => s.needStamps > before && s.needStamps <= stamps.size)
+  counts()
+  toast(
+    '✦ 解锁飞行邮票 · ' +
+      def.name +
+      (newlyUnlockedSmoke ? '（解锁拉烟：' + newlyUnlockedSmoke.name + '）' : ''),
+  )
   return true
 }
 const paintKey = 'skyward.v1.paint'
@@ -148,6 +196,23 @@ function counts() {
   document
     .querySelectorAll('.count')
     .forEach((n) => (n.textContent = photos.size + ' / ' + world.items.length))
+  const foot = document.querySelector('.homefoot')
+  if (foot) {
+    const pass = pilotPassport(photos.size, world.items.length, goldStarCount(), stamps.size, flightStamps.length)
+    foot.innerHTML =
+      icon('aperture') +
+      '图鉴 <b class="count">' +
+      photos.size +
+      ' / ' +
+      world.items.length +
+      '</b>　·　邮票 <b>' +
+      stamps.size +
+      ' / ' +
+      flightStamps.length +
+      '</b>　·　<b>' +
+      pass.title +
+      '</b><i></i>'
+  }
 }
 counts()
 let flightFov = 56
@@ -226,7 +291,8 @@ function draw() {
 const raycaster = new T.Raycaster()
 function focus() {
   let best: Subject | undefined,
-    score = 1
+    score = 1,
+    bestDist = 999
   for (const item of world.items) {
     const delta = item.point.clone().sub(cam.position),
       distance = delta.length()
@@ -238,7 +304,7 @@ function focus() {
       Math.abs(ndc.x) > 0.76 ||
       d > 0.365 ||
       d >= score ||
-      distance > 330 * Math.sqrt(zoom)
+      distance > 360 * Math.sqrt(zoom)
     )
       continue
     raycaster.set(cam.position, delta.normalize())
@@ -246,12 +312,35 @@ function focus() {
     if (raycaster.intersectObject(world.terrain).length) continue
     best = item
     score = d
+    bestDist = distance
   }
   subject = best
-  el('subject').textContent = best
-    ? (photos.has(best.id) ? '已收录 · ' : '发现 · ') + best.name
+  if (best) {
+    const { period, forecast } = world.options
+    const { daylight, rain } = conditions(time, period, forecast)
+    focusRating = ratePhoto({
+      centerError: score,
+      distance: bestDist,
+      zoom,
+      daylight,
+      rain,
+      phenomena: world.phenomena,
+      orbitPhoto,
+      filterIdx: photoFilterIdx,
+    })
+  } else {
+    focusRating = undefined
+  }
+  el('subject').textContent = best && focusRating
+    ? (photos.has(best.id) ? '已收录 · ' : '发现 · ') +
+      best.name +
+      '　' +
+      '★'.repeat(focusRating.stars) +
+      ' ' +
+      focusRating.tip
     : '自由随拍 · 明信片'
   el('subject').classList.toggle('locked', !!best)
+  el('subject').classList.toggle('gold', focusRating?.stars === 3)
   el('photo').classList.toggle('locked', !!best)
   el('zoom').textContent = zoom.toFixed(1) + '×'
 }
@@ -327,7 +416,7 @@ function restoreCruise() {
 }
 on('cruise', restoreCruise)
 function hud() {
-  el('region').textContent = region(flight.pos.x, flight.pos.z)
+  el('region').textContent = flight.pos.y >= 220 ? '云上仙境' : region(flight.pos.x, flight.pos.z)
   const deg = ((Math.round((-flight.yaw * 180) / Math.PI) % 360) + 360) % 360
   el('bearing').textContent =
     ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'][Math.round(deg / 45) % 8] +
@@ -355,7 +444,12 @@ function hud() {
       Math.round(v.length()) +
       ' m  ' +
       (v.y > 20 ? '偏上' : v.y < -20 ? '偏下' : '')
-  } else el('nav').textContent = ''
+  } else {
+    const near = nearbyUndiscovered(flight.pos, flight.yaw, world.items, photos)
+    el('nav').textContent = near
+      ? '✦ ' + near.dirLabel + ' ' + near.dist + 'm 发现未收录奇观 · ' + near.item.name + '（按 F 取景）'
+      : ''
+  }
 }
 function tick(now: number) {
   frame = 0
@@ -459,10 +553,26 @@ function save() {
     const ctx2d = image.getContext('2d')!
     ctx2d.filter = filterCss
     ctx2d.drawImage(canvas, (canvas.width - sw) / 2, (canvas.height - sh) / 2, sw, sh, 0, 0, 800, 500)
-    const card = { src: image.toDataURL('image/jpeg', 0.82), date: today }
-    const update = photos.has(subject.id)
+    const rating = focusRating ?? { stars: 1 as const, score: 50, label: '收录定格', tags: [], tip: '' }
+    const prevCard = photos.get(subject.id)
+    const bestStars = Math.max(prevCard?.stars ?? 0, rating.stars) as 1 | 2 | 3
+    const card: RecordCard = {
+      src: image.toDataURL('image/jpeg', 0.82),
+      date: today,
+      stars: bestStars,
+      score: Math.max(prevCard?.score ?? 0, rating.score),
+      tags: rating.tags.length ? rating.tags : prevCard?.tags ?? [],
+    }
+    const update = !!prevCard
+    const upgraded = update && rating.stars > (prevCard.stars ?? 1)
     photos.set(subject.id, card)
-    let message = subject.name + (update ? ' · 已更新照片' : ' · 已收录到旅行手记')
+    let message =
+      subject.name +
+      ' · ' +
+      '★'.repeat(rating.stars) +
+      ' ' +
+      rating.label +
+      (upgraded ? '（评级提升！）' : update ? '（已更新照片）' : '')
     const completed = routes.find((r) => r.ids.includes(subject!.id) && !remaining(r, photos).length)
     if (!update && completed) message = completed.name + '完成 · 解锁' + completed.paint + '涂装'
     try {
@@ -476,6 +586,7 @@ function save() {
     el('flash').className = 'on'
     setTimeout(() => (el('flash').className = ''), 350)
     toast(message)
+    if (rating.stars === 3) awardStamp('gold_shot')
     checkPhenomenaStamp()
     focus()
     return
@@ -757,10 +868,32 @@ function paintButton(i: number) {
 }
 let filter = '全部'
 function book() {
+  const pos = mode === 'home' ? new Flight().pos : flight.pos
+  const golds = goldStarCount()
+  const pass = pilotPassport(photos.size, world.items.length, golds, stamps.size, flightStamps.length)
+  const rec = recommendNext(pos, world.items, photos)
+  const passportHtml = `<div class="passport">
+    <div class="passportMain">
+      <div class="rankBadge">Lv.${pass.level} ${pass.title}</div>
+      <div class="passportMeta">
+        <span>图鉴 <b>${photos.size}/${world.items.length}</b></span>
+        <span>★★★ <b>${golds}/${world.items.length}</b></span>
+        <span>邮票 <b>${stamps.size}/${flightStamps.length}</b></span>
+        <span class="pct">${pass.pct}%${pass.nextTitle ? ' · 距' + pass.nextTitle + '还差 ' + pass.nextNeed + '%' : ' · 已达最高头衔'}</span>
+      </div>
+      <div class="progressTrack"><i style="width:${pass.pct}%"></i></div>
+    </div>
+    ${
+      rec
+        ? `<button id="recommendBtn" class="recommendBtn" title="${rec.item.hint}">✦ 推荐下一站：<b>${rec.item.name}</b><small>${rec.reason === 'new' ? '未收录' : '冲三星'} · ${Math.round(rec.dist)}m</small></button>`
+        : '<div class="recommendDone">✦ 全图鉴三星制霸</div>'
+    }
+  </div>`
   dialog(
     'journal',
     '旅行手记　<small>' + photos.size + ' / ' + world.items.length + '</small>',
-    '<div class="filters">' +
+    passportHtml +
+      '<div class="filters">' +
       ['全部', '山河志', '万物志', '已收录', '明信片', '飞行邮票', '航图与任务']
         .map(
           (k) =>
@@ -778,6 +911,18 @@ function book() {
       '</div><div class="grid"></div>',
     true,
   )
+  if (rec) {
+    on('recommendBtn', () => {
+      goal = rec.item
+      const sector = district(rec.item.point.x, rec.item.point.z)
+      dismiss()
+      if (mode === 'home') start(sector)
+      else {
+        hud()
+        toast('已导航至推荐下一站 · ' + rec.item.name)
+      }
+    })
+  }
   article.querySelectorAll<HTMLButtonElement>('[data-filter]').forEach(
     (b) =>
       (b.onclick = () => {
@@ -788,11 +933,21 @@ function book() {
   if (filter === '航图与任务') return missions()
   const grid = article.querySelector('.grid')!
   if (filter === '飞行邮票') {
-    grid.className = 'stampGrid'
-    grid.innerHTML = flightStamps
-      .map((s) => {
-        const earned = stamps.get(s.id)
-        return `<div class="stampCard ${earned ? '' : 'locked'}">
+    grid.className = 'stampWrap'
+    const smokeBar = `<div class="smokeRewards"><strong>邮票奖励 · 翼尖拉烟特效 <small>（飞行中按 R 开启）</small></strong><div class="smokePills">${smokeStyles
+      .map((st) => {
+        const unlocked = stamps.size >= st.needStamps
+        const active = smokeStyle === st.id
+        return `<button data-smoke-style="${st.id}" ${unlocked ? '' : 'disabled'} class="${active ? 'chosen' : ''} ${unlocked ? '' : 'locked'}"><i style="background:${st.swatch}"></i>${st.name}${unlocked ? (active ? ' · 使用中' : '') : '（需 ' + st.needStamps + ' 枚）'}</button>`
+      })
+      .join('')}</div></div>`
+    grid.innerHTML =
+      smokeBar +
+      '<div class="stampGrid">' +
+      flightStamps
+        .map((s) => {
+          const earned = stamps.get(s.id)
+          return `<div class="stampCard ${earned ? '' : 'locked'}">
           <div class="stampSeal" style="color:${earned ? s.color : '#9c8b6e'}">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="${s.glyph}"/></svg>
           </div>
@@ -802,8 +957,16 @@ function book() {
             <p>${s.hint}</p>
           </div>
         </div>`
-      })
-      .join('')
+        })
+        .join('') +
+      '</div>'
+    grid.querySelectorAll<HTMLButtonElement>('[data-smoke-style]').forEach((b) => {
+      b.onclick = () => {
+        equipSmokeStyle(b.dataset.smokeStyle as SmokeStyleId)
+        toast('已装备翼尖拉烟 · ' + smokeStyles.find((x) => x.id === smokeStyle)!.name)
+        book()
+      }
+    })
     return
   }
   if (filter === '明信片') {
@@ -828,12 +991,19 @@ function book() {
       const img = new Image()
       img.src = card.src
       b.append(img)
+      if (card.stars === 3) b.classList.add('goldCard')
     } else
       b.innerHTML =
         '<span class="placeholder">' + icon(s.kind === '山河志' ? 'mountain' : 'aperture') + '</span>'
     b.insertAdjacentHTML(
       'beforeend',
-      '<span>' + s.name + '<small>' + (card ? '已收录' : s.kind) + '</small></span>',
+      '<span>' +
+        s.name +
+        '<small class="' +
+        (card ? 'starMeta' : '') +
+        '">' +
+        (card ? starText(card.stars ?? 1) : s.kind) +
+        '</small></span>',
     )
     b.onclick = () => detail(s)
     grid.append(b)
@@ -863,8 +1033,11 @@ function postcardDetail(c: Postcard) {
 }
 function detail(s: Subject) {
   const card = photos.get(s.id)
-  const area = region(s.point.x, s.point.z)
+  const area = s.point.y >= 220 ? '云上仙境' : region(s.point.x, s.point.z)
   const sector = district(s.point.x, s.point.z)
+  const ratingLine = card
+    ? `<div class="detailRating"><b class="stars">${starText(card.stars ?? 1)}</b>${card.score ? '<span>' + card.score + ' 分</span>' : ''}${(card.tags ?? []).map((t) => '<em>' + t + '</em>').join('')}</div>`
+    : ''
   dialog(
     'detail',
     s.name,
@@ -876,7 +1049,9 @@ function detail(s: Subject) {
       s.hint +
       '</p>' +
       (card
-        ? '<img id="print"><small id="date"></small><p>' +
+        ? '<img id="print">' +
+          ratingLine +
+          '<small id="date"></small><p>' +
           s.description +
           '</p><a class="block" id="download">保存照片</a>'
         : '') +
@@ -956,6 +1131,7 @@ function cycleFilter() {
   if (mode !== 'photo' || modal) return
   photoFilterIdx = (photoFilterIdx + 1) % photoFilters.length
   syncPhotoUI()
+  focus()
 }
 function toggleGrid() {
   if (mode !== 'photo' || modal) return
