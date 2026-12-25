@@ -99,7 +99,7 @@ export function createFlightTrails(scene: T.Scene) {
   }
 
   const ribbons = [makeRibbon(), makeRibbon()]
-  const localTips = [new T.Vector3(-5.55, 1.52, -0.25), new T.Vector3(5.55, 1.52, -0.25)]
+  const localTips = [new T.Vector3(-5.55, 1.88, -0.28), new T.Vector3(5.55, 1.88, -0.28)]
   const tipWorld = new T.Vector3()
   const rightAxis = new T.Vector3()
   let initialized = false

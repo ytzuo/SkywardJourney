@@ -105,10 +105,12 @@ export function pilotPassport(
   goldStars: number,
   stampsCount: number,
   totalStamps: number,
+  deliveredMail = 0,
+  totalMail = 0,
 ): PilotPassport {
-  // Weight: collected (2 pts each) + gold 3★ (1 pt each) + flight stamps (3 pts each)
-  const points = collected * 2 + goldStars + stampsCount * 3
-  const maxPoints = totalSubjects * 3 + totalStamps * 3
+  // Weight: collected (2 pts each) + gold 3★ (1 pt each) + flight stamps (3 pts each) + air mail (3 pts each)
+  const points = collected * 2 + goldStars + stampsCount * 3 + deliveredMail * 3
+  const maxPoints = totalSubjects * 3 + totalStamps * 3 + totalMail * 3
   const pct = maxPoints > 0 ? Math.min(100, Math.round((points / maxPoints) * 100)) : 0
   let level = 0
   for (let i = 0; i < ranks.length; i++) {

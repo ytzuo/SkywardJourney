@@ -1,0 +1,304 @@
+import type { SmokeStyleId } from './stamps'
+import { flightStamps, smokeStyles } from './stamps'
+import { routes, remaining } from './expeditions'
+import type { Subject } from './world'
+
+export type RecordCard = {
+  src: string
+  date: string
+  stars?: 1 | 2 | 3
+  score?: number
+  tags?: string[]
+}
+
+export type Postcard = {
+  id: string
+  src: string
+  date: string
+  place: string
+  mood: string
+}
+
+export type FlightView = 'third' | 'cockpit' | 'wing'
+
+export type PassportBackup = {
+  version: 2
+  exportedAt: string
+  paint: string
+  smokeStyle: SmokeStyleId
+  stamps: Record<string, string>
+  deliveries: Record<string, string>
+  photos: Record<string, RecordCard>
+  postcards: Postcard[]
+}
+
+const POSTCARD_KEY = 'skyward.v1.postcards'
+const STAMP_KEY = 'skyward.v1.stamps'
+const SMOKE_KEY = 'skyward.v1.smokeStyle'
+const PAINT_KEY = 'skyward.v1.paint'
+const MAIL_KEY = 'skyward.v1.mail'
+const VIEW_KEY = 'skyward.v1.view'
+const storageKey = (id: string) => 'skyward.v1.' + id
+
+export class SkywardStore {
+  photos = new Map<string, RecordCard>()
+  postcards: Postcard[] = []
+  stamps = new Map<string, string>()
+  deliveries = new Map<string, string>()
+  smokeStyle: SmokeStyleId = 'classic'
+  paint = '晨曦红'
+  flightView: FlightView = 'third'
+
+  load(items: readonly Subject[], validMailIds: readonly string[]) {
+    this.photos.clear()
+    for (const s of items) {
+      try {
+        const card = JSON.parse(localStorage.getItem(storageKey(s.id)) || 'null')
+        if (card?.src?.startsWith('data:image/jpeg;base64,') && typeof card.date === 'string') {
+          const stars = card.stars === 3 || card.stars === 2 || card.stars === 1 ? card.stars : 1
+          this.photos.set(s.id, {
+            src: card.src,
+            date: card.date,
+            stars,
+            score: typeof card.score === 'number' ? card.score : undefined,
+            tags: Array.isArray(card.tags)
+              ? card.tags.filter((x: unknown): x is string => typeof x === 'string')
+              : [],
+          })
+        }
+      } catch {
+        /* storage unavailable or corrupted entry */
+      }
+    }
+
+    this.postcards = []
+    try {
+      const saved = JSON.parse(localStorage.getItem(POSTCARD_KEY) || '[]')
+      if (Array.isArray(saved)) {
+        this.postcards = saved.filter(
+          (c): c is Postcard =>
+            typeof c?.id === 'string' &&
+            typeof c?.src === 'string' &&
+            c.src.startsWith('data:image/jpeg;base64,') &&
+            typeof c?.place === 'string',
+        )
+      }
+    } catch {
+      /* storage unavailable */
+    }
+
+    this.stamps.clear()
+    try {
+      const saved = JSON.parse(localStorage.getItem(STAMP_KEY) || '{}')
+      if (saved && typeof saved === 'object') {
+        for (const s of flightStamps) {
+          if (typeof saved[s.id] === 'string') this.stamps.set(s.id, saved[s.id])
+        }
+      }
+    } catch {
+      /* storage unavailable */
+    }
+
+    this.deliveries.clear()
+    try {
+      const saved = JSON.parse(localStorage.getItem(MAIL_KEY) || '{}')
+      if (saved && typeof saved === 'object') {
+        for (const id of validMailIds) {
+          if (typeof saved[id] === 'string') this.deliveries.set(id, saved[id])
+        }
+      }
+    } catch {
+      /* storage unavailable */
+    }
+
+    this.smokeStyle = 'classic'
+    try {
+      const saved = localStorage.getItem(SMOKE_KEY)
+      const found = smokeStyles.find((s) => s.id === saved && this.stamps.size >= s.needStamps)
+      if (found) this.smokeStyle = found.id
+    } catch {
+      /* storage unavailable */
+    }
+
+    this.paint = '晨曦红'
+    try {
+      const saved = localStorage.getItem(PAINT_KEY)
+      const route = routes.find((r) => r.paint === saved && !remaining(r, this.photos).length)
+      if (route) this.paint = route.paint
+    } catch {
+      /* storage unavailable */
+    }
+
+    try {
+      const savedView = localStorage.getItem(VIEW_KEY)
+      if (savedView === 'third' || savedView === 'cockpit' || savedView === 'wing') {
+        this.flightView = savedView
+      }
+    } catch {
+      /* storage unavailable */
+    }
+  }
+
+  savePhoto(id: string, card: RecordCard) {
+    this.photos.set(id, card)
+    try {
+      localStorage.setItem(storageKey(id), JSON.stringify(card))
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  addPostcard(card: Postcard) {
+    this.postcards = [card, ...this.postcards].slice(0, 16)
+    this.persistPostcards()
+  }
+
+  removePostcard(id: string) {
+    this.postcards = this.postcards.filter((x) => x.id !== id)
+    this.persistPostcards()
+  }
+
+  private persistPostcards() {
+    try {
+      localStorage.setItem(POSTCARD_KEY, JSON.stringify(this.postcards))
+    } catch {
+      /* storage quota or private browsing */
+    }
+  }
+
+  saveStamp(id: string, date: string) {
+    this.stamps.set(id, date)
+    try {
+      localStorage.setItem(STAMP_KEY, JSON.stringify(Object.fromEntries(this.stamps)))
+    } catch {
+      /* storage unavailable */
+    }
+  }
+
+  saveDelivery(id: string, date: string) {
+    this.deliveries.set(id, date)
+    try {
+      localStorage.setItem(MAIL_KEY, JSON.stringify(Object.fromEntries(this.deliveries)))
+    } catch {
+      /* storage unavailable */
+    }
+  }
+
+  saveSmokeStyle(id: SmokeStyleId) {
+    this.smokeStyle = id
+    try {
+      localStorage.setItem(SMOKE_KEY, id)
+    } catch {
+      /* storage unavailable */
+    }
+  }
+
+  savePaint(name: string) {
+    this.paint = name
+    try {
+      localStorage.setItem(PAINT_KEY, name)
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  saveFlightView(view: FlightView) {
+    this.flightView = view
+    try {
+      localStorage.setItem(VIEW_KEY, view)
+    } catch {
+      /* storage unavailable */
+    }
+  }
+
+  goldStarCount() {
+    let n = 0
+    for (const c of this.photos.values()) if (c.stars === 3) n++
+    return n
+  }
+
+  exportBackup(): PassportBackup {
+    return {
+      version: 2,
+      exportedAt: new Date().toISOString(),
+      paint: this.paint,
+      smokeStyle: this.smokeStyle,
+      stamps: Object.fromEntries(this.stamps),
+      deliveries: Object.fromEntries(this.deliveries),
+      photos: Object.fromEntries(this.photos),
+      postcards: this.postcards.slice(),
+    }
+  }
+
+  importBackup(raw: unknown, validSubjectIds: readonly string[], validMailIds: readonly string[]) {
+    if (!raw || typeof raw !== 'object') return { ok: false as const, error: '存档格式无效' }
+    const data = raw as Partial<PassportBackup>
+    const subjectSet = new Set(validSubjectIds)
+    const mailSet = new Set(validMailIds)
+    const stampSet = new Set(flightStamps.map((s) => s.id))
+
+    let photoCount = 0
+    if (data.photos && typeof data.photos === 'object') {
+      for (const [id, card] of Object.entries(data.photos)) {
+        if (!subjectSet.has(id)) continue
+        if (!card || typeof card.src !== 'string' || !card.src.startsWith('data:image/jpeg;base64,')) continue
+        const stars = card.stars === 3 || card.stars === 2 || card.stars === 1 ? card.stars : 1
+        this.savePhoto(id, {
+          src: card.src,
+          date: typeof card.date === 'string' ? card.date : new Date().toLocaleDateString('zh-CN'),
+          stars,
+          score: typeof card.score === 'number' ? card.score : undefined,
+          tags: Array.isArray(card.tags) ? card.tags.filter((x): x is string => typeof x === 'string') : [],
+        })
+        photoCount++
+      }
+    }
+
+    if (data.stamps && typeof data.stamps === 'object') {
+      for (const [id, date] of Object.entries(data.stamps)) {
+        if (stampSet.has(id) && typeof date === 'string') this.saveStamp(id, date)
+      }
+    }
+
+    if (data.deliveries && typeof data.deliveries === 'object') {
+      for (const [id, date] of Object.entries(data.deliveries)) {
+        if (mailSet.has(id) && typeof date === 'string') this.saveDelivery(id, date)
+      }
+    }
+
+    if (Array.isArray(data.postcards)) {
+      const incoming = data.postcards.filter(
+        (c): c is Postcard =>
+          typeof c?.id === 'string' &&
+          typeof c?.src === 'string' &&
+          c.src.startsWith('data:image/jpeg;base64,') &&
+          typeof c?.place === 'string',
+      )
+      const merged = new Map<string, Postcard>()
+      for (const c of [...incoming, ...this.postcards]) merged.set(c.id, c)
+      this.postcards = Array.from(merged.values()).slice(0, 16)
+      this.persistPostcards()
+    }
+
+    if (typeof data.smokeStyle === 'string') {
+      const found = smokeStyles.find((s) => s.id === data.smokeStyle && this.stamps.size >= s.needStamps)
+      if (found) this.saveSmokeStyle(found.id)
+    }
+
+    if (typeof data.paint === 'string') {
+      const route = routes.find((r) => r.paint === data.paint && !remaining(r, this.photos).length)
+      if (route) this.savePaint(route.paint)
+    }
+
+    return {
+      ok: true as const,
+      summary: {
+        photos: photoCount,
+        stamps: this.stamps.size,
+        deliveries: this.deliveries.size,
+      },
+    }
+  }
+}

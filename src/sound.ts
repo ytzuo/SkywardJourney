@@ -181,4 +181,26 @@ export class FlightSound {
     click.connect(this.master)
     click.start()
   }
+
+  // Zero-asset synthesized chimes for airmail parcel drops and village delivery celebrations.
+  playChime(kind: 'drop' | 'deliver') {
+    if (!this.ctx || !this.master || !this.active || this.muted || !this.volume) return
+    const now = this.ctx.currentTime
+    const notes = kind === 'deliver' ? [523.25, 659.25, 783.99, 1046.5] : [440, 329.63]
+    notes.forEach((freq, i) => {
+      const osc = this.ctx!.createOscillator()
+      const gain = this.ctx!.createGain()
+      osc.type = kind === 'drop' ? 'sine' : 'triangle'
+      const start = now + i * (kind === 'deliver' ? 0.095 : 0.075)
+      const dur = kind === 'deliver' ? 0.65 : 0.38
+      osc.frequency.setValueAtTime(freq, start)
+      gain.gain.setValueAtTime(0.0001, start)
+      gain.gain.exponentialRampToValueAtTime(kind === 'deliver' ? 0.16 : 0.1, start + 0.02)
+      gain.gain.exponentialRampToValueAtTime(0.0001, start + dur)
+      osc.connect(gain)
+      gain.connect(this.master!)
+      osc.start(start)
+      osc.stop(start + dur + 0.02)
+    })
+  }
 }
