@@ -9,8 +9,11 @@ const vite = await createServer({
   optimizeDeps: { noDiscovery: true },
 })
 const { Flight } = await vite.ssrLoadModule('/src/flight.ts')
-const { valley, ground } = await vite.ssrLoadModule('/src/world.ts')
+const { valley, ground, surfaceHeight } = await vite.ssrLoadModule('/src/world.ts')
 const { biplane } = await vite.ssrLoadModule('/src/plane.ts')
+const { routes, remaining, region } = await vite.ssrLoadModule('/src/expeditions.ts')
+const { departures, radius, extent, gorge } = await vite.ssrLoadModule('/src/frontier.ts')
+const { conditions, cycle } = await vite.ssrLoadModule('/src/climate.ts')
 await vite.close()
 
 test('level flight, banking and throttle', () => {
@@ -29,17 +32,17 @@ test('boundary returns and ground clearance', () => {
     if (f.turnBack) turned = true
     if (turned && !f.turnBack) returned = true
     assert.ok(f.pos.y >= Math.max(ground(f.pos.x, f.pos.z) + 7, 5) - 0.001)
-    assert.ok(Math.hypot(f.pos.x, f.pos.z) < 625)
+    assert.ok(Math.hypot(f.pos.x, f.pos.z) < radius + 90)
   }
   assert.ok(turned && returned)
 })
-test('eight unique entries, visible first flock, finite scene transforms', () => {
+test('sixteen unique entries, visible first flock, finite scene transforms', () => {
   const scene = new T.Scene(),
     camera = new T.PerspectiveCamera(54, 16 / 9, 0.18, 3000)
   const world = valley(scene),
     aircraft = biplane()
   scene.add(aircraft.plane)
-  assert.equal(new Set(world.items.map((s) => s.id)).size, 8)
+  assert.equal(new Set(world.items.map((s) => s.id)).size, 16)
   camera.position.copy(new Flight().pos)
   camera.rotation.x = -0.13
   camera.updateMatrixWorld()
@@ -50,9 +53,227 @@ test('eight unique entries, visible first flock, finite scene transforms', () =>
     .project(camera)
   assert.ok(p.z > 0 && p.z < 1 && Math.hypot(p.x * camera.aspect, p.y) < 0.365)
   for (const t of [0, 5, 18, 95]) {
-    aircraft.animate(t)
+    aircraft.animate(t, t * 37, 0.35, -0.2)
     world.animate(t, camera)
     scene.updateMatrixWorld(true)
     scene.traverse((o) => assert.ok(o.matrixWorld.elements.every(Number.isFinite)))
   }
+})
+
+test('all sixteen targets contribute to one reward each, including frontier routes', () => {
+  const ids = routes.flatMap((route) => route.ids)
+  const world = valley(new T.Scene())
+  assert.equal(ids.length, 16)
+  assert.deepEqual(new Set(ids), new Set(world.items.map((s) => s.id)))
+  const photos = new Map(['gulls', 'arch', 'light', 'mill'].map((id) => [id, {}]))
+  assert.deepEqual(remaining(routes[0], photos), [])
+  assert.equal(remaining(routes[1], photos).length, 4)
+  for (const id of routes[2].ids) {
+    const { x, z } = world.items.find((s) => s.id === id).point
+    assert.notEqual(region(x, z), '晨曦山谷')
+    assert.ok(Math.hypot(x, z) > 532 && Math.hypot(x, z) < 748)
+    photos.set(id, {})
+  }
+  assert.deepEqual(remaining(routes[2], photos), [])
+  for (const id of routes[3].ids) {
+    const { x, z } = world.items.find((s) => s.id === id).point
+    assert.ok(['霜冠雪山', '琉璃群岛', '丹霞峡谷', '杉海森林'].includes(region(x, z)))
+    assert.ok(Math.hypot(x, z) > 740 && Math.hypot(x, z) < radius)
+    photos.set(id, {})
+  }
+  assert.deepEqual(remaining(routes[3], photos), [])
+})
+
+test('paint can be applied and restored without changing geometry', () => {
+  const craft = biplane()
+  const colors = craft.plane.children[0].children[0].geometry.attributes.color.array
+  const original = colors.slice()
+  for (const route of routes) {
+    craft.paint(route.colors)
+    assert.ok(colors.some((c, i) => c !== original[i]))
+  }
+  craft.paint()
+  assert.deepEqual(colors, original)
+})
+
+test('building finishes survive batching with finite UVs and one finish per triangle', () => {
+  const scene = new T.Scene()
+  valley(scene)
+  const kinds = new Set()
+  scene.traverse((o) => {
+    const finish = o.geometry?.attributes.finish
+    if (!finish) return
+    assert.equal(finish.count, o.geometry.attributes.position.count)
+    assert.ok(finish.array.every(Number.isFinite))
+    for (let i = 0; i < finish.count; i += 3) {
+      const id = finish.getZ(i)
+      assert.equal(id, finish.getZ(i + 1))
+      assert.equal(id, finish.getZ(i + 2))
+      kinds.add(id)
+    }
+  })
+  assert.deepEqual(kinds, new Set([0, 1, 2, 3, 4, 5, 6]))
+})
+
+test('all departures clear visible terrain and return before leaving the mesh', () => {
+  for (const { name, x, y, z, yaw } of departures) {
+    assert.equal(region(x, z), name)
+    assert.ok(y >= surfaceHeight(x, z) + 7, name)
+    for (const lift of [0, -1]) {
+      const f = new Flight()
+      f.pos.set(x, y, z)
+      f.yaw = yaw
+      let turned = false,
+        returned = false
+      for (let i = 0; i < 60 * 150; i++) {
+        f.step(1 / 60, 0, lift, 1)
+        if (f.turnBack) turned = true
+        if (turned && !f.turnBack) returned = true
+        const { x, y, z } = f.pos
+        assert.ok(Math.hypot(x, z) < extent && y <= 214 && y >= surfaceHeight(x, z) + 6.999, name)
+      }
+      assert.ok(turned && returned, name)
+    }
+  }
+  assert.ok(radius > 1100)
+  assert.ok(ground(0, -1120) > 180)
+  assert.ok(ground(78, 910) > 20 && ground(0, 910) < 0)
+  assert.ok(ground(950, gorge(950)) < 0 && ground(950, gorge(950) + 130) > 110)
+  assert.ok(ground(-974, 24) < 0)
+})
+
+test('automatic time and weather cycle independently and can be pinned', () => {
+  assert.equal(conditions(0, 0, 0).hour, conditions(cycle, 0, 0).hour)
+  assert.equal(conditions(320, 0, 1).daylight, 0)
+  assert.equal(conditions(0, 2, 3).rain, 1)
+  assert.equal(conditions(0, 4, 4).mist, 1)
+  let wet = false,
+    clear = false
+  for (let t = 0; t <= cycle; t++) {
+    const c = conditions(t, 0, 0)
+    wet ||= c.rain === 1
+    clear ||= c.cloud === 0
+    for (const v of [c.cloud, c.mist, c.rain, c.daylight, c.sunset]) assert.ok(v >= 0 && v <= 1)
+    assert.equal(conditions(t, 2, 1).hour, 12)
+    assert.equal(conditions(t, 2, 1).rain, 0)
+  }
+  assert.ok(wet && clear)
+})
+
+test('the moving sailboat stays afloat and repeats exactly at a paused time', () => {
+  const scene = new T.Scene(),
+    camera = new T.PerspectiveCamera(),
+    world = valley(scene)
+  const boat = world.items.find((s) => s.id === 'sloop').point
+  world.animate(0, camera)
+  const initial = boat.clone()
+  for (let t = 1; t <= 80; t++) {
+    world.animate(t, camera)
+    assert.ok(ground(boat.x, boat.z) < 0)
+    const at = boat.clone()
+    world.animate(t, camera)
+    assert.ok(boat.equals(at))
+  }
+  assert.ok(!boat.equals(initial))
+})
+
+test('each new route continues for a kilometre and has distinct terrain past the old boundary', () => {
+  for (const d of departures.slice(1)) {
+    assert.ok(radius - Math.hypot(d.x, d.z) >= 1000, d.name)
+    for (let step = 0; step <= 1000; step += 10) {
+      const x = d.x - step * Math.sin(d.yaw),
+        z = d.z - step * Math.cos(d.yaw)
+      assert.equal(region(x, z), d.name)
+      assert.ok(surfaceHeight(x, z) < 207)
+    }
+  }
+  assert.ok(ground(0, -1380) < 0 && ground(64, -1660) > 175)
+  assert.ok(ground(-298, 1580) > 50 && ground(0, 1580) < 0)
+  assert.ok(ground(1462, gorge(1462)) < 0 && ground(1462, gorge(1462) + 136) > 110)
+  assert.ok(ground(-1370, 18) < 0 && ground(-1630, -183) < 0)
+})
+
+test('new wildlife and cable cars follow the simulation clock and stay clear of terrain', () => {
+  const scene = new T.Scene(),
+    camera = new T.PerspectiveCamera(),
+    world = valley(scene)
+  const cars = scene.getObjectsByProperty('name', 'gondola')
+  const boats = scene.getObjectsByProperty('name', 'outrigger')
+  const pods = scene.getObjectsByProperty('name', 'dolphin')
+  assert.deepEqual([cars.length, boats.length, pods.length], [4, 3, 8])
+  const tracked = [...cars, ...boats, ...pods]
+  world.animate(0, camera)
+  const initial = tracked.map((o) => o.position.clone())
+  for (let i = 1; i <= 200; i++) {
+    world.animate(i * 0.2, camera)
+    for (const o of cars) assert.ok(o.position.y - 15 > surfaceHeight(o.position.x, o.position.z))
+    for (const o of [...boats, ...pods]) assert.ok(surfaceHeight(o.position.x, o.position.z) < 0)
+  }
+  for (const [i, o] of tracked.entries()) assert.ok(!o.position.equals(initial[i]))
+  world.animate(0, camera)
+  for (const [i, o] of tracked.entries()) assert.ok(o.position.equals(initial[i]))
+})
+
+test('throttle holds on release and settles to level speed after engine spool-up', () => {
+  const f = new Flight()
+  for (let i = 0; i < 15; i++) f.step(1 / 60, 0, 0, 1)
+  assert.ok(Math.abs(f.throttle - 0.7) < 1e-6)
+  assert.ok(f.engine > 0.5 && f.engine < f.throttle)
+  for (let i = 0; i < 360; i++) f.step(1 / 60, 0, 0, 0)
+  assert.ok(Math.abs(f.throttle - 0.7) < 1e-6)
+  assert.ok(Math.abs(f.speed - 27.8) < 0.01)
+})
+
+test('idle, cruise and full power are bounded and repeatable at different frame rates', () => {
+  for (const hz of [20, 60, 120]) {
+    const f = new Flight()
+    for (const [input, expected, speed] of [[-1, 0, 11], [1, 1, 35], [0, 0.5, 23]]) {
+      if (!input) f.setThrottle(0.5)
+      for (let i = 0; i < hz * 7; i++) f.step(1 / hz, 0, 0, input)
+      assert.equal(f.throttle, expected)
+      assert.ok(Math.abs(f.speed - speed) < 0.01)
+    }
+  }
+})
+
+test('holding dive or climb at altitude limits levels the nose without changing throttle', () => {
+  for (const lift of [-1, 1]) {
+    const f = new Flight()
+    f.pos.set(0, lift < 0 ? 8 : 211, 150)
+    f.setThrottle(0.8)
+    for (let i = 0; i < 180; i++) f.step(1 / 60, 0, lift, 0)
+    assert.ok(Math.abs(f.pitch) < 0.01)
+    assert.ok(f.pos.y >= 5 && f.pos.y <= 214)
+    assert.equal(f.throttle, 0.8)
+  }
+})
+
+test('thermals provide bounded climb lift and cloud mist activates only inside low clouds', () => {
+  const world = valley(new T.Scene())
+  assert.ok(world.updraft(188, 110, 58) > 0.7)
+  assert.equal(world.updraft(0, 84, 310), 0)
+  const f = new Flight()
+  const y0 = f.pos.y
+  for (let i = 0; i < 60; i++) f.step(1 / 60, 0, 0, 0, 1)
+  assert.ok(f.pos.y > y0 + 2 && f.pos.y <= 214)
+  assert.equal(world.cloudMist(new T.Vector3(0, 40, 0)), 0)
+})
+
+test('low flyby triggers synchronized dolphin breach and balloon burner salute', () => {
+  const scene = new T.Scene(),
+    camera = new T.PerspectiveCamera(),
+    world = valley(scene)
+  const dolphins = scene.getObjectsByProperty('name', 'dolphin').slice(0, 4)
+  const t = 1.4
+  world.animate(t, camera)
+  const calmSpread = Math.max(...dolphins.map((d) => d.position.y)) - Math.min(...dolphins.map((d) => d.position.y))
+  world.animate(t, camera, new T.Vector3(-10, 22, 911))
+  const excitedSpread =
+    Math.max(...dolphins.map((d) => d.position.y)) - Math.min(...dolphins.map((d) => d.position.y))
+  assert.ok(excitedSpread < calmSpread)
+  const balloonItem = world.items.find((s) => s.id === 'balloon')
+  world.animate(t, camera)
+  const calmY = balloonItem.point.y
+  world.animate(t, camera, new T.Vector3(-118, 158, -25))
+  assert.ok(balloonItem.point.y > calmY + 1.5)
 })
