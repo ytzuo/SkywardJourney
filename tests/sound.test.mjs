@@ -10,6 +10,7 @@ const vite = await createServer({
 })
 const { flightMix } = await vite.ssrLoadModule('/src/sound.ts')
 const { regions, ambience, relativePosition, riverPoint, BirdCalls } = await vite.ssrLoadModule('/src/soundscape.ts')
+const { biomePalettes, dominantBiome, musicProfile, MusicDirector, ProceduralMusic } = await vite.ssrLoadModule('/src/music.ts')
 const { departures, gorge } = await vite.ssrLoadModule('/src/frontier.ts')
 await vite.close()
 
@@ -96,4 +97,109 @@ test('a new departure cancels the old bird call and resets its cooldown', () => 
   assert.equal(stops, 1)
   calls.update(flock, camera, 1)
   assert.equal(starts, 2)
+})
+
+test('procedural soundtrack adapts timbre across all 5 biomes, night pad, and ducks in photo mode', () => {
+  const keys = ['valley', 'snow', 'islands', 'canyon', 'forest']
+  const timbres = new Set(keys.map((k) => biomePalettes[k].timbre))
+  assert.equal(timbres.size, 5)
+  assert.equal(dominantBiome(0, 0), 'valley')
+  assert.equal(dominantBiome(0, -1100), 'snow')
+  assert.equal(dominantBiome(0, 1100), 'islands')
+  assert.equal(dominantBiome(1100, 0), 'canyon')
+  assert.equal(dominantBiome(-1100, 0), 'forest')
+
+  const dayValley = musicProfile('valley', 1, false, 0)
+  const nightValley = musicProfile('valley', 0, false, 0)
+  const photoValley = musicProfile('valley', 1, true, 0)
+  assert.equal(dayValley.timbre, 'piano')
+  assert.equal(nightValley.timbre, 'pad')
+  assert.ok(nightValley.cutoff < dayValley.cutoff)
+  assert.ok(photoValley.gain < dayValley.gain && photoValley.cutoff < dayValley.cutoff)
+})
+
+test('sparse breathing director triggers on cloudbreak, new biome, and rare phenomena, and schedules Web Audio nodes', () => {
+  const dir = new MusicDirector()
+  dir.reset(0, 0)
+  // Quiet departure grace before opening motif
+  let frame = dir.step({ dt: 0.5, x: 0, y: 80, z: 0, daylight: 1, rain: 0, cloudMist: 0, photo: false })
+  assert.equal(frame.active, false)
+  // Opening motif blooms after ~2.2s
+  for (let i = 0; i < 6; i++)
+    frame = dir.step({ dt: 0.4, x: 0, y: 80, z: 0, daylight: 1, rain: 0, cloudMist: 0, photo: false })
+  assert.equal(frame.active, true)
+  assert.equal(frame.trigger, 'departure')
+
+  // Let departure phrase finish into natural silence ("留白")
+  for (let i = 0; i < 55; i++)
+    frame = dir.step({ dt: 0.4, x: 0, y: 80, z: 0, daylight: 1, rain: 0, cloudMist: 0, photo: false })
+  assert.equal(frame.active, false)
+
+  // Enter cloud and break out -> triggers 'cloudbreak' after brief silence
+  for (let i = 0; i < 14; i++)
+    dir.step({ dt: 0.4, x: 0, y: 170, z: 0, daylight: 1, rain: 0, cloudMist: 0.6, photo: false })
+  frame = dir.step({ dt: 0.2, x: 0, y: 190, z: 0, daylight: 1, rain: 0, cloudMist: 0.02, photo: false })
+  assert.equal(frame.active, true)
+  assert.equal(frame.trigger, 'cloudbreak')
+
+  // Finish phrase, enter silent breathing, then encounter a rainbow -> triggers 'phenomenon'
+  for (let i = 0; i < 65; i++)
+    frame = dir.step({ dt: 0.4, x: 0, y: 80, z: 0, daylight: 1, rain: 0, cloudMist: 0, photo: false })
+  assert.equal(frame.active, false)
+  for (let i = 0; i < 12; i++)
+    dir.step({ dt: 0.4, x: 0, y: 80, z: 0, daylight: 1, rain: 0, cloudMist: 0, photo: false })
+  frame = dir.step({
+    dt: 0.2, x: 0, y: 80, z: 0, daylight: 1, rain: 0, cloudMist: 0, photo: false,
+    phenomena: { rainbow: 0.55, meteors: 0, lanterns: 0, aurora: 0 },
+  })
+  assert.equal(frame.active, true)
+  assert.equal(frame.trigger, 'phenomenon')
+
+  // Verify ProceduralMusic synthesizes zero-asset Web Audio oscillators with photo ducking
+  let oscStarts = 0
+  let lastBusGain = -1
+  const makeParam = (onTarget) => ({
+    value: 0,
+    setValueAtTime() {},
+    linearRampToValueAtTime() {},
+    exponentialRampToValueAtTime() {},
+    setTargetAtTime(v) { if (onTarget) onTarget(v) },
+  })
+  const makeNode = (onTarget) => ({
+    gain: makeParam(onTarget),
+    frequency: makeParam(),
+    Q: makeParam(),
+    delayTime: makeParam(),
+    pan: makeParam(),
+    type: 'sine',
+    connect() {},
+    start() { oscStarts++ },
+    stop() {},
+  })
+  let firstGain = true
+  const mockCtx = {
+    currentTime: 1,
+    state: 'running',
+    createGain() {
+      const track = firstGain
+      firstGain = false
+      return makeNode(track ? (v) => { lastBusGain = v } : null)
+    },
+    createBiquadFilter: () => makeNode(),
+    createDelay: () => makeNode(),
+    createStereoPanner: () => makeNode(),
+    createOscillator: () => makeNode(),
+  }
+  const dest = { connect() {} }
+  const synth = new ProceduralMusic(mockCtx, dest)
+  synth.reset(0, -1100) // Frost Peaks (snow chime)
+  for (let i = 0; i < 14; i++) {
+    mockCtx.currentTime += 0.25
+    synth.update({ x: 0, y: 120, z: -1100, daylight: 1, rain: 0, cloudMist: 0, photo: false }, true)
+  }
+  assert.ok(oscStarts > 0)
+  const flightGain = lastBusGain
+  mockCtx.currentTime += 0.25
+  synth.update({ x: 0, y: 120, z: -1100, daylight: 1, rain: 0, cloudMist: 0, photo: true }, true)
+  assert.ok(lastBusGain > 0 && lastBusGain < flightGain)
 })
