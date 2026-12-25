@@ -30,6 +30,16 @@ export class Flight {
   private rollSpin = 0
   private rollDir = 0
   private scenicIdx = 0
+  private clearanceAt: (x: number, z: number) => number
+  private waypoints: readonly [number, number, number][]
+
+  constructor(
+    clearanceAt: (x: number, z: number) => number = clearance,
+    waypoints: readonly [number, number, number][] = scenicWaypoints,
+  ) {
+    this.clearanceAt = clearanceAt
+    this.waypoints = waypoints
+  }
 
   setThrottle(value: number) {
     this.throttle = clamp(value, 0, 1)
@@ -64,18 +74,18 @@ export class Flight {
       const ang = Math.atan2(this.pos.x - goal.x, this.pos.z - goal.z) + 0.45
       tx = goal.x + Math.sin(ang) * 92
       tz = goal.z + Math.cos(ang) * 92
-      ty = clamp(goal.y + 18, Math.max(26, clearance(tx, tz) + 22), ceiling - 12)
+      ty = clamp(goal.y + 18, Math.max(26, this.clearanceAt(tx, tz) + 22), ceiling - 12)
     } else {
-      const [wx, wy, wz] = scenicWaypoints[this.scenicIdx]
+      const [wx, wy, wz] = this.waypoints[this.scenicIdx]
       if (Math.hypot(this.pos.x - wx, this.pos.z - wz) < 88) {
-        this.scenicIdx = (this.scenicIdx + 1) % scenicWaypoints.length
+        this.scenicIdx = (this.scenicIdx + 1) % this.waypoints.length
       }
-      ;[tx, ty, tz] = scenicWaypoints[this.scenicIdx]
+      ;[tx, ty, tz] = this.waypoints[this.scenicIdx]
     }
     const desiredYaw = Math.atan2(-(tx - this.pos.x), -(tz - this.pos.z))
     const dyaw = Math.atan2(Math.sin(desiredYaw - this.yaw), Math.cos(desiredYaw - this.yaw))
     const steer = clamp(-dyaw * 1.15, -0.78, 0.78)
-    const safeY = Math.max(ty, clearance(this.pos.x, this.pos.z) + 24)
+    const safeY = Math.max(ty, this.clearanceAt(this.pos.x, this.pos.z) + 24)
     const lift = clamp((safeY - this.pos.y) / 34, -0.52, 0.68)
     return { steer, lift }
   }
@@ -99,7 +109,7 @@ export class Flight {
     this.roll = damp(this.roll, -steer * 0.79, 4.4, dt)
     this.yaw += this.roll * 1.18 * dt
     // Ease out of dives and climbs before the hard clearance limits.
-    const minY = Math.max(5, clearance(this.pos.x, this.pos.z) + 7)
+    const minY = Math.max(5, this.clearanceAt(this.pos.x, this.pos.z) + 7)
     const margin = lift < 0 ? this.pos.y - minY : ceiling - this.pos.y
     const authority = clamp(margin / (0.45 * this.speed), 0, 1)
     const climb = lift > 0 ? 0.45 + Math.min(this.engine, cruise) * 1.1 : 1
@@ -112,7 +122,7 @@ export class Flight {
     this.pos.x -= Math.sin(this.yaw) * flat
     this.pos.z -= Math.cos(this.yaw) * flat
     this.pos.y += (Math.sin(this.pitch) * this.speed + updraft * 4.8) * dt
-    const floor = Math.max(5, clearance(this.pos.x, this.pos.z) + 7)
+    const floor = Math.max(5, this.clearanceAt(this.pos.x, this.pos.z) + 7)
     if (this.pos.y <= floor) this.pitch = Math.max(0, this.pitch)
     if (this.pos.y >= ceiling) this.pitch = Math.min(0, this.pitch)
     this.pos.y = clamp(this.pos.y, floor, ceiling)

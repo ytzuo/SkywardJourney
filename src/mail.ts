@@ -125,23 +125,31 @@ export const airMailMissions: AirMailMission[] = [
   },
 ]
 
+export function mailTargetPos(m: AirMailMission, dynamicTargets?: ReadonlyMap<string, T.Vector3>) {
+  return dynamicTargets?.get(m.id) ?? m.target
+}
+
 export function findDropTarget(
   pos: T.Vector3,
   activeId: string | undefined,
   delivered: ReadonlyMap<string, string>,
+  missions: readonly AirMailMission[] = airMailMissions,
+  dynamicTargets?: ReadonlyMap<string, T.Vector3>,
 ): { mission: AirMailMission; dist: number; inRange: boolean } | null {
   if (activeId && !delivered.has(activeId)) {
-    const active = airMailMissions.find((m) => m.id === activeId)
+    const active = missions.find((m) => m.id === activeId)
     if (active) {
-      const dist = Math.hypot(pos.x - active.target.x, pos.z - active.target.z)
+      const pt = mailTargetPos(active, dynamicTargets)
+      const dist = Math.hypot(pos.x - pt.x, pos.z - pt.z)
       const altOk = active.isSkyTarget ? pos.y >= 195 : true
       return { mission: active, dist, inRange: dist <= active.dropRadius && altOk }
     }
   }
   let best: { mission: AirMailMission; dist: number; inRange: boolean } | null = null
-  for (const m of airMailMissions) {
+  for (const m of missions) {
     if (delivered.has(m.id)) continue
-    const dist = Math.hypot(pos.x - m.target.x, pos.z - m.target.z)
+    const pt = mailTargetPos(m, dynamicTargets)
+    const dist = Math.hypot(pos.x - pt.x, pos.z - pt.z)
     const altOk = m.isSkyTarget ? pos.y >= 195 : true
     const inRange = dist <= m.dropRadius && altOk
     if (!best || dist < best.dist) {
@@ -272,10 +280,12 @@ export function createAirMailSystem(scene: T.Scene, surfaceHeightAt: (x: number,
     speed: number,
     activeId: string | undefined,
     delivered: ReadonlyMap<string, string>,
+    missions: readonly AirMailMission[] = airMailMissions,
+    dynamicTargets?: ReadonlyMap<string, T.Vector3>,
   ) {
     if (cooldown > 0) return { launched: false as const }
     const slot = parcels.find((p) => !p.active) ?? parcels[0]
-    const zone = findDropTarget(pos, activeId, delivered)
+    const zone = findDropTarget(pos, activeId, delivered, missions, dynamicTargets)
     slot.active = true
     slot.age = 0
     slot.pos.set(pos.x, pos.y - 1.7, pos.z)
@@ -296,6 +306,8 @@ export function createAirMailSystem(scene: T.Scene, surfaceHeightAt: (x: number,
     _activeId: string | undefined,
     delivered: ReadonlyMap<string, string>,
     _showBeacon = false,
+    missions: readonly AirMailMission[] = airMailMissions,
+    dynamicTargets?: ReadonlyMap<string, T.Vector3>,
   ): { completed: AirMailMission[]; missedLanded: boolean } {
     if (cooldown > 0) cooldown = Math.max(0, cooldown - dt)
     const completed: AirMailMission[] = []
@@ -315,8 +327,9 @@ export function createAirMailSystem(scene: T.Scene, surfaceHeightAt: (x: number,
 
       // Gentle breeze drift toward target center when dropped inside a valid catch zone
       if (p.hintTarget) {
-        const dx = p.hintTarget.target.x - p.pos.x
-        const dz = p.hintTarget.target.z - p.pos.z
+        const pt = mailTargetPos(p.hintTarget, dynamicTargets)
+        const dx = pt.x - p.pos.x
+        const dz = pt.z - p.pos.z
         p.pos.x += T.MathUtils.clamp(dx * 0.45, -14, 14) * dt
         p.pos.z += T.MathUtils.clamp(dz * 0.45, -14, 14) * dt
       }
@@ -337,15 +350,17 @@ export function createAirMailSystem(scene: T.Scene, surfaceHeightAt: (x: number,
         // Check if parcel landed within any undelivered mission catch radius
         const match =
           (p.hintTarget && !delivered.has(p.hintTarget.id) ? p.hintTarget : undefined) ??
-          airMailMissions.find((m) => {
+          missions.find((m) => {
             if (delivered.has(m.id)) return false
-            const d = Math.hypot(p.pos.x - m.target.x, p.pos.z - m.target.z)
+            const pt = mailTargetPos(m, dynamicTargets)
+            const d = Math.hypot(p.pos.x - pt.x, p.pos.z - pt.z)
             if (d > m.dropRadius) return false
             return m.isSkyTarget ? p.pos.y >= 195 : true
           })
         if (match) {
           completed.push(match)
-          triggerFlare(new T.Vector3(match.target.x, floorY + 2, match.target.z))
+          const pt = mailTargetPos(match, dynamicTargets)
+          triggerFlare(new T.Vector3(pt.x, floorY + 2, pt.z))
         } else {
           missedLanded = true
         }

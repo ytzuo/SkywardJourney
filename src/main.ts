@@ -1,14 +1,13 @@
 import * as T from 'three'
-import { departures } from './frontier'
 import { FlightSound } from './sound'
 import { conditions, times, skies } from './climate'
-import { routes, remaining, region } from './expeditions'
+import { remaining } from './expeditions'
 import { icon } from './icons'
 import { biplane } from './plane'
-import { valley, surfaceHeight, clamp, type Subject, clearance } from './world'
+import { clamp, type Subject } from './world'
 import { Flight, cruise } from './flight'
 import { createFlightTrails } from './effects'
-import { flightStamps, smokeStyles, StampTracker, type SmokeStyleId } from './stamps'
+import { smokeStyles, StampTracker, type SmokeStyleId } from './stamps'
 import { pilotPassport, ratePhoto, type PhotoRating } from './progression'
 import { SkywardStore, type Postcard, type RecordCard } from './storage'
 import {
@@ -20,8 +19,20 @@ import {
   type AppMode,
 } from './camera'
 import { FlightInput } from './input'
-import { airMailMissions, createAirMailSystem, findDropTarget } from './mail'
+import { createAirMailSystem, findDropTarget, mailTargetPos } from './mail'
 import { createJournalUI, type NavTarget } from './journal'
+import {
+  allMailMissions,
+  allRoutes,
+  allStamps,
+  allSubjectIds,
+  Ch2StampTracker,
+  chapters,
+  type ChapterId,
+  type ChapterSpec,
+  type RouteDef,
+  type WorldInstance,
+} from './chapter'
 
 const sound = new FlightSound()
 const el = (id: string) => document.getElementById(id)!
@@ -35,26 +46,23 @@ if (!ctx) {
 const renderer = new T.WebGLRenderer({ canvas, context: ctx, antialias: true })
 renderer.shadowMap.enabled = true
 renderer.shadowMap.type = T.PCFShadowMap
-// Only fixed scenery and instanced trees cast shadows.
 renderer.shadowMap.autoUpdate = false
 renderer.shadowMap.needsUpdate = true
 
-const scene = new T.Scene()
 const cam = new T.PerspectiveCamera(54, 1, 0.18, 3000)
-scene.add(cam)
-
-const world = valley(scene)
 const craft = biplane()
-const trails = createFlightTrails(scene)
 const stampTracker = new StampTracker()
-const airMail = createAirMailSystem(scene, surfaceHeight)
+const ch2StampTracker = new Ch2StampTracker()
 const store = new SkywardStore()
-store.load(
-  world.items,
-  airMailMissions.map((m) => m.id),
-)
+store.load()
 
-let flight = new Flight()
+let scene = new T.Scene()
+let chapterSpec: ChapterSpec = chapters[store.chapter]
+let world!: WorldInstance
+let trails!: ReturnType<typeof createFlightTrails>
+let airMail!: ReturnType<typeof createAirMailSystem>
+
+let flight = new Flight(chapterSpec.clearance, chapterSpec.scenicWaypoints)
 let lastShadow = -1
 let origin = 0
 let smokeOn = false
@@ -89,8 +97,16 @@ function toast(msg: string) {
   notice = window.setTimeout(() => (el('toast').textContent = ''), 2700)
 }
 
+function disposeScene(oldScene: T.Scene) {
+  oldScene.remove(cam, craft.plane)
+  oldScene.traverse((obj) => {
+    const m = obj as T.Mesh
+    if (m.geometry && !craft.plane.getObjectById(obj.id)) m.geometry.dispose()
+  })
+}
+
 function applyStoredVisuals() {
-  const route = routes.find((r) => r.paint === store.paint && !remaining(r, store.photos).length)
+  const route = allRoutes.find((r) => r.paint === store.paint && !remaining(r, store.photos).length)
   if (route) {
     craft.paint(route.colors)
     trails.setColor(route.colors[1])
@@ -101,7 +117,45 @@ function applyStoredVisuals() {
   const style = smokeStyles.find((s) => s.id === store.smokeStyle) ?? smokeStyles[0]
   trails.setSmokeStyle(style.shaderIndex)
 }
-applyStoredVisuals()
+
+function syncHomeChapterUI() {
+  const loc = document.querySelector('.location')
+  if (loc) {
+    loc.innerHTML = `<span data-icon="pin">${icon('pin')}</span>${chapterSpec.title}<em></em>${chapterSpec.subtitle}`
+  }
+  document.querySelectorAll<HTMLButtonElement>('[data-home-ch]').forEach((b) => {
+    b.classList.toggle('chosen', b.dataset.homeCh === chapterSpec.id)
+  })
+}
+
+function mountChapter(id: ChapterId, startFlight = false, sector = 0) {
+  const prevOptions = world ? { ...world.options } : { period: 0, forecast: 0 }
+  if (world) disposeScene(scene)
+  chapterSpec = chapters[id]
+  store.saveChapter(id)
+  scene = new T.Scene()
+  scene.add(cam)
+  world = chapterSpec.buildWorld(scene)
+  world.options.period = prevOptions.period
+  world.options.forecast = prevOptions.forecast
+  trails = createFlightTrails(scene)
+  airMail = createAirMailSystem(scene, chapterSpec.surfaceHeight)
+  applyStoredVisuals()
+  goal = undefined
+  lastShadow = -1
+  renderer.shadowMap.needsUpdate = true
+  syncHomeChapterUI()
+  counts()
+  if (startFlight) {
+    start(sector)
+  } else {
+    flight = new Flight(chapterSpec.clearance, chapterSpec.scenicWaypoints)
+    const dep = chapterSpec.departures[0]
+    flight.pos.set(dep.x, dep.y, dep.z)
+    flight.yaw = dep.yaw
+    setMode('home')
+  }
+}
 
 function equipSmokeStyle(id: SmokeStyleId) {
   const def = smokeStyles.find((s) => s.id === id)
@@ -111,8 +165,7 @@ function equipSmokeStyle(id: SmokeStyleId) {
   toast('已装备翼尖拉烟 · ' + def.name)
 }
 
-function equipPaint(routeIndex: number) {
-  const route = routes[routeIndex]
+function equipPaint(route?: RouteDef) {
   const name = route?.paint ?? '晨曦红'
   craft.paint(route?.colors)
   trails.setColor(route?.colors[1] ?? 0xe73824)
@@ -121,32 +174,39 @@ function equipPaint(routeIndex: number) {
 }
 
 function counts() {
+  if (!world) return
+  const chItemIds = world.items.map((s) => s.id)
+  const chMailIds = chapterSpec.mails.map((m) => m.id)
+  const chStampIds = chapterSpec.stamps.map((s) => s.id)
+  const chCollected = store.countIn(store.photos, chItemIds)
+  const chDelivered = store.countIn(store.deliveries, chMailIds)
+  const chStamped = store.countIn(store.stamps, chStampIds)
+
   document
     .querySelectorAll('.count')
-    .forEach((n) => (n.textContent = store.photos.size + ' / ' + world.items.length))
+    .forEach((n) => (n.textContent = `${chCollected} / ${world.items.length}`))
   const foot = document.querySelector('.homefoot')
   if (foot) {
     const pass = pilotPassport(
       store.photos.size,
-      world.items.length,
+      allSubjectIds.length,
       store.goldStarCount(),
       store.stamps.size,
-      flightStamps.length,
+      allStamps.length,
       store.deliveries.size,
-      airMailMissions.length,
+      allMailMissions.length,
     )
     foot.innerHTML =
-      `${icon('aperture')}图鉴 <b class="count">${store.photos.size} / ${world.items.length}</b>` +
-      `　·　邮递 <b>${store.deliveries.size} / ${airMailMissions.length}</b>` +
-      `　·　邮票 <b>${store.stamps.size} / ${flightStamps.length}</b>` +
+      `${icon('aperture')}${chapterSpec.badge}图鉴 <b class="count">${chCollected} / ${world.items.length}</b>` +
+      `　·　邮递 <b>${chDelivered} / ${chapterSpec.mails.length}</b>` +
+      `　·　邮票 <b>${chStamped} / ${chapterSpec.stamps.length}</b>` +
       `　·　<b>${pass.title}</b><i></i>`
   }
 }
-counts()
 
 function awardStamp(id: string) {
   if (store.stamps.has(id)) return false
-  const def = flightStamps.find((s) => s.id === id)
+  const def = allStamps.find((s) => s.id === id)
   if (!def) return false
   const before = store.stamps.size
   store.saveStamp(id, new Date().toLocaleDateString('zh-CN'))
@@ -191,7 +251,7 @@ function draw() {
     lookY,
     zoom,
     time,
-    clearanceAt: clearance,
+    clearanceAt: chapterSpec.clearance,
   })
   craft.animate(
     time,
@@ -301,7 +361,10 @@ function setMode(next: AppMode) {
     lookX = orbitPhoto ? flight.yaw - 0.54 : flight.yaw
     lookY = orbitPhoto ? -0.14 : flight.pitch - 0.13
     if (goal && !orbitPhoto) {
-      const targetPt = goal.kind === 'subject' ? goal.subject.point : goal.mail.target
+      const targetPt =
+        goal.kind === 'subject'
+          ? goal.subject.point
+          : mailTargetPos(goal.mail, world.dynamicMailTargets)
       const direction = targetPt.clone().sub(flight.pos)
       lookX = Math.atan2(-direction.x, -direction.z)
       lookY = Math.atan2(direction.y, Math.hypot(direction.x, direction.z))
@@ -318,16 +381,17 @@ function setMode(next: AppMode) {
 }
 
 function start(index = 0) {
-  const { x, y, z, yaw } = departures[index]
-  sound.restart(x, z)
+  const dep = chapterSpec.departures[index] ?? chapterSpec.departures[0]
+  sound.restart(dep.x, dep.z)
   trails.reset()
   stampTracker.reset()
+  ch2StampTracker.reset()
   airMail.reset()
   autopilot = false
   origin = index
-  flight = new Flight()
-  flight.pos.set(x, y, z)
-  flight.yaw = yaw
+  flight = new Flight(chapterSpec.clearance, chapterSpec.scenicWaypoints)
+  flight.pos.set(dep.x, dep.y, dep.z)
+  flight.yaw = dep.yaw
   flightFov = targetFlightFov(flight.speed, store.flightView)
   time = 0
   showThrottle()
@@ -356,7 +420,8 @@ function restoreCruise() {
 on('cruise', restoreCruise)
 
 function hud() {
-  el('region').textContent = flight.pos.y >= 220 ? '云上仙境' : region(flight.pos.x, flight.pos.z)
+  const skyName = chapterSpec.id === 'ch2' ? '星轨云海' : '云上仙境'
+  el('region').textContent = flight.pos.y >= 220 ? skyName : chapterSpec.region(flight.pos.x, flight.pos.z)
   const deg = ((Math.round((-flight.yaw * 180) / Math.PI) % 360) + 360) % 360
   el('bearing').textContent =
     ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'][Math.round(deg / 45) % 8] +
@@ -369,7 +434,13 @@ function hud() {
     guideTime > 0 ? 'A/D 转向 · W/S 俯仰 · V 视角 · B 空投邮包 · Q/E 桶滚 · R 拉烟 · F 取景' : ''
 
   const activeMailId = goal?.kind === 'mail' ? goal.mail.id : undefined
-  const dropZone = findDropTarget(flight.pos, activeMailId, store.deliveries)
+  const dropZone = findDropTarget(
+    flight.pos,
+    activeMailId,
+    store.deliveries,
+    chapterSpec.mails,
+    world.dynamicMailTargets,
+  )
   el('dropBtn').classList.toggle('ready', !!dropZone?.inRange)
 
   el('thermal').textContent = dropZone?.inRange
@@ -383,9 +454,12 @@ function hud() {
   syncFlightButtons()
 
   if (flight.turnBack) {
-    el('nav').textContent = '已到山谷边界 · 自动返航中'
+    el('nav').textContent = '已到航区边界 · 自动返航中'
   } else if (goal) {
-    const pt = goal.kind === 'subject' ? goal.subject.point : goal.mail.target
+    const pt =
+      goal.kind === 'subject'
+        ? goal.subject.point
+        : mailTargetPos(goal.mail, world.dynamicMailTargets)
     const name = goal.kind === 'subject' ? goal.subject.name : `✉ ${goal.mail.title}（${goal.mail.to}）`
     const v = pt.clone().sub(flight.pos)
     const a = Math.atan2(v.x, -v.z) + flight.yaw
@@ -401,7 +475,15 @@ function hud() {
 function dropParcel() {
   if (mode !== 'flight' || journal.getModal()) return
   const activeMailId = goal?.kind === 'mail' ? goal.mail.id : undefined
-  const res = airMail.drop(flight.pos, flight.yaw, flight.speed, activeMailId, store.deliveries)
+  const res = airMail.drop(
+    flight.pos,
+    flight.yaw,
+    flight.speed,
+    activeMailId,
+    store.deliveries,
+    chapterSpec.mails,
+    world.dynamicMailTargets,
+  )
   if (!res.launched) return
   sound.playChime('drop')
   toast(
@@ -425,7 +507,11 @@ function tick(now: number) {
         el('autopilot').classList.remove('on')
         toast('已切回手动驾驶')
       } else {
-        const autoTarget = goal ? (goal.kind === 'subject' ? goal.subject.point : goal.mail.target) : undefined
+        const autoTarget = goal
+          ? goal.kind === 'subject'
+            ? goal.subject.point
+            : mailTargetPos(goal.mail, world.dynamicMailTargets)
+          : undefined
         const auto = flight.scenicControl(autoTarget)
         x = auto.steer
         y = auto.lift
@@ -434,13 +520,30 @@ function tick(now: number) {
     const thermal = world.thermalAt(flight.pos.x, flight.pos.y, flight.pos.z)
     inThermal = thermal.strength
     flight.step(dt, clamp(x, -1, 1), clamp(y, -1, 1), th, inThermal)
-    const groundH = surfaceHeight(flight.pos.x, flight.pos.z)
-    for (const sid of stampTracker.step(dt, flight.pos, groundH, thermal.index, flight.isRolling)) {
-      awardStamp(sid)
-    }
+    const groundH = chapterSpec.surfaceHeight(flight.pos.x, flight.pos.z)
+
+    const unlockedStamps =
+      chapterSpec.id === 'ch1'
+        ? stampTracker.step(dt, flight.pos, groundH, thermal.index, flight.isRolling)
+        : ch2StampTracker.step(
+            dt,
+            flight.pos,
+            groundH,
+            world.dynamicMailTargets?.get('ch2_mirror_train'),
+          )
+    for (const sid of unlockedStamps) awardStamp(sid)
 
     const activeMailId = goal?.kind === 'mail' ? goal.mail.id : undefined
-    const mailStep = airMail.update(dt, time, flight.pos, activeMailId, store.deliveries, true)
+    const mailStep = airMail.update(
+      dt,
+      time,
+      flight.pos,
+      activeMailId,
+      store.deliveries,
+      false,
+      chapterSpec.mails,
+      world.dynamicMailTargets,
+    )
     for (const delivered of mailStep.completed) {
       store.saveDelivery(delivered.id, new Date().toLocaleDateString('zh-CN'))
       if (goal?.kind === 'mail' && goal.mail.id === delivered.id) goal = undefined
@@ -471,7 +574,7 @@ function tick(now: number) {
       craft.plane,
       flight.speed,
       flight.isRolling ? 0.78 : flight.roll,
-      surfaceHeight(flight.pos.x, flight.pos.z),
+      chapterSpec.surfaceHeight(flight.pos.x, flight.pos.z),
       smokeOn,
       true,
     )
@@ -486,13 +589,14 @@ function mixSound() {
   sound.update(
     flight.speed,
     flight.pos,
-    surfaceHeight(x, z),
+    chapterSpec.surfaceHeight(x, z),
     daylight,
     rain,
     mode === 'photo',
     flight.rpmScale,
     world.cloudMist(flight.pos),
     world.phenomena,
+    chapterSpec.id,
   )
 }
 
@@ -507,6 +611,7 @@ function loop() {
 }
 
 function checkPhenomenaStamp() {
+  if (chapterSpec.id !== 'ch1') return
   const ph = world.phenomena
   if (ph.rainbow > 0.12 || ph.meteors > 0.12 || ph.lanterns > 0.25 || ph.aurora > 0.15) {
     awardStamp('rare_moment')
@@ -546,7 +651,9 @@ function savePhoto() {
     let message =
       `${subject.name} · ${'★'.repeat(rating.stars)} ${rating.label}` +
       (upgraded ? '（评级提升！）' : update ? '（已更新照片）' : '')
-    const completed = routes.find((r) => r.ids.includes(subject!.id) && !remaining(r, store.photos).length)
+    const completed = chapterSpec.routes.find(
+      (r) => r.ids.includes(subject!.id) && !remaining(r, store.photos).length,
+    )
     if (!update && completed) message = `${completed.name}完成 · 解锁${completed.paint}涂装`
     if (!persisted) message = '本次飞行已收录，浏览器无法永久保存'
     if (goal?.kind === 'subject' && goal.subject === subject) goal = undefined
@@ -555,13 +662,12 @@ function savePhoto() {
     el('flash').className = 'on'
     setTimeout(() => (el('flash').className = ''), 350)
     toast(message)
-    if (rating.stars === 3) awardStamp('gold_shot')
+    if (rating.stars === 3) awardStamp(chapterSpec.goldStampId)
     checkPhenomenaStamp()
     focus()
     return
   }
 
-  // Free scenic postcard capture with vintage parchment frame & place/weather stamp
   image.width = 840
   image.height = 580
   const ctx2d = image.getContext('2d')!
@@ -570,7 +676,8 @@ function savePhoto() {
   ctx2d.filter = filterCss
   ctx2d.drawImage(canvas, (canvas.width - sw) / 2, (canvas.height - sh) / 2, sw, sh, 20, 20, 800, 500)
   ctx2d.filter = 'none'
-  const place = flight.pos.y >= 220 ? '云上仙境' : region(flight.pos.x, flight.pos.z)
+  const skyName = chapterSpec.id === 'ch2' ? '星轨云海' : '云上仙境'
+  const place = flight.pos.y >= 220 ? skyName : chapterSpec.region(flight.pos.x, flight.pos.z)
   const { period, forecast } = world.options
   const mood = `${period ? times[period] : '旅途'} · ${forecast ? skies[forecast] : '漫游'}`
   ctx2d.fillStyle = '#243d3e'
@@ -582,7 +689,7 @@ function savePhoto() {
   ctx2d.textAlign = 'right'
   ctx2d.font = 'bold 14px Georgia, serif'
   ctx2d.fillStyle = '#b45a28'
-  ctx2d.fillText('SKYWARD · 云端航记', 816, 555)
+  ctx2d.fillText(`SKYWARD · ${chapterSpec.title}`, 816, 555)
   const postcard: Postcard = {
     id: String(Date.now()),
     src: image.toDataURL('image/jpeg', 0.8),
@@ -707,14 +814,23 @@ const journal = createJournalUI({
   coarse,
   store,
   sound,
-  world,
+  getChapter: () => chapterSpec,
+  getWorld: () => world,
   getMode: () => mode,
   getOrigin: () => origin,
-  getPos: () => (mode === 'home' ? new Flight().pos : flight.pos),
+  getPos: () => {
+    if (mode !== 'home') return flight.pos
+    const d = chapterSpec.departures[0]
+    return new T.Vector3(d.x, d.y, d.z)
+  },
   getYaw: () => flight.yaw,
   getGoal: () => goal,
   setGoal: (next) => {
     goal = next
+  },
+  onSwitchChapter: (id, startFlight = false) => {
+    mountChapter(id, startFlight, 0)
+    toast(`已切换至 ${chapters[id].badge} · ${chapters[id].title}`)
   },
   onStart: start,
   onSetMode: setMode,
@@ -732,6 +848,15 @@ const journal = createJournalUI({
     draw()
     if (mode === 'flight') hud()
   },
+})
+
+document.querySelectorAll<HTMLButtonElement>('[data-home-ch]').forEach((b) => {
+  b.onclick = () => {
+    const id = b.dataset.homeCh as ChapterId
+    if (id === chapterSpec.id) return
+    mountChapter(id, false)
+    toast(`已切换至 ${chapters[id].badge} · ${chapters[id].title}`)
+  }
 })
 
 on('start', () => start())
@@ -779,5 +904,5 @@ window.addEventListener('resize', () => {
   if (journal.getModal() === 'journal' && journal.getFilter() === '航图与任务') journal.openJournal()
 })
 
-setMode('home')
+mountChapter(store.chapter, false)
 resize()

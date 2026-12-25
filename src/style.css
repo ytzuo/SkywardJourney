@@ -171,8 +171,47 @@ h1 {
 .location {
   font-family: Georgia, 'PingFang SC', sans-serif;
 }
+.homeChapters {
+  display: inline-flex;
+  gap: 8px;
+  margin-top: 18px;
+  padding: 5px;
+  border-radius: 99px;
+  background: #122e38aa;
+  border: 1px solid #fff4;
+  backdrop-filter: blur(10px);
+}
+.homeChapters button {
+  padding: 7px 16px;
+  border-radius: 99px;
+  font-size: 14px;
+  color: #fff6dc;
+  background: transparent;
+}
+.homeChapters button.chosen {
+  background: var(--paper);
+  color: var(--ink);
+  box-shadow: 0 2px 8px #0a1f2833;
+}
+.chapterSwitch {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.chapterSwitch button {
+  flex: 1;
+  padding: 9px 14px;
+  font: bold 14px var(--serif);
+  background: #efe2c1;
+  border: 1px solid #d4bc8c;
+}
+.chapterSwitch button.chosen {
+  background: var(--ink);
+  color: var(--paper);
+  border-color: var(--ink);
+}
 .actions {
-  margin-top: clamp(32px, 7vh, 80px);
+  margin-top: clamp(22px, 5vh, 54px);
   gap: 14px;
 }
 .primary,

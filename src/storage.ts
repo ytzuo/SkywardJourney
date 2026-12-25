@@ -1,7 +1,8 @@
 import type { SmokeStyleId } from './stamps'
-import { flightStamps, smokeStyles } from './stamps'
-import { routes, remaining } from './expeditions'
+import { smokeStyles } from './stamps'
+import { remaining } from './expeditions'
 import type { Subject } from './world'
+import { allMailMissions, allRoutes, allStamps, allSubjectIds, type ChapterId } from './chapter'
 
 export type RecordCard = {
   src: string
@@ -24,6 +25,7 @@ export type FlightView = 'third' | 'cockpit' | 'wing'
 export type PassportBackup = {
   version: 2
   exportedAt: string
+  chapter?: ChapterId
   paint: string
   smokeStyle: SmokeStyleId
   stamps: Record<string, string>
@@ -38,6 +40,7 @@ const SMOKE_KEY = 'skyward.v1.smokeStyle'
 const PAINT_KEY = 'skyward.v1.paint'
 const MAIL_KEY = 'skyward.v1.mail'
 const VIEW_KEY = 'skyward.v1.view'
+const CHAPTER_KEY = 'skyward.v1.chapter'
 const storageKey = (id: string) => 'skyward.v1.' + id
 
 export class SkywardStore {
@@ -48,15 +51,19 @@ export class SkywardStore {
   smokeStyle: SmokeStyleId = 'classic'
   paint = '晨曦红'
   flightView: FlightView = 'third'
+  chapter: ChapterId = 'ch1'
 
-  load(items: readonly Subject[], validMailIds: readonly string[]) {
+  load(items?: readonly Subject[], validMailIds?: readonly string[]) {
+    const subjectIds = new Set([...allSubjectIds, ...(items?.map((s) => s.id) ?? [])])
+    const mailIds = new Set([...allMailMissions.map((m) => m.id), ...(validMailIds ?? [])])
+
     this.photos.clear()
-    for (const s of items) {
+    for (const id of subjectIds) {
       try {
-        const card = JSON.parse(localStorage.getItem(storageKey(s.id)) || 'null')
+        const card = JSON.parse(localStorage.getItem(storageKey(id)) || 'null')
         if (card?.src?.startsWith('data:image/jpeg;base64,') && typeof card.date === 'string') {
           const stars = card.stars === 3 || card.stars === 2 || card.stars === 1 ? card.stars : 1
-          this.photos.set(s.id, {
+          this.photos.set(id, {
             src: card.src,
             date: card.date,
             stars,
@@ -91,7 +98,7 @@ export class SkywardStore {
     try {
       const saved = JSON.parse(localStorage.getItem(STAMP_KEY) || '{}')
       if (saved && typeof saved === 'object') {
-        for (const s of flightStamps) {
+        for (const s of allStamps) {
           if (typeof saved[s.id] === 'string') this.stamps.set(s.id, saved[s.id])
         }
       }
@@ -103,7 +110,7 @@ export class SkywardStore {
     try {
       const saved = JSON.parse(localStorage.getItem(MAIL_KEY) || '{}')
       if (saved && typeof saved === 'object') {
-        for (const id of validMailIds) {
+        for (const id of mailIds) {
           if (typeof saved[id] === 'string') this.deliveries.set(id, saved[id])
         }
       }
@@ -123,7 +130,7 @@ export class SkywardStore {
     this.paint = '晨曦红'
     try {
       const saved = localStorage.getItem(PAINT_KEY)
-      const route = routes.find((r) => r.paint === saved && !remaining(r, this.photos).length)
+      const route = allRoutes.find((r) => r.paint === saved && !remaining(r, this.photos).length)
       if (route) this.paint = route.paint
     } catch {
       /* storage unavailable */
@@ -134,6 +141,13 @@ export class SkywardStore {
       if (savedView === 'third' || savedView === 'cockpit' || savedView === 'wing') {
         this.flightView = savedView
       }
+    } catch {
+      /* storage unavailable */
+    }
+
+    try {
+      const savedCh = localStorage.getItem(CHAPTER_KEY)
+      if (savedCh === 'ch1' || savedCh === 'ch2') this.chapter = savedCh
     } catch {
       /* storage unavailable */
     }
@@ -213,9 +227,28 @@ export class SkywardStore {
     }
   }
 
-  goldStarCount() {
+  saveChapter(ch: ChapterId) {
+    this.chapter = ch
+    try {
+      localStorage.setItem(CHAPTER_KEY, ch)
+    } catch {
+      /* storage unavailable */
+    }
+  }
+
+  goldStarCount(ids?: readonly string[]) {
     let n = 0
-    for (const c of this.photos.values()) if (c.stars === 3) n++
+    if (ids) {
+      for (const id of ids) if (this.photos.get(id)?.stars === 3) n++
+    } else {
+      for (const c of this.photos.values()) if (c.stars === 3) n++
+    }
+    return n
+  }
+
+  countIn(map: ReadonlyMap<string, unknown>, ids: readonly string[]) {
+    let n = 0
+    for (const id of ids) if (map.has(id)) n++
     return n
   }
 
@@ -223,6 +256,7 @@ export class SkywardStore {
     return {
       version: 2,
       exportedAt: new Date().toISOString(),
+      chapter: this.chapter,
       paint: this.paint,
       smokeStyle: this.smokeStyle,
       stamps: Object.fromEntries(this.stamps),
@@ -235,9 +269,9 @@ export class SkywardStore {
   importBackup(raw: unknown, validSubjectIds: readonly string[], validMailIds: readonly string[]) {
     if (!raw || typeof raw !== 'object') return { ok: false as const, error: '存档格式无效' }
     const data = raw as Partial<PassportBackup>
-    const subjectSet = new Set(validSubjectIds)
-    const mailSet = new Set(validMailIds)
-    const stampSet = new Set(flightStamps.map((s) => s.id))
+    const subjectSet = new Set([...allSubjectIds, ...validSubjectIds])
+    const mailSet = new Set([...allMailMissions.map((m) => m.id), ...validMailIds])
+    const stampSet = new Set(allStamps.map((s) => s.id))
 
     let photoCount = 0
     if (data.photos && typeof data.photos === 'object') {
@@ -288,7 +322,7 @@ export class SkywardStore {
     }
 
     if (typeof data.paint === 'string') {
-      const route = routes.find((r) => r.paint === data.paint && !remaining(r, this.photos).length)
+      const route = allRoutes.find((r) => r.paint === data.paint && !remaining(r, this.photos).length)
       if (route) this.savePaint(route.paint)
     }
 
