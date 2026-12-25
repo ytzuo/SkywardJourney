@@ -19,6 +19,8 @@ const { conditions, cycle } = await vite.ssrLoadModule('/src/climate.ts')
 const { airMailMissions, createAirMailSystem, findDropTarget } = await vite.ssrLoadModule('/src/mail.ts')
 const { applyCameraPose, nextFlightView, targetFlightFov } = await vite.ssrLoadModule('/src/camera.ts')
 const { SkywardStore } = await vite.ssrLoadModule('/src/storage.ts')
+const { chapters, Ch2StampTracker, allRoutes, allSubjectIds } = await vite.ssrLoadModule('/src/chapter.ts')
+const { musicProfile } = await vite.ssrLoadModule('/src/music.ts')
 await vite.close()
 
 test('level flight, banking and throttle', () => {
@@ -468,4 +470,98 @@ test('passport backup export and import validates schema and restores progress c
 
   const bad = storeB.importBackup('invalid', ['gulls'], ['mill_to_light'])
   assert.equal(bad.ok, false)
+})
+
+test('chapter 2 builds sixteen unique wonders, valid building finishes, visible flamingo flock, and finite transforms', () => {
+  const ch2 = chapters.ch2
+  const scene = new T.Scene()
+  const cam = new T.PerspectiveCamera(54, 16 / 9, 0.18, 3000)
+  const world = ch2.buildWorld(scene)
+  assert.equal(world.items.length, 16)
+  assert.equal(new Set(world.items.map((s) => s.id)).size, 16)
+  assert.equal(ch2.routes.length, 4)
+  assert.deepEqual(new Set(ch2.routes.flatMap((r) => r.ids)), new Set(world.items.map((s) => s.id)))
+  assert.equal(allRoutes.length, 10)
+  assert.equal(allSubjectIds.length, 40)
+
+  // First takeoff view frames the Flamingo flock ahead
+  const dep = ch2.departures[0]
+  cam.position.set(dep.x, dep.y, dep.z)
+  cam.rotation.x = -0.13
+  cam.updateMatrixWorld()
+  world.animate(0, cam)
+  const fp = world.items.find((s) => s.id === 'flamingos').point.clone().project(cam)
+  assert.ok(fp.z > 0 && fp.z < 1 && Math.hypot(fp.x * cam.aspect, fp.y) < 0.45)
+
+  // Verify finite transforms and valid finish attributes across simulation times
+  for (const t of [0, 5, 22, 95]) {
+    world.animate(t, cam, new T.Vector3(dep.x, dep.y, dep.z))
+    scene.updateMatrixWorld(true)
+    scene.traverse((o) => {
+      assert.ok(o.matrixWorld.elements.every(Number.isFinite))
+      const fin = o.geometry?.attributes?.finish
+      if (fin) {
+        assert.equal(fin.count, o.geometry.attributes.position.count)
+        assert.ok(fin.array.every(Number.isFinite))
+      }
+    })
+  }
+})
+
+test('chapter 2 departures clear terrain, turn back safely, and support dynamic train airmail, stamps, and music', () => {
+  const ch2 = chapters.ch2
+  for (const { name, x, y, z, yaw } of ch2.departures) {
+    assert.equal(ch2.region(x, z), name)
+    assert.ok(y >= ch2.surfaceHeight(x, z) + 7, name)
+    const f = new Flight(ch2.clearance, ch2.scenicWaypoints)
+    f.pos.set(x, y, z)
+    f.yaw = yaw
+    let turned = false
+    for (let i = 0; i < 60 * 110; i++) {
+      f.step(1 / 60, 0, 0, 1)
+      if (f.turnBack) turned = true
+      assert.ok(Math.hypot(f.pos.x, f.pos.z) < ch2.extent && f.pos.y >= ch2.surfaceHeight(f.pos.x, f.pos.z) + 6.999)
+    }
+    assert.ok(turned, name)
+  }
+
+  // Dynamic moving Sea Train airmail drop
+  const scene = new T.Scene()
+  const world = ch2.buildWorld(scene)
+  world.animate(8, new T.PerspectiveCamera())
+  const trainPt = world.dynamicMailTargets.get('ch2_mirror_train')
+  assert.ok(trainPt)
+  const mailSys = createAirMailSystem(scene, ch2.surfaceHeight)
+  const delivered = new Map()
+  const dropPos = new T.Vector3(trainPt.x + 15, 72, trainPt.z + 15)
+  const dropRes = mailSys.drop(dropPos, 0, 20, 'ch2_mirror_train', delivered, ch2.mails, world.dynamicMailTargets)
+  assert.equal(dropRes.launched, true)
+  assert.equal(dropRes.inRangeTarget?.id, 'ch2_mirror_train')
+  let done = false
+  for (let i = 0; i < 300; i++) {
+    const step = mailSys.update(0.05, i * 0.05, dropPos, 'ch2_mirror_train', delivered, false, ch2.mails, world.dynamicMailTargets)
+    if (step.completed.some((m) => m.id === 'ch2_mirror_train')) {
+      done = true
+      break
+    }
+  }
+  assert.ok(done)
+
+  // Chapter 2 stamps & bespoke music palettes
+  const tracker = new Ch2StampTracker()
+  const got = new Set()
+  const feed = (dt, p, g, tp) => {
+    for (const id of tracker.step(dt, p, g, tp)) got.add(id)
+  }
+  feed(0.1, new T.Vector3(0, 60, -1035), 25, trainPt)
+  feed(0.1, new T.Vector3(0, 60, -1045), 25, trainPt)
+  feed(0.1, new T.Vector3(1385, 22, 198), -2, trainPt)
+  feed(0.1, new T.Vector3(1385, 22, 208), -2, trainPt)
+  for (let i = 0; i < 32; i++) feed(0.1, new T.Vector3(trainPt.x + 12, 12, trainPt.z), -2, trainPt)
+  feed(0.1, new T.Vector3(-225, 240, -215), 10, trainPt)
+  for (const id of ['ch2_dune_arch', 'ch2_secret_cove', 'ch2_mirror_skim', 'ch2_train_escort', 'ch2_astral_city']) {
+    assert.ok(got.has(id), 'missing ch2 stamp ' + id)
+  }
+  assert.equal(musicProfile('valley', 1, false, 0, 'ch2').timbre, 'chime')
+  assert.equal(musicProfile('canyon', 1, false, 0, 'ch2').timbre, 'piano')
 })
