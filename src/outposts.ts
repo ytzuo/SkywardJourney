@@ -531,6 +531,14 @@ export function outposts(
       }
       box(hut, wood, 0, -0.55, 11, 4, 0.66, 11)
       for (const k of [-1, 1]) for (const s of [-1, 1]) tube(hut, wood, k * 7, -6, s * 5, 0.7, 0.96, 13, 6)
+      // Festive floating-market overhead lantern garland & colorful stall canopy along pier
+      for (const k of [-1, 1]) tube(pier, wood, k * 2.8, 3.8, offset, 0.16, 0.2, 7.6, 5)
+      rod(pier, wood, 0.08, [-2.8, 7.2, offset], [2.8, 7.2, offset])
+      finish(box(pier, i % 2 ? 0xffc652 : 0xff7b42, 0, 6.4, offset, 0.95, 1.35, 0.95), 'lit')
+      if (i % 2 === 0) {
+        box(pier, [spruce, 0xf4ae30, red][Math.floor(i / 2) % 3], 4.6, 3.6, offset, 4.2, 0.32, 7.5).rotation.z = -0.22
+        box(pier, wood, 4.6, 1.2, offset, 2.4, 1.4, 5.2)
+      }
       if (i === 1) {
         addPerson(pier, 0.8, 0.55, offset + 4, {
           coat: 0xd9872b,
@@ -565,9 +573,12 @@ export function outposts(
       y = height(x, z)
     const size = 6 + rand() * 18,
       h = 12 + rand() * 39
-    if ((abs(x - 984) < 22 || abs(x - 1462) < 22) && abs(z - gorge(x)) < 154) continue
-    tube(rock, 0xbd5d37, x, y + h * 0.34, z, size * 0.64, size, h, 6)
-    tube(rock, 0xeaa064, x, y + h * 0.84, z, size * 0.72, size * 0.78, 3, 6)
+    if ((abs(x - 984) < 22 || abs(x - 1462) < 22 || abs(x - 1235) < 28) && abs(z - gorge(x)) < 154) continue
+    // Stepped stratified terracotta-ochre mesa formations
+    tube(rock, 0xa84d2c, x, y + h * 0.2, z, size * 0.88, size * 1.08, h * 0.44, 7)
+    tube(rock, 0xc76338, x, y + h * 0.56, z, size * 0.68, size * 0.84, h * 0.36, 7)
+    tube(rock, 0xe39054, x, y + h * 0.82, z, size * 0.78, size * 0.64, h * 0.16, 7)
+    tube(rock, 0xf0b274, x, y + h * 0.94, z, size * 0.72, size * 0.76, 2.6, 7)
   }
   for (const [x, z] of [
     [-965, 103],
@@ -614,6 +625,155 @@ export function outposts(
     autumn.setColorAt(autumn.count++, new T.Color().setRGB(1, 0.25 + 0.65 * rand(), 0.35))
   }
   west.add(autumn)
+
+  // ==========================================================================
+  // Frontier Fly-Through Landmarks & Signature Wonders (All 4 Outer Biomes)
+  // ==========================================================================
+  // 1. North (霜冠雪山): Glacial Lake Aurora Village, Polar Beacons & Frozen Waterfall
+  for (const [cx, cz, ang] of [
+    [-76, -1296, 0.52],
+    [-46, -1282, 0.25],
+    [68, -1294, -0.45],
+  ]) {
+    const chY = Math.max(height(cx, cz), 2)
+    const chalet = lodge(snow, cx, chY - 1, cz, 0xdceeff, ang)
+    box(chalet, wood, 0, -6, 0, 15, 12, 11)
+  }
+  for (const [bx, bz] of [
+    [-60, -1318],
+    [56, -1318],
+  ]) {
+    const by = Math.max(height(bx, bz), 1)
+    tube(snow, wood, bx, by + 7, bz, 0.9, 1.35, 16, 7)
+    finish(box(snow, 0xffd066, bx, by + 16.2, bz, 2.2, 3.0, 2.2), 'lit')
+    tube(snow, red, bx, by + 18.8, bz, 0.2, 2.4, 2.4, 6)
+  }
+  // Frozen glacial waterfall cascading down the north icy cliff wall into the lake
+  for (let i = -3; i <= 3; i++) {
+    const fx = i * 7.2
+    const fz = -1476 + Math.abs(i) * 4.5
+    const fy = height(fx, fz)
+    const fh = Math.max(24, fy + 10)
+    tube(snow, i % 2 ? 0x99d9ed : 0xd8f3ff, fx, fh * 0.45, fz, 2.4, 4.6, fh, 6).rotation.x = 0.24
+  }
+
+  // 2. South (琉璃群岛): Natural Fly-Through Sea Arch (28, 0, 1145) & Shallow Coral Reefs
+  const seaArch = group(sea, 28, 0, 1145)
+  for (const s of [-1, 1]) {
+    tube(seaArch, 0xd9bf8c, s * 29, 10, 0, 7.5, 12.5, 28, 7)
+    tube(seaArch, 0xbfa376, s * 26, 26, 0, 6.4, 8.2, 14, 7)
+  }
+  for (let j = 0; j < 11; j++) {
+    const a = ((j + 0.5) * Math.PI) / 11
+    const ax = 28 * cos(a),
+      ay = 16 + 24 * sin(a)
+    box(seaArch, j % 2 ? 0xd9be8a : 0xc5a87a, ax, ay, 0, 9.5, 6.2, 13.5).rotation.z = a - Math.PI / 2
+    if (j >= 3 && j <= 7) {
+      oval(seaArch, 0x5ba85a, ax, ay + 4.4, 0, 6.8, 2.6, 7.2, 6)
+    }
+  }
+  // Miniature windswept palm perched atop the natural sea arch
+  taperRod(seaArch, 0x8f5b33, 0.55, 0.28, [5, 42, 0], [8, 51, 0], 5)
+  for (let k = 0; k < 5; k++) {
+    const lg = group(seaArch, 8, 51, 0)
+    lg.rotation.y = (k * tau) / 5
+    oval(lg, k % 2 ? 0x3b8757 : 0x67a545, 2.6, 0.2, 0, 3.2, 0.25, 0.9, 5).rotation.z = -0.25
+  }
+  // Colorful shallow-water coral reefs ringing the turquoise lagoon
+  const coralColors = [0xf27961, 0xf6b94c, 0x4cc4a6, 0xe86b8b]
+  for (let i = 0; i < 36; i++) {
+    const a = i * 2.39996
+    const cx = (i % 2 ? 1 : -1) * (42 + (i % 5) * 32)
+    const cz = 880 + (i * 21) % 720
+    if (height(cx, cz) > -0.6 || height(cx, cz) < -5.8) continue
+    oval(sea, coralColors[i % 4], cx, -1.1, cz, 4.5 + (i % 3) * 2.4, 1.3, 3.8 + (i % 4) * 1.8, 6).rotation.y = a
+  }
+
+  // 3. East (丹霞峡谷): Natural Red-Rock Canyon Arch (1235, gorge(1235)) & Animated Cliff Waterfall
+  const czArch = gorge(1235)
+  const redArch = group(rock, 1235, 0, czArch)
+  for (let j = 0; j < 13; j++) {
+    const a = ((j + 0.5) * Math.PI) / 13
+    const az = 68 * cos(a),
+      ay = 52 + 64 * sin(a)
+    box(redArch, j % 2 ? 0xc55b35 : 0xdc7a48, 0, ay, az, 16.5, 11.5, 17.5).rotation.x = -(a - Math.PI / 2)
+  }
+  // Animated cascading waterfall down the northern canyon cliff near x = 1142
+  const wfX = 1142,
+    wfZ = gorge(wfX) - 52
+  const wfUniforms = { clock: { value: 0 } }
+  const wfMesh = new T.Mesh(
+    new T.PlaneGeometry(14, 112, 4, 12),
+    new T.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      side: T.DoubleSide,
+      uniforms: wfUniforms,
+      vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+      fragmentShader: `
+        uniform float clock;
+        varying vec2 vUv;
+        void main() {
+          float yDown = vUv.y + clock * 0.58;
+          float ribbons = 0.5 + 0.5 * sin(vUv.x * 28.0 + sin(yDown * 5.0) * 0.55);
+          float fine = 0.5 + 0.5 * sin(vUv.x * 54.0 - yDown * 6.5 + 1.5);
+          float drift = 0.5 + 0.5 * sin(yDown * 18.0 + vUv.x * 11.0);
+          float streak = smoothstep(0.28, 0.92, ribbons * 0.58 + fine * 0.26 + drift * 0.16);
+          float edge = pow(sin(vUv.x * 3.14159), 0.75);
+          float vFade = smoothstep(0.0, 0.16, vUv.y) * smoothstep(1.0, 0.9, vUv.y);
+          vec3 col = mix(vec3(0.72, 0.92, 0.98), vec3(1.0), streak * 0.8);
+          gl_FragColor = vec4(col, edge * vFade * (0.48 + 0.38 * streak));
+        }
+      `,
+    }),
+  )
+  wfMesh.position.set(wfX, 54, wfZ)
+  east.add(wfMesh)
+  const wfPool = new T.Mesh(
+    new T.RingGeometry(4, 13, 18).rotateX(-Math.PI / 2),
+    new T.MeshBasicMaterial({ color: 0xeef9ff, transparent: true, opacity: 0.45, depthWrite: false }),
+  )
+  wfPool.position.set(wfX, 0.4, wfZ + 4)
+  east.add(wfPool)
+  animate.push((t: number) => {
+    wfUniforms.clock.value = t
+    wfPool.scale.setScalar(0.92 + 0.14 * sin(t * 4.2))
+  })
+
+  // 4. West (杉海森林): Ancient Spirit Tree, Mossy Shrine Gate & Hidden Firefly Lake Boathouse
+  const stX = -1370,
+    stZ = -114,
+    stY = Math.max(height(stX, stZ), 2)
+  const spirit = group(woods, stX, stY - 2, stZ)
+  taperRod(spirit, 0x5c3620, 6.2, 3.6, [0, 0, 0], [0, 28, 0], 9)
+  // Buttressed roots + glowing golden-moss spirit veins along trunk
+  for (let k = 0; k < 6; k++) {
+    const a = (k * tau) / 6
+    taperRod(spirit, 0x5c3620, 2.2, 0.8, [cos(a) * 4.2, 8, sin(a) * 4.2], [cos(a) * 12.5, -1, sin(a) * 12.5], 6)
+    taperRod(spirit, 0x6b3e24, 2.0, 0.9, [0, 24, 0], [cos(a) * 16.5, 38 + (k % 2) * 5, sin(a) * 16.5], 6)
+    finish(box(spirit, 0xffd166, cos(a) * 14.5, 31 + (k % 2) * 3, sin(a) * 14.5, 1.1, 1.8, 1.1), 'lit')
+  }
+  for (let k = 0; k < 7; k++) {
+    const a = (k * tau) / 7
+    oval(spirit, k % 2 ? 0x2f7d58 : 0x4ca160, cos(a) * 15, 42 + (k % 3) * 3, sin(a) * 15, 12.5, 8.5, 11.5, 8)
+  }
+  oval(spirit, 0xe8b24c, 0, 51, 0, 14.5, 9.2, 13.5, 9)
+  // Vermilion woodland shrine gate (鸟居) + glowing stone lanterns beside the Spirit Tree
+  const gate = group(woods, stX, stY, stZ + 22)
+  for (const s of [-1, 1]) {
+    tube(gate, red, s * 5.2, 6.2, 0, 0.58, 0.72, 12.5, 7)
+    finish(box(gate, 0xffce5c, s * 8.4, 3.4, 2.2, 1.1, 1.4, 1.1), 'lit')
+    tube(gate, 0x9b9282, s * 8.4, 1.4, 2.2, 0.65, 0.95, 2.8, 6)
+  }
+  box(gate, red, 0, 12.4, 0, 15.6, 1.25, 1.45)
+  box(gate, red, 0, 9.8, 0, 11.4, 0.75, 0.85)
+  // Hidden wooden lakeside boathouse & lantern jetty on the eastern edge of the firefly lake
+  const bh = lodge(woods, -1286, 2.2, 22, spruce, -Math.PI / 2)
+  box(bh, wood, 0, -4, 0, 15, 8, 11)
+  box(woods, wood, -1303, 1.6, 22, 18, 0.65, 6.5)
+  finish(box(woods, 0xffcf60, -1311, 5.2, 24.5, 0.95, 1.35, 0.95), 'lit')
+  tube(woods, wood, -1311, 2.8, 24.5, 0.2, 0.25, 4.5, 6)
+
   for (const decor of [snow, sea, rock, woods]) {
     const batch = bake(decor, architecture(uniforms))
     batch.castShadow = batch.receiveShadow = true
