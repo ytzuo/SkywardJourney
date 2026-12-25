@@ -701,16 +701,32 @@ article small {
 }
 .missions {
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  align-items: center;
-  margin-top: 18px;
-  gap: 20px;
+  grid-template-columns: 0.92fr 1.08fr;
+  align-items: start;
+  margin-top: 14px;
+  gap: 18px;
+}
+.atlasCol {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
 }
 .atlas {
   position: relative;
   aspect-ratio: 1;
   background: radial-gradient(#f7ebc8, #ebd6a7);
   border-radius: 50%;
+}
+.quickDepart {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+}
+.quickDepart button {
+  font-size: 12px;
+  padding: 4px 8px;
+  background: #dfdfb6;
 }
 .atlas svg {
   width: 100%;
@@ -722,9 +738,9 @@ article small {
   transform: translate(-50%, -50%);
   padding: 0;
   border-radius: 50%;
-  width: clamp(19px, 2.6vw, 28px);
+  width: clamp(19px, 2.4vw, 26px);
   aspect-ratio: 1;
-  font-size: 12px;
+  font-size: 11px;
   color: white;
   background: var(--ink);
   box-shadow: 0 0 0 2px var(--paper);
@@ -736,21 +752,35 @@ article small {
   color: #be4027;
   text-shadow: 0 0 4px white;
   text-align: center;
-  font: normal 22px/1 sans-serif;
+  font: normal 20px/1 sans-serif;
 }
 .routes .route {
   border-top: 1px solid #d3be91;
-  margin: 10px 0;
-  padding-top: 10px;
+  margin: 6px 0;
+  padding-top: 6px;
 }
 .routes strong {
-  display: block;
-  font: bold 18px var(--serif);
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  font: bold 15px var(--serif);
+}
+.routes strong span {
+  font: 600 12px system-ui, sans-serif;
+  color: #836440;
 }
 .routes button {
-  font-size: 13px;
-  margin: 3px 4px 3px 0;
-  padding: 6px 8px;
+  font-size: 12px;
+  margin: 2px 3px 2px 0;
+  padding: 4px 7px;
+}
+.routes .route small {
+  font-size: 12px;
+}
+.paintRow {
+  margin-top: 4px;
+  padding-top: 6px;
+  border-top: 1px solid #d3be91;
 }
 .routes button i {
   width: 12px;

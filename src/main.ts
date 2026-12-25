@@ -163,14 +163,18 @@ function draw() {
   } else if (orbitPhoto) {
     p.position.copy(flight.pos)
     p.rotation.set(flight.pitch, flight.yaw, flight.roll, 'YXZ')
-    const dist = 17.5 / Math.sqrt(zoom)
+    const dist = 18.5 / Math.sqrt(zoom)
     const cp = Math.cos(lookY)
+    // Subtle rule-of-thirds framing offset so the biplane rests gracefully off-center instead of behind the reticle
+    const focusX = flight.pos.x - Math.sin(flight.yaw) * 4.2 + Math.cos(flight.yaw) * 2.8
+    const focusY = flight.pos.y + 1.15
+    const focusZ = flight.pos.z - Math.cos(flight.yaw) * 4.2 - Math.sin(flight.yaw) * 2.8
     cam.position.set(
-      flight.pos.x + Math.sin(lookX) * cp * dist,
-      Math.max(flight.pos.y - Math.sin(lookY) * dist, clearance(flight.pos.x, flight.pos.z) + 2, 2),
-      flight.pos.z + Math.cos(lookX) * cp * dist,
+      focusX + Math.sin(lookX) * cp * dist,
+      Math.max(focusY - Math.sin(lookY) * dist, clearance(flight.pos.x, flight.pos.z) + 2, 2),
+      focusZ + Math.cos(lookX) * cp * dist,
     )
-    cam.lookAt(flight.pos.x, flight.pos.y + 0.6, flight.pos.z)
+    cam.lookAt(focusX, focusY, focusZ)
   } else {
     cam.position.copy(flight.pos)
     cam.rotation.set(lookY, lookX, 0, 'YXZ')
@@ -243,8 +247,8 @@ function setMode(next: Mode) {
   } else scene.add(craft.plane)
   craft.plane.scale.setScalar(1)
   if (mode === 'photo') {
-    lookX = flight.yaw
-    lookY = orbitPhoto ? -0.18 : flight.pitch - 0.13
+    lookX = orbitPhoto ? flight.yaw - 0.54 : flight.yaw
+    lookY = orbitPhoto ? -0.14 : flight.pitch - 0.13
     if (goal && !orbitPhoto) {
       const direction = goal.point.clone().sub(flight.pos)
       lookX = Math.atan2(-direction.x, -direction.z)
@@ -586,7 +590,7 @@ function missions() {
   grid.className = 'missions'
   const pos = mode === 'home' ? new Flight().pos : flight.pos
   const at = (x: number, z: number) => `left:${50 + (x * 50) / extent}%;top:${50 + (z * 50) / extent}%`
-  grid.innerHTML = `<div class="atlas">
+  grid.innerHTML = `<div class="atlasCol"><div class="atlas">
     <svg viewBox="-${extent} -${extent} ${2 * extent} ${2 * extent}" aria-hidden="true">
       <circle r="${radius}" fill="#c3cb92" stroke="#957645" stroke-width="6" stroke-dasharray="14 12"/>
       <path fill="#91b584" d="M-660 -300L-302 -498 -360 210 -540 405Z M250 -395L640 -240 575 386 294 260Z"/>
@@ -605,11 +609,11 @@ function missions() {
     </svg>
     ${world.items.map((s, i) => `<button data-point="${s.id}" aria-label="${s.name}" title="${s.name}" style="${at(s.point.x, s.point.z)}" class="${photos.has(s.id) ? 'done' : ''}">${i + 1}</button>`).join('')}
     <i style="${at(pos.x, pos.z)};transform:translate(-50%,-50%) rotate(${mode === 'home' ? 0 : -flight.yaw}rad)">▲</i>
-    </div><div class="routes"><small>▲ 当前位置　·　点选航标查看线索</small>
+    </div><div class="quickDepart"><small>快捷起飞：</small>${departures.map((d, i) => `<button data-jump="${i}">${d.name}</button>`).join('')}</div></div><div class="routes"><small>▲ 当前位置　·　点选航标查看线索</small>
     ${routes
       .map((route, i) => {
         const left = remaining(route, photos)
-        return `<div class="route"><strong>${route.name}　${route.ids.length - left.length}/${route.ids.length}</strong>
+        return `<div class="route"><strong>${route.name}　<span>${route.ids.length - left.length}/${route.ids.length}</span></strong>
       <div>${route.ids
         .map((id) => {
           const n = world.items.findIndex((s) => s.id === id)
@@ -619,7 +623,7 @@ function missions() {
       ${left.length ? `<small>集齐解锁 · ${route.paint}涂装</small>` : paintButton(i)}</div>`
       })
       .join('')}
-    ${paintButton(-1)}</div>`
+    <div class="paintRow">${paintButton(-1)}</div></div>`
   // Keep moving subjects selectable when their map coordinates coincide.
   const atlas = grid.querySelector<HTMLElement>('.atlas')!
   const pins = atlas.querySelectorAll('button')
@@ -642,6 +646,13 @@ function missions() {
   })
   grid.querySelectorAll<HTMLButtonElement>('[data-point]').forEach((b) => {
     b.onclick = () => detail(world.items.find((s) => s.id === b.dataset.point)!)
+  })
+  grid.querySelectorAll<HTMLButtonElement>('[data-jump]').forEach((b) => {
+    b.onclick = () => {
+      goal = undefined
+      dismiss()
+      start(Number(b.dataset.jump))
+    }
   })
   grid.querySelectorAll<HTMLButtonElement>('[data-paint]').forEach((b) => {
     b.onclick = () => {
@@ -824,8 +835,8 @@ function toggleSmoke() {
 function toggleCamView() {
   if (mode !== 'photo' || modal) return
   orbitPhoto = !orbitPhoto
-  lookX = flight.yaw
-  lookY = orbitPhoto ? -0.18 : flight.pitch - 0.13
+  lookX = orbitPhoto ? flight.yaw - 0.54 : flight.yaw
+  lookY = orbitPhoto ? -0.14 : flight.pitch - 0.13
   syncPhotoUI()
   draw()
   focus()

@@ -280,8 +280,10 @@ export function valley(scene: T.Scene) {
     const a = i * 2.4,
       r = 425 + random() * 805
     const x = r * sin(a),
-      z = r * cos(a),
-      y = (r > 655 ? 258 : 145) + random() * 175
+      z = r * cos(a)
+    let y = (r > 655 ? 258 : 145) + random() * 175
+    // Keep drifting cumulus clouds (including ±96m outer puffs) gracefully above the Westwind Airship (r ≈ 597, y ≈ 188)
+    if (abs(r - 597) < 165 && y < 245) y = 252 + (y % 48)
     const deck = i % 2 ? cloudsHigh : clouds
     for (let j = -3; j <= 3; j++) {
       const size = (4 - abs(j)) * (6 + random() * 9)
@@ -778,7 +780,7 @@ export function valley(scene: T.Scene) {
     animate(t: number, camera: T.Camera, planePos?: T.Vector3) {
       const { dark, rain, cloud, mist, step } = weather.update(t, camera)
       wildlife(t, camera.position, dark, rain, planePos)
-      thermals.animate(t, 1 - dark)
+      thermals.animate(t, 1 - dark, !!planePos)
       phenomena.update(t, 1 - dark, cloud, rain, mist, weather.options.forecast)
       animateWavers(wavers, t, planePos)
       tramwayItem.point.copy(frontierAnchors.tramway)

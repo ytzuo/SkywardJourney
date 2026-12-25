@@ -4,35 +4,65 @@ import { tau } from './shapes'
 const { sin, cos, abs, max, min, hypot } = Math
 
 // ============================================================================
-// 1. Wingtip Vortex / Smoke Trails + Low-Altitude Water Skimming Spray
+// 1. Soft Feathered Wingtip Vortex / Smoke Trails + Fine Water-Skimming Spray
 // ============================================================================
 export function createFlightTrails(scene: T.Scene) {
-  const N = 44
-  const white = new T.Color(0xfff9ee)
+  const N = 48
+  const white = new T.Color(0xfffaf0)
   const smokeTint = new T.Color(0xe73824)
   const curColor = new T.Color()
 
   function makeRibbon() {
     const geo = new T.BufferGeometry()
     const pos = new Float32Array(N * 2 * 3)
-    const col = new Float32Array(N * 2 * 3)
+    const uvs = new Float32Array(N * 2 * 2)
     const idx: number[] = []
-    for (let i = 0; i < N - 1; i++) {
-      const a = i * 2,
-        b = a + 1,
-        c = a + 2,
-        d = a + 3
-      idx.push(a, b, c, b, d, c)
+    for (let i = 0; i < N; i++) {
+      const u = 1 - i / (N - 1) // 1 at wingtip, 0 at tail
+      uvs[i * 4] = u
+      uvs[i * 4 + 1] = 0
+      uvs[i * 4 + 2] = u
+      uvs[i * 4 + 3] = 1
+      if (i < N - 1) {
+        const a = i * 2,
+          b = a + 1,
+          c = a + 2,
+          d = a + 3
+        idx.push(a, b, c, b, d, c)
+      }
     }
     geo.setAttribute('position', new T.BufferAttribute(pos, 3))
-    geo.setAttribute('color', new T.BufferAttribute(col, 3))
+    geo.setAttribute('uv', new T.BufferAttribute(uvs, 2))
     geo.setIndex(idx)
-    const mat = new T.MeshBasicMaterial({
-      vertexColors: true,
+    const uniforms = {
+      tint: { value: white.clone() },
+      opacity: { value: 0.45 },
+    }
+    const mat = new T.ShaderMaterial({
       transparent: true,
-      opacity: 0.48,
       side: T.DoubleSide,
       depthWrite: false,
+      uniforms,
+      vertexShader: `
+        varying vec2 vUv;
+        void main() {
+          vUv = uv;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: `
+        uniform vec3 tint;
+        uniform float opacity;
+        varying vec2 vUv;
+        void main() {
+          // Soft feathered edges across ribbon width + organic wispy fade along the tail
+          float edge = sin(vUv.y * 3.14159265);
+          edge = pow(max(edge, 0.0), 1.65);
+          float tail = pow(vUv.x, 1.45) * smoothstep(1.0, 0.94, vUv.x);
+          float wisp = 0.82 + 0.18 * sin(vUv.x * 26.0 + vUv.y * 4.0);
+          gl_FragColor = vec4(tint, opacity * edge * tail * wisp);
+        }
+      `,
     })
     const mesh = new T.Mesh(geo, mat)
     mesh.frustumCulled = false
@@ -40,7 +70,7 @@ export function createFlightTrails(scene: T.Scene) {
     const pts = Array.from({ length: N }, () => new T.Vector3())
     const halfs = new Float32Array(N)
     const ups = Array.from({ length: N }, () => new T.Vector3(0, 1, 0))
-    return { mesh, geo, pos, col, mat, pts, halfs, ups }
+    return { mesh, geo, pos, uniforms, pts, halfs, ups }
   }
 
   const ribbons = [makeRibbon(), makeRibbon()]
@@ -49,12 +79,13 @@ export function createFlightTrails(scene: T.Scene) {
   const rightAxis = new T.Vector3()
   let initialized = false
   let sampleAccum = 0
+  let clock = 0
 
-  // Low-altitude water-skimming spray puffs (28 instanced foam puffs)
-  const sprayCount = 28
+  // Fine multi-sized low-altitude water-skimming spray mist (56 delicate foam droplets)
+  const sprayCount = 56
   const sprayMesh = new T.InstancedMesh(
-    new T.IcosahedronGeometry(1, 0),
-    new T.MeshBasicMaterial({ color: 0xf4fbff, transparent: true, opacity: 0.56, depthWrite: false }),
+    new T.IcosahedronGeometry(0.42, 0),
+    new T.MeshBasicMaterial({ color: 0xf4fbff, transparent: true, opacity: 0.44, depthWrite: false }),
     sprayCount,
   )
   sprayMesh.frustumCulled = false
@@ -63,7 +94,8 @@ export function createFlightTrails(scene: T.Scene) {
     pos: new T.Vector3(0, -50, 0),
     vel: new T.Vector3(),
     age: 9,
-    maxAge: 0.85,
+    maxAge: 0.65,
+    size: 0.5,
   }))
   const dummy = new T.Object3D()
   let sprayCursor = 0
@@ -87,7 +119,7 @@ export function createFlightTrails(scene: T.Scene) {
   }
 
   function setColor(hex: number) {
-    smokeTint.setHex(hex).lerp(white, 0.35)
+    smokeTint.setHex(hex).lerp(white, 0.32)
   }
 
   function update(
@@ -104,6 +136,7 @@ export function createFlightTrails(scene: T.Scene) {
       sprayMesh.visible = false
       return
     }
+    clock += dt
     plane.updateMatrixWorld(true)
     rightAxis.set(1, 0, 0).transformDirection(plane.matrixWorld).normalize()
 
@@ -111,7 +144,7 @@ export function createFlightTrails(scene: T.Scene) {
       T.MathUtils.smoothstep(abs(roll), 0.24, 0.65) * 0.65 +
       T.MathUtils.smoothstep(speed, 28, 39) * 0.55
     const strength = smokeOn ? 1 : min(1, vortex)
-    const width = smokeOn ? 0.52 : 0.24 * strength
+    const width = smokeOn ? 0.62 : 0.3 * strength
 
     if (!initialized) {
       initialized = true
@@ -132,7 +165,8 @@ export function createFlightTrails(scene: T.Scene) {
     curColor.copy(smokeOn ? smokeTint : white)
     ribbons.forEach((r, s) => {
       r.mesh.visible = true
-      r.mat.opacity = smokeOn ? 0.6 : 0.42
+      r.uniforms.tint.value.copy(curColor)
+      r.uniforms.opacity.value = smokeOn ? 0.64 : 0.42
       tipWorld.copy(localTips[s]).applyMatrix4(plane.matrixWorld)
       if (shift) {
         for (let i = N - 1; i > 0; i--) {
@@ -147,45 +181,49 @@ export function createFlightTrails(scene: T.Scene) {
 
       for (let i = 0; i < N; i++) {
         const u = 1 - i / (N - 1)
-        // Smooth taper to zero at tail so ribbon disappears cleanly without popping
-        const hw = r.halfs[i] * u * (smokeOn ? 1 + (1 - u) * 1.4 : 1)
+        const age = 1 - u
+        // Progressive soft billowing expansion + gentle vortex curl behind wingtips
+        const hw = r.halfs[i] * (0.65 + age * (smokeOn ? 2.4 : 1.1)) * (0.25 + 0.75 * u)
+        const drift = age * age * 0.48 * sin(clock * 3.2 - i * 0.45 + s * 2.1)
         const p = r.pts[i]
         const ax = r.ups[i]
         const k = i * 6
         r.pos[k] = p.x - ax.x * hw
-        r.pos[k + 1] = p.y - ax.y * hw
+        r.pos[k + 1] = p.y - ax.y * hw + drift
         r.pos[k + 2] = p.z - ax.z * hw
         r.pos[k + 3] = p.x + ax.x * hw
-        r.pos[k + 4] = p.y + ax.y * hw
+        r.pos[k + 4] = p.y + ax.y * hw + drift
         r.pos[k + 5] = p.z + ax.z * hw
-
-        const fade = u * u
-        r.col[k] = r.col[k + 3] = curColor.r * (0.45 + 0.55 * fade)
-        r.col[k + 1] = r.col[k + 4] = curColor.g * (0.45 + 0.55 * fade)
-        r.col[k + 2] = r.col[k + 5] = curColor.b * (0.45 + 0.55 * fade)
       }
       r.geo.attributes.position.needsUpdate = true
-      r.geo.attributes.color.needsUpdate = true
     })
 
-    // Low-altitude water spray when skimming over open lake/sea (ground < 0 and altitude < 17m)
+    // Fine delicate water-skimming spray droplets when flying low over open lake/sea
     sprayMesh.visible = true
     const skimming = groundH < -0.2 && plane.position.y < 17.5
     if (skimming) {
       sprayTimer += dt
-      if (sprayTimer >= 0.032) {
+      if (sprayTimer >= 0.018) {
         sprayTimer = 0
-        const side = sprayCursor % 2 ? 1 : -1
-        const sp = sprayData[sprayCursor]
-        sprayCursor = (sprayCursor + 1) % sprayCount
-        sp.pos.set(
-          plane.position.x + rightAxis.x * side * 1.8,
-          0.35,
-          plane.position.z + rightAxis.z * side * 1.8,
-        )
-        sp.vel.set(rightAxis.x * side * 4.5, 3.2 + (17.5 - plane.position.y) * 0.28, rightAxis.z * side * 4.5)
-        sp.age = 0
-        sp.maxAge = 0.65 + (sprayCursor % 4) * 0.12
+        for (let burst = 0; burst < 2; burst++) {
+          const side = (sprayCursor + burst) % 2 ? 1 : -1
+          const sp = sprayData[sprayCursor]
+          sprayCursor = (sprayCursor + 1) % sprayCount
+          const jitter = ((sprayCursor * 17) % 11) / 11 - 0.5
+          sp.pos.set(
+            plane.position.x + rightAxis.x * (side * 1.55 + jitter * 1.4),
+            0.22,
+            plane.position.z + rightAxis.z * (side * 1.55 + jitter * 1.4),
+          )
+          sp.vel.set(
+            rightAxis.x * (side * (2.8 + abs(jitter) * 4.5)),
+            2.4 + (17.5 - plane.position.y) * 0.2 + abs(jitter) * 2.4,
+            rightAxis.z * (side * (2.8 + abs(jitter) * 4.5)),
+          )
+          sp.age = 0
+          sp.maxAge = 0.45 + ((sprayCursor * 7) % 5) * 0.08
+          sp.size = 0.45 + ((sprayCursor * 13) % 7) * 0.14
+        }
       }
     }
     for (let i = 0; i < sprayCount; i++) {
@@ -197,10 +235,11 @@ export function createFlightTrails(scene: T.Scene) {
       } else {
         const u = sp.age / sp.maxAge
         sp.pos.addScaledVector(sp.vel, dt)
-        sp.vel.y -= 7.5 * dt
+        sp.vel.y -= 8.5 * dt
         dummy.position.copy(sp.pos)
-        dummy.position.y = max(0.15, dummy.position.y)
-        dummy.scale.setScalar((0.55 + 1.65 * sin(u * Math.PI)) * (1 - u * 0.3))
+        dummy.position.y = max(0.12, dummy.position.y)
+        dummy.rotation.set(u * 2.1, i * 0.7, u * 1.6)
+        dummy.scale.setScalar(sp.size * (0.5 + 1.25 * sin(u * Math.PI)) * (1 - u * 0.35))
       }
       dummy.updateMatrix()
       sprayMesh.setMatrixAt(i, dummy.matrix)
@@ -212,7 +251,7 @@ export function createFlightTrails(scene: T.Scene) {
 }
 
 // ============================================================================
-// 2. Scenic Warm Updraft Thermals (Helical Rising Air Ribbons)
+// 2. Soft Painterly Warm Updraft Thermals (Curved Wind Ribbons + Rising Motes)
 // ============================================================================
 export type ThermalSite = { x: number; yMin: number; yMax: number; z: number; radius: number }
 
@@ -227,73 +266,152 @@ export const thermalSites: ThermalSite[] = [
 ]
 
 export function createThermals(scene: T.Scene) {
-  const streamsPerThermal = 4
-  const segsPerStream = 28
-  const totalVerts = thermalSites.length * streamsPerThermal * segsPerStream * 2
-  const positions = new Float32Array(totalVerts * 3)
-  const phases = new Float32Array(totalVerts)
+  // Soft tapered ribbon strips (instead of hard 1px dashed lines) + gentle rising wind motes
+  const streamsPerThermal = 3
+  const segsPerStream = 30
+  const pos: number[] = []
+  const uvs: number[] = []
+  const seeds: number[] = []
+  const indices: number[] = []
+  let vBase = 0
 
-  let vi = 0
   for (let s = 0; s < thermalSites.length; s++) {
     const t = thermalSites[s]
     const h = t.yMax - t.yMin
     for (let k = 0; k < streamsPerThermal; k++) {
-      const a0 = (k * tau) / streamsPerThermal + s * 0.9
-      const rScale = 0.42 + (k % 2) * 0.28
-      for (let i = 0; i < segsPerStream; i++) {
-        const u0 = i / segsPerStream
-        const u1 = (i + 0.62) / segsPerStream
-        for (const u of [u0, u1]) {
-          const ang = a0 + u * tau * 2.2
-          const rad = t.radius * rScale * (0.72 + 0.36 * u)
-          positions[vi * 3] = t.x + cos(ang) * rad
-          positions[vi * 3 + 1] = t.yMin + u * h
-          positions[vi * 3 + 2] = t.z + sin(ang) * rad
-          phases[vi] = u + k * 0.25 + s * 0.17
-          vi++
+      const a0 = (k * tau) / streamsPerThermal + s * 1.15
+      const rScale = 0.46 + (k % 2) * 0.24
+      const halfH = 0.92
+      for (let i = 0; i <= segsPerStream; i++) {
+        const u = i / segsPerStream
+        const ang = a0 + u * tau * 2.0
+        const rad = t.radius * rScale * (0.76 + 0.32 * u)
+        const px = t.x + cos(ang) * rad
+        const py = t.yMin + u * h
+        const pz = t.z + sin(ang) * rad
+        pos.push(px, py - halfH, pz, px, py + halfH, pz)
+        uvs.push(u, 0, u, 1)
+        const seed = k * 0.33 + s * 0.19
+        seeds.push(seed, seed)
+        if (i < segsPerStream) {
+          const a = vBase + i * 2
+          indices.push(a, a + 1, a + 2, a + 1, a + 3, a + 2)
         }
       }
+      vBase += (segsPerStream + 1) * 2
     }
   }
 
   const geo = new T.BufferGeometry()
-  geo.setAttribute('position', new T.BufferAttribute(positions, 3))
-  geo.setAttribute('phase', new T.BufferAttribute(phases, 1))
+  geo.setAttribute('position', new T.Float32BufferAttribute(pos, 3))
+  geo.setAttribute('uv', new T.Float32BufferAttribute(uvs, 2))
+  geo.setAttribute('aSeed', new T.Float32BufferAttribute(seeds, 1))
+  geo.setIndex(indices)
+
   const uniforms = { clock: { value: 0 }, daylight: { value: 1 } }
   const mat = new T.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    side: T.DoubleSide,
+    uniforms,
+    vertexShader: `
+      attribute float aSeed;
+      uniform float clock;
+      varying vec2 vUv;
+      varying float vSeed;
+      varying float vDist;
+      void main() {
+        vUv = uv;
+        vSeed = aSeed;
+        vec3 p = position;
+        p.y += sin(clock * 1.2 + uv.x * 6.283 + aSeed * 12.0) * 1.2;
+        vec4 mv = modelViewMatrix * vec4(p, 1.0);
+        vDist = -mv.z;
+        gl_Position = projectionMatrix * mv;
+      }
+    `,
+    fragmentShader: `
+      uniform float clock, daylight;
+      varying vec2 vUv;
+      varying float vSeed;
+      varying float vDist;
+      void main() {
+        // Soft flowing silk-like breeze band that fades out beyond 320m so distant horizons stay clean
+        float flow = fract(vUv.x * 1.5 - clock * 0.24 + vSeed);
+        float streak = smoothstep(0.0, 0.28, flow) * (1.0 - smoothstep(0.45, 0.82, flow));
+        float edge = pow(sin(vUv.y * 3.14159265), 1.8);
+        float endFade = smoothstep(0.0, 0.14, vUv.x) * smoothstep(1.0, 0.84, vUv.x);
+        float distFade = (1.0 - smoothstep(160.0, 340.0, vDist)) * smoothstep(8.0, 26.0, vDist);
+        vec3 col = mix(vec3(0.68, 0.90, 1.0), vec3(1.0, 0.97, 0.86), daylight);
+        float alpha = streak * edge * endFade * distFade * 0.24;
+        if (alpha < 0.004) discard;
+        gl_FragColor = vec4(col, alpha);
+      }
+    `,
+  })
+
+  const ribbons = new T.Mesh(geo, mat)
+  ribbons.frustumCulled = false
+
+  // Delicate rising golden-white air motes inside each thermal
+  const motesPer = 14
+  const motePos = new Float32Array(thermalSites.length * motesPer * 3)
+  const motePhase = new Float32Array(thermalSites.length * motesPer)
+  let mi = 0
+  for (let s = 0; s < thermalSites.length; s++) {
+    const t = thermalSites[s]
+    const h = t.yMax - t.yMin
+    for (let k = 0; k < motesPer; k++) {
+      const ang = k * 2.39996 + s
+      const rad = t.radius * (0.25 + ((k * 7) % 10) * 0.065)
+      motePos[mi * 3] = t.x + cos(ang) * rad
+      motePos[mi * 3 + 1] = t.yMin + (k / motesPer) * h
+      motePos[mi * 3 + 2] = t.z + sin(ang) * rad
+      motePhase[mi] = k / motesPer + s * 0.17
+      mi++
+    }
+  }
+  const moteGeo = new T.BufferGeometry()
+  moteGeo.setAttribute('position', new T.BufferAttribute(motePos, 3))
+  moteGeo.setAttribute('aPhase', new T.BufferAttribute(motePhase, 1))
+  const moteMat = new T.ShaderMaterial({
     transparent: true,
     depthWrite: false,
     blending: T.AdditiveBlending,
     uniforms,
     vertexShader: `
-      attribute float phase;
+      attribute float aPhase;
       uniform float clock;
       varying float vAlpha;
       void main() {
-        float flow = fract(phase - clock * 0.28);
-        // Gentle rising wave & pulse visibility along the spiral
-        float pulse = smoothstep(0.0, 0.22, flow) * (1.0 - smoothstep(0.68, 1.0, flow));
         vec3 p = position;
-        p.y += sin(clock * 1.4 + phase * 6.283) * 1.4;
+        float cycle = fract(aPhase + clock * 0.12);
+        p.y += (cycle - 0.5) * 42.0;
+        p.x += sin(clock * 1.4 + aPhase * 12.0) * 3.5;
+        p.z += cos(clock * 1.2 + aPhase * 10.0) * 3.5;
         vec4 mv = modelViewMatrix * vec4(p, 1.0);
-        float distFade = 1.0 - smoothstep(260.0, 720.0, -mv.z);
-        vAlpha = pulse * distFade * 0.34;
+        float distFade = 1.0 - smoothstep(140.0, 320.0, -mv.z);
+        vAlpha = smoothstep(0.0, 0.2, cycle) * (1.0 - smoothstep(0.75, 1.0, cycle)) * distFade * 0.52;
         gl_Position = projectionMatrix * mv;
+        gl_PointSize = clamp(520.0 / max(1.0, -mv.z), 1.5, 6.5);
       }
     `,
     fragmentShader: `
       uniform float daylight;
       varying float vAlpha;
       void main() {
-        vec3 tint = mix(vec3(0.55, 0.86, 1.0), vec3(1.0, 0.96, 0.84), daylight);
-        gl_FragColor = vec4(tint, vAlpha);
+        float d = length(gl_PointCoord - 0.5);
+        vec3 col = mix(vec3(0.72, 0.92, 1.0), vec3(1.0, 0.96, 0.80), daylight);
+        gl_FragColor = vec4(col, vAlpha * (1.0 - smoothstep(0.1, 0.5, d)));
       }
     `,
   })
+  const motes = new T.Points(moteGeo, moteMat)
+  motes.frustumCulled = false
 
-  const lines = new T.LineSegments(geo, mat)
-  lines.frustumCulled = false
-  scene.add(lines)
+  const groupRoot = new T.Group()
+  groupRoot.add(ribbons, motes)
+  scene.add(groupRoot)
 
   function updraft(x: number, y: number, z: number) {
     let best = 0
@@ -312,7 +430,8 @@ export function createThermals(scene: T.Scene) {
 
   return {
     updraft,
-    animate(t: number, daylight: number) {
+    animate(t: number, daylight: number, visible = true) {
+      groupRoot.visible = visible
       uniforms.clock.value = t
       uniforms.daylight.value = daylight
     },
