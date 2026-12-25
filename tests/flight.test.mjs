@@ -9,7 +9,8 @@ const vite = await createServer({
   optimizeDeps: { noDiscovery: true },
 })
 const { Flight, ceiling } = await vite.ssrLoadModule('/src/flight.ts')
-const { StampTracker, flightStamps } = await vite.ssrLoadModule('/src/stamps.ts')
+const { StampTracker, flightStamps, smokeStyles } = await vite.ssrLoadModule('/src/stamps.ts')
+const { ratePhoto, pilotPassport, recommendNext, nearbyUndiscovered } = await vite.ssrLoadModule('/src/progression.ts')
 const { valley, ground, surfaceHeight } = await vite.ssrLoadModule('/src/world.ts')
 const { biplane } = await vite.ssrLoadModule('/src/plane.ts')
 const { routes, remaining, region } = await vite.ssrLoadModule('/src/expeditions.ts')
@@ -37,13 +38,13 @@ test('boundary returns and ground clearance', () => {
   }
   assert.ok(turned && returned)
 })
-test('sixteen unique entries, visible first flock, finite scene transforms', () => {
+test('twenty-four unique entries, visible first flock, finite scene transforms', () => {
   const scene = new T.Scene(),
     camera = new T.PerspectiveCamera(54, 16 / 9, 0.18, 3000)
   const world = valley(scene),
     aircraft = biplane()
   scene.add(aircraft.plane)
-  assert.equal(new Set(world.items.map((s) => s.id)).size, 16)
+  assert.equal(new Set(world.items.map((s) => s.id)).size, 24)
   camera.position.copy(new Flight().pos)
   camera.rotation.x = -0.13
   camera.updateMatrixWorld()
@@ -61,10 +62,11 @@ test('sixteen unique entries, visible first flock, finite scene transforms', () 
   }
 })
 
-test('all sixteen targets contribute to one reward each, including frontier routes', () => {
+test('all twenty-four targets contribute to one reward each across six routes', () => {
   const ids = routes.flatMap((route) => route.ids)
   const world = valley(new T.Scene())
-  assert.equal(ids.length, 16)
+  assert.equal(routes.length, 6)
+  assert.equal(ids.length, 24)
   assert.deepEqual(new Set(ids), new Set(world.items.map((s) => s.id)))
   const photos = new Map(['gulls', 'arch', 'light', 'mill'].map((id) => [id, {}]))
   assert.deepEqual(remaining(routes[0], photos), [])
@@ -76,13 +78,20 @@ test('all sixteen targets contribute to one reward each, including frontier rout
     photos.set(id, {})
   }
   assert.deepEqual(remaining(routes[2], photos), [])
-  for (const id of routes[3].ids) {
+  for (const id of [...routes[3].ids, ...routes[5].ids]) {
     const { x, z } = world.items.find((s) => s.id === id).point
     assert.ok(['霜冠雪山', '琉璃群岛', '丹霞峡谷', '杉海森林'].includes(region(x, z)))
     assert.ok(Math.hypot(x, z) > 740 && Math.hypot(x, z) < radius)
     photos.set(id, {})
   }
   assert.deepEqual(remaining(routes[3], photos), [])
+  assert.deepEqual(remaining(routes[5], photos), [])
+  for (const id of routes[4].ids) {
+    const { y } = world.items.find((s) => s.id === id).point
+    assert.ok(y >= 225, id)
+    photos.set(id, {})
+  }
+  assert.deepEqual(remaining(routes[4], photos), [])
 })
 
 test('paint can be applied and restored without changing geometry', () => {
@@ -304,12 +313,68 @@ test('barrel roll completes 360° smoothly, scenic autopilot steers safely, and 
   feed(0.1, new T.Vector3(990, 90, gorge(984)), -2, -1, false)
   feed(0.1, new T.Vector3(28, 22, 1140), -2, -1, false)
   feed(0.1, new T.Vector3(28, 22, 1150), -2, -1, false)
-  // Water skimming 3.1s, thermal chain (0 -> 1), sky realm (>=225m), barrel roll finish
+  // Water skimming 3.1s, thermal chain (0 -> 1), sky realm (>=225m), sky portal fly-through, barrel roll finish
   for (let i = 0; i < 32; i++) feed(0.1, new T.Vector3(0, 12, 200), -3, -1, false)
   feed(0.1, new T.Vector3(188, 120, 58), 40, 0, true)
   feed(0.1, new T.Vector3(472, 232, 48), 80, 1, false)
-  assert.equal(flightStamps.length, 8)
-  for (const id of ['bridge_arch', 'canyon_under', 'sea_arch', 'water_skim', 'thermal_chain', 'sky_realm', 'barrel_ace']) {
+  feed(0.1, new T.Vector3(255, 275, -245), 60, -1, false)
+  assert.equal(flightStamps.length, 10)
+  assert.equal(smokeStyles.length, 5)
+  for (const id of [
+    'bridge_arch',
+    'canyon_under',
+    'sea_arch',
+    'water_skim',
+    'thermal_chain',
+    'sky_realm',
+    'sky_portal',
+    'barrel_ace',
+  ]) {
     assert.ok(earned.has(id), 'missing stamp ' + id)
   }
+})
+
+test('photo rating, pilot passport ranks, and nearby / recommended light guidance work cleanly', () => {
+  const edgeShot = ratePhoto({
+    centerError: 0.34,
+    distance: 310,
+    zoom: 1,
+    daylight: 0.95,
+    rain: 0,
+    orbitPhoto: false,
+    filterIdx: 0,
+  })
+  const goldShot = ratePhoto({
+    centerError: 0.04,
+    distance: 110,
+    zoom: 1.5,
+    daylight: 0.4,
+    rain: 0,
+    phenomena: { rainbow: 0.5, meteors: 0, lanterns: 0, aurora: 0 },
+    orbitPhoto: true,
+    filterIdx: 1,
+  })
+  assert.equal(edgeShot.stars, 1)
+  assert.equal(goldShot.stars, 3)
+  assert.ok(goldShot.tags.includes('居正构图') && goldShot.tags.includes('限定天象'))
+
+  const novice = pilotPassport(0, 24, 0, 0, 10)
+  const legend = pilotPassport(24, 24, 24, 10, 10)
+  assert.equal(novice.title, '见习邮差')
+  assert.equal(legend.title, '苍穹传奇')
+  assert.equal(legend.pct, 100)
+
+  const items = [
+    { id: 'a', name: 'A', point: new T.Vector3(0, 80, 100) },
+    { id: 'b', name: 'B', point: new T.Vector3(0, 80, -120) },
+  ]
+  const pos = new T.Vector3(0, 80, 0)
+  const near = nearbyUndiscovered(pos, 0, items, new Map(), undefined, 260)
+  assert.equal(near?.item.id, 'a')
+  const rec1 = recommendNext(pos, items, new Map([['a', { stars: 2 }]]))
+  assert.equal(rec1?.item.id, 'b')
+  assert.equal(rec1?.reason, 'new')
+  const rec2 = recommendNext(pos, items, new Map([['a', { stars: 2 }], ['b', { stars: 3 }]]))
+  assert.equal(rec2?.item.id, 'a')
+  assert.equal(rec2?.reason, 'upgrade')
 })
