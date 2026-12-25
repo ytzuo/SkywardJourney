@@ -108,7 +108,18 @@ export function biplane() {
     oval(body, 0x372920, s * 0.3, 1.22, 0.7, 0.07, 0.164, 0.145)
   }
   oval(body, 0xffb119, 0, 1.015, 0.714, 0.382, 0.11, 0.38)
-  bake(body)
+  const colors = bake(body).geometry.getAttribute('color')
+  const panels = [ruby, red].map((hex) => {
+    const c = new T.Color(hex)
+    const indices: number[] = []
+    for (let i = 0; i < colors.count; i++)
+      if (
+        Math.abs(colors.getX(i) - c.r) + Math.abs(colors.getY(i) - c.g) + Math.abs(colors.getZ(i) - c.b) <
+        1e-5
+      )
+        indices.push(i)
+    return indices
+  })
   const prop = group(plane, 0, 0, -2.65)
   for (const s of [-1, 1]) {
     oval(prop, wood, 0, s * 0.99, 0, 0.139, 0.985, 0.065, 16)
@@ -123,10 +134,41 @@ export function biplane() {
     depthWrite: false,
   })
   const scarf = Array.from({ length: 11 }, () => box(plane, 0xffb325, 0, 0, 0, 0.18, 0.054, 0.18))
+  // Animated control surfaces (ailerons, elevator, rudder) mounted cleanly on plane (preserving body at children[0]).
+  const ailerons = [-1, 1].map((s) => {
+    const piv = group(plane, s * 3.55, 1.5, -0.26)
+    box(piv, ruby, 0, 0, 0.14, 2.35, 0.065, 0.3)
+    bake(piv)
+    return piv
+  })
+  const elevator = group(plane, 0, 0.06, 4.35)
+  box(elevator, ruby, 0, 0, 0.16, 3.35, 0.075, 0.34)
+  bake(elevator)
+  const rudder = group(plane, 0, 0.56, 4.42)
+  box(rudder, ruby, 0, 0.05, 0.18, 0.085, 1.25, 0.38)
+  bake(rudder)
+  const controlMeshes = [...ailerons, elevator, rudder].map((g) => g.children[0] as T.Mesh)
   return {
     plane,
-    animate(t: number) {
-      prop.rotation.z = t * 37
+    paint(palette = [ruby, red]) {
+      panels.forEach((indices, j) => {
+        const c = new T.Color(palette[j])
+        for (const i of indices) colors.setXYZ(i, c.r, c.g, c.b)
+      })
+      colors.needsUpdate = true
+      const c0 = new T.Color(palette[0])
+      for (const m of controlMeshes) {
+        const attr = m.geometry.getAttribute('color')
+        for (let i = 0; i < attr.count; i++) attr.setXYZ(i, c0.r, c0.g, c0.b)
+        attr.needsUpdate = true
+      }
+    },
+    animate(t: number, propeller = t * 37, roll = 0, pitch = 0) {
+      prop.rotation.z = propeller
+      ailerons[0].rotation.x = T.MathUtils.clamp(roll * 0.55, -0.45, 0.45)
+      ailerons[1].rotation.x = -ailerons[0].rotation.x
+      elevator.rotation.x = T.MathUtils.clamp(-pitch * 0.62, -0.42, 0.42)
+      rudder.rotation.y = T.MathUtils.clamp(roll * 0.42, -0.38, 0.38)
       scarf.forEach((v, i) => {
         v.position.set(0.22 + 0.045 * i, 1.04 + 0.012 * i + 0.085 * Math.sin(i * 0.72 - t * 8), 1 + i * 0.15)
         v.rotation.x = -0.38 * Math.cos(i * 0.72 - t * 8)

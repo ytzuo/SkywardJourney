@@ -1,5 +1,24 @@
+import { createWater } from './water'
+import { outposts } from './outposts'
+import { climate } from './climate'
+import { extent, outerHeight, blendOuterColor, islands, gorge } from './frontier'
+import { architecture, landscape, finish } from './surfaces'
 import * as T from 'three'
-import { group, mesh, tube, box, rod, oval, bake, matte, V, tau } from './shapes'
+import { group, mesh, tube, box, rod, oval, bake, V, tau } from './shapes'
+import {
+  createBalloon,
+  createEagle,
+  createGull,
+  createManta,
+  createSloop,
+  createStag,
+  createZeppelin,
+} from './collectibles'
+import { buildBridge, buildLighthouse, buildObservatory, buildPagoda, buildWindmill } from './landmarks'
+import { addPalmTree, snowPineModel, valleyTreeModels } from './trees'
+import { addPerson, addWaver, animateWavers, createWalker, type Waver } from './people'
+import { createThermals } from './effects'
+import { createPhenomena } from './phenomena'
 
 export type Subject = {
   id: string
@@ -14,17 +33,37 @@ const { sin, cos, abs, max, pow, hypot } = Math
 const bump = (x: number, z: number, r: number) => Math.exp(-(x * x + z * z) / (r * r))
 export function ground(x: number, z: number) {
   const river = abs(x - 48 * sin(z * 0.012)) - 106 - 24 * cos(z * 0.023)
-  const rise = max(river, abs(z) - 465)
+  const rise = max(river, abs(z) - 685)
   const hills = 26 + 13 * sin(x * 0.032 + z * 0.023) + 9 * cos(z * 0.049) + 13 * sin(x * 0.012 - z * 0.025)
-  return (
+  return outerHeight(
+    x,
+    z,
     -6 +
-    clamp((rise + 20) / 75, 0, 1) * (10 + hills * 0.75) +
-    max(0, rise - 140) * 0.39 +
-    23 * bump(x - 119, z - 105, 48) +
-    24 * bump(x + 70, z + 285, 43) +
-    17 * bump(x + 155, z - 100, 58) +
-    14 * bump(x - 75, z - 402, 45)
+      clamp((rise + 20) / 75, 0, 1) * (10 + hills * 0.75) +
+      Math.min(112, max(0, rise - 140) * 0.39) +
+      31 * bump(x + 40, z + 602, 53) +
+      19 * bump(x - 84, z - 582, 49) +
+      23 * bump(x - 119, z - 105, 48) +
+      24 * bump(x + 70, z + 285, 43) +
+      17 * bump(x + 155, z - 100, 58) +
+      14 * bump(x - 75, z - 402, 45),
   )
+}
+
+// Barycentric height on the rendered grid, including steep canyon walls.
+export function surfaceHeight(x: number, z: number) {
+  const a = Math.floor(x / 10) * 10,
+    b = Math.floor(z / 10) * 10,
+    u = (x - a) / 10,
+    v = (z - b) / 10
+  const east = ground(a + 10, b),
+    south = ground(a, b + 10)
+  return u + v <= 1
+    ? ground(a, b) * (1 - u - v) + east * u + south * v
+    : ground(a + 10, b + 10) * (u + v - 1) + east * (1 - v) + south * (1 - u)
+}
+export function clearance(x: number, z: number) {
+  return Math.max(ground(x, z), surfaceHeight(x, z))
 }
 
 export function valley(scene: T.Scene) {
@@ -49,55 +88,58 @@ export function valley(scene: T.Scene) {
     items.push(target)
     return target
   }
-  const light = new T.DirectionalLight(0xffe2b1, 2.22)
-  light.position.set(-260, 410, 192)
-  scene.add(light, new T.HemisphereLight(0xfff8e6, 0xffd1b1, 1.62))
-  scene.fog = new T.FogExp2(0xffebca, 0.00118)
-  const sky = new T.Mesh(
-    new T.SphereGeometry(2100, 40, 24),
-    new T.ShaderMaterial({
-      side: T.BackSide,
-      depthWrite: false,
-      vertexShader: `varying vec3 v;
-    void main(){v=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
-      fragmentShader: `varying vec3 v;
-    void main(){vec3 dir=normalize(v);float h=max(0.,dir.y);
-    vec3 col=mix(vec3(1.,.855,.625),vec3(.39,.755,.855),smoothstep(-.04,.32,h));
-    col=mix(col,vec3(.105,.42,.71),smoothstep(.22,.9,h));
-    float d=distance(dir,normalize(vec3(.53,.235,-1.)));
-    col+=vec3(.49,.325,.12)*exp(-d*5.)+vec3(.85,.83,.59)*(1.-smoothstep(.06,.065,d));
-    gl_FragColor=vec4(col,1.);}`,
-    }),
-  )
-  scene.add(sky)
+  const weather = climate(scene)
+  const { foliage, uniforms } = weather
   // Shared triangular terrain, sampled at the same coordinates as surface objects.
-  const pos: number[] = [],
-    rgb: number[] = []
+  // Two triangles per cell, plus a skirt and the distant peak ring.
+  const cells = extent / 5
+  const capacity = 18 * (cells * cells + 4 * cells) + 55 * 70 * 9
+  const pos = new Float32Array(capacity),
+    rgb = new Float32Array(capacity)
+  let cursor = 0
   const color = new T.Color()
   function tri(a: number[], b: number[], c: number[], tint: number, gain = 1) {
-    pos.push(...a, ...b, ...c)
+    pos.set(a, cursor)
+    pos.set(b, cursor + 3)
+    pos.set(c, cursor + 6)
     color.setHex(tint).multiplyScalar(gain)
-    for (let j = 0; j < 3; j++) rgb.push(color.r, color.g, color.b)
+    for (let j = 0; j < 3; j++, cursor += 3) color.toArray(rgb, cursor)
   }
-  const land = (x: number, z: number) => [x, ground(x, z), z]
+  const heights = new Float32Array((cells + 1) ** 2)
+  for (let i = 0; i <= cells; i++)
+    for (let j = 0; j <= cells; j++) heights[i * (cells + 1) + j] = ground(j * 10 - extent, i * 10 - extent)
+  const land = (x: number, z: number) => [
+    x,
+    heights[((z + extent) / 10) * (cells + 1) + (x + extent) / 10],
+    z,
+  ]
+  const sandCol = new T.Color(0xe4c388),
+    meadowCol = new T.Color(0x92b957),
+    highCol = new T.Color(0x629272),
+    rockCol = new T.Color(0x748789)
+  function vertexTint(v: number[], out: T.Color) {
+    const x = v[0],
+      h = v[1],
+      z = v[2]
+    out
+      .copy(sandCol)
+      .lerp(meadowCol, T.MathUtils.smoothstep(h, 0.8, 4.4))
+      .lerp(highCol, T.MathUtils.smoothstep(h, 62, 92))
+      .lerp(rockCol, T.MathUtils.smoothstep(h, 106, 134))
+    blendOuterColor(x, z, h, out)
+    out.multiplyScalar(0.86 + 0.14 * cos(x * 0.038 + sin(z * 0.05)))
+    return out
+  }
   function face(a: number[], b: number[], c: number[]) {
-    const h = (a[1] + b[1] + c[1]) / 3
-    const x = a[0],
-      z = a[2]
-    const patch = sin(0.04 * x + 0.025 * z) + cos(0.034 * z - 0.02 * x)
-    const hue =
-      h < 1.9
-        ? 0xe4c388
-        : h > 119
-          ? 0x748789
-          : h > 76
-            ? 0x629272
-            : patch < -0.6
-              ? 0x76a453
-              : patch > 0.72
-                ? 0xb9be50
-                : 0x9db94f
-    tri(a, b, c, hue, 0.81 + 0.16 * random())
+    // Preserve PRNG progression so village, trees and rocks keep their original layout.
+    random()
+    pos.set(a, cursor)
+    pos.set(b, cursor + 3)
+    pos.set(c, cursor + 6)
+    vertexTint(a, color).toArray(rgb, cursor)
+    vertexTint(b, color).toArray(rgb, cursor + 3)
+    vertexTint(c, color).toArray(rgb, cursor + 6)
+    cursor += 9
   }
   for (let x = -860; x < 860; x += 10)
     for (let z = -860; z < 860; z += 10) {
@@ -108,13 +150,67 @@ export function valley(scene: T.Scene) {
       face(a, d, b)
       face(d, c, b)
     }
+  const groundEnd = cursor
+  // Generate the extension with an independent stream. The original village
+  // and trees retain their locations across map updates.
+  const innerSeed = state
+  // Separate spatial batches share the same vertex buffers. Frustum culling
+  // and the photo raycaster can skip whole patches on the opposite coast.
+  const terrain = group(scene)
+  const grass = landscape(uniforms)
+  let first = 0
+  function flush() {
+    if (cursor === first) return
+    const geometry = new T.BufferGeometry()
+    geometry.setAttribute('position', new T.BufferAttribute(pos.subarray(first, cursor), 3))
+    geometry.setAttribute('color', new T.BufferAttribute(rgb.subarray(first, cursor), 3))
+    const patch = new T.Mesh(geometry, grass)
+    patch.receiveShadow = true
+    terrain.add(patch)
+    first = cursor
+  }
+  flush()
+  for (let ox = -extent; ox < extent; ox += 490)
+    for (let oz = -extent; oz < extent; oz += 490) {
+      for (let x = ox; x < Math.min(ox + 490, extent); x += 10)
+        for (let z = oz; z < Math.min(oz + 490, extent); z += 10) {
+          if (x >= -860 && x < 860 && z >= -860 && z < 860) continue
+          const a = land(x, z),
+            b = land(x + 10, z),
+            c = land(x + 10, z + 10),
+            d = land(x, z + 10)
+          face(a, d, b)
+          face(d, c, b)
+        }
+      flush()
+    }
+  // Lower the rim into the distant foothills beyond the turn-back zone.
+  for (const sign of [-1, 1])
+    for (const swap of [false, true]) {
+      function rim(u: number, outer: boolean) {
+        const v = sign * (outer ? extent + 530 : extent)
+        const x = swap ? v : u,
+          z = swap ? u : v
+        return [x, outer ? -7 : ground(x, z), z]
+      }
+      for (let i = -extent; i < extent; i += 10) {
+        const a = rim(i, false),
+          b = rim(i + 10, false),
+          c = rim(i + 10, true),
+          d = rim(i, true)
+        face(a, b, c)
+        face(a, c, d)
+      }
+    }
+  state = innerSeed
   // Irregular rings of foothills and snow-capped peaks.
   for (let i = 0; i < 55; i++) {
     const angle = (tau * i) / 55,
-      r = 787 + random() * 210
+      r = extent + 400 + random() * 225
     const x = r * sin(angle),
       z = r * cos(angle),
-      h = 146 + random() * 185
+      heightSeed = random(),
+      h = 140 + heightSeed * 270
     const apex = [x, h, z]
     let last: number[][] = []
     for (let j = 0; j <= 4; j++) {
@@ -129,46 +225,68 @@ export function valley(scene: T.Scene) {
       if (j)
         for (let k = 0; k < 10; k++) {
           const q = (k + 1) % 10
-          const col = j === 1 && h > 243 ? 0xfff7e6 : pick([0x547390, 0x67839a, 0x59798b, 0x6d8b9c])
+          const col =
+            j === 1 && 205 + heightSeed * 215 > 312
+              ? 0xfff7e6
+              : pick([0x547390, 0x67839a, 0x59798b, 0x6d8b9c])
+          if (cos(angle) > 0.77) continue
           tri(last[k], row[k], row[q], col)
           if (j > 1) tri(last[k], row[q], last[q], col)
         }
       last = row
     }
   }
-  const landGeo = new T.BufferGeometry()
-  landGeo.setAttribute('position', new T.Float32BufferAttribute(pos, 3))
-  landGeo.setAttribute('color', new T.Float32BufferAttribute(rgb, 3))
-  const terrain = new T.Mesh(landGeo, matte)
-  scene.add(terrain)
-  const water = new T.Mesh(
-    new T.PlaneGeometry(1700, 1700, 32, 32),
-    new T.ShaderMaterial({
-      uniforms: { clock: { value: 0 } },
-      vertexShader: `varying vec3 world;
-    void main(){world=(modelMatrix*vec4(position,1.)).xyz;gl_Position=projectionMatrix*viewMatrix*vec4(world,1.);}`,
-      fragmentShader: `varying vec3 world; uniform float clock;
-    void main(){vec2 p=world.xz;
-    float dist=distance(world,cameraPosition);
-    float w=sin(.37*p.x+sin(p.y*.4)+clock)*sin(p.y*2.+.4*clock)*cos(p.y*.91+clock);
-    vec3 col=mix(vec3(.09,.56,.63),vec3(.33,.79,.76),.55+.25*cos(p.x*.064+p.y*.024)+.12*sin(.06*p.y)+.125*w);
-    col+=smoothstep(.62,.86,w)*vec3(.7,.8,.68);
-    gl_FragColor=vec4(mix(col,vec3(1.,.91,.78),1.-exp(-.0000024*dist*dist)),1.);}`,
-    }),
-  )
-  water.rotation.x = -Math.PI / 2
-  scene.add(water)
-  const clouds = group(scene)
+  flush()
+  // Sample the actual triangles (not the continuous height function) so little
+  // stones and wildflowers sit on the visible slope. Keep tree placement stable.
+  const scatter = group(scene)
+  const terrainSeed = state
+  for (let i = 0; i < groundEnd; i += 9) {
+    const x = pos[i],
+      z = pos[i + 2]
+    if (abs(x) > 390 || abs(z) > 675 || random() > 0.14) continue
+    let u = random() * 0.6,
+      v = random() * (1 - u)
+    const sample = (axis: number) =>
+      pos[i + axis] * (1 - u - v) + pos[i + axis + 3] * u + pos[i + axis + 6] * v
+    const px = sample(0),
+      y = sample(1),
+      pz = sample(2)
+    if (y < 0 || (px > 82 && px < 184 && pz > 65 && pz < 163)) continue
+    if (y < 3.2 || (y > 74 && random() < 0.25)) {
+      const r = 0.75 + random() * 1.6
+      oval(scatter, pick([0x8b8073, 0xbdab8d, 0x81847d]), px, y - 0.3, pz, r * 1.4, r * 0.82, r, 5)
+    } else if (y < 55 && abs(pz) < 330) {
+      const tint = pick([0xffe68a, 0xf9f4d9, 0xff9744])
+      for (let k = 0; k < 4; k++) {
+        u = random() * 0.5
+        v = random() * 0.5
+        const tx = sample(0),
+          ty = sample(1),
+          tz = sample(2)
+        tube(scatter, 0x6a903b, tx, ty + 0.22, tz, 0.08, 0.36, 0.86, 4)
+        if (k % 2 === 0) oval(scatter, tint, tx, ty + 0.59, tz, 0.32, 0.23, 0.32, 4)
+      }
+    }
+  }
+  bake(scatter).receiveShadow = true
+  state = terrainSeed
+
+  // Split cumulus into two independent drifting decks + low valley puffs so clouds visibly glide across the sky.
+  const clouds = group(scene),
+    cloudsHigh = group(scene),
+    cloudsLow = group(scene)
   for (let i = 0; i < 54; i++) {
     const a = i * 2.4,
       r = 425 + random() * 805
     const x = r * sin(a),
       z = r * cos(a),
-      y = 145 + random() * 175
+      y = (r > 655 ? 258 : 145) + random() * 175
+    const deck = i % 2 ? cloudsHigh : clouds
     for (let j = -3; j <= 3; j++) {
       const size = (4 - abs(j)) * (6 + random() * 9)
       oval(
-        clouds,
+        deck,
         0xfff9e9,
         x + j * 32,
         y + size * 0.36,
@@ -180,19 +298,45 @@ export function valley(scene: T.Scene) {
       )
     }
   }
-  bake(clouds)
-  // Reuse a handful of tree models for the entire valley.
-  const models = [0x175746, 0x286444, 0x43854d, 0x809634, 0xe8a03a, 0xd96a2c].map((leaf, i) => {
-    const g = group()
-    tube(g, 0x704728, 0, 1, 0, 0.18, 0.32, 3, 5)
-    if (i < 3) {
-      for (let j = 0; j < 3; j++) tube(g, leaf, 0, 2.4 + j * 1.32, 0, 0, 1.8 - j * 0.37, 3.65 - j * 0.35, 7)
-    } else oval(g, leaf, 0, 3.38, 0, 1.79, 2.37, 1.74, 7)
-    return bake(g)
-  })
+  // Low sunlit cumulus puffs gliding gently above the valley so cloud motion is unmistakable during flight.
+  const lowCloudCenters: [number, number, number][] = []
+  for (let i = 0; i < 12; i++) {
+    const a = (i * tau) / 12 + 0.35
+    const r = 215 + (i % 3) * 105
+    const x = r * sin(a),
+      z = r * cos(a),
+      y = 178 + (i % 4) * 24
+    lowCloudCenters.push([x, y + 6, z])
+    for (let j = -2; j <= 2; j++) {
+      const s = (3 - abs(j)) * 7.5
+      oval(cloudsLow, 0xfff9eb, x + j * 24, y + s * 0.32, z + sin(i + j) * 14, 24 + s * 0.5, s * 0.62, 28, 7)
+    }
+  }
+  // A higher deck of sunlit cirrus wisps drifts briskly in cross-wind against the cumulus.
+  const wisps = group(scene)
+  for (let i = 0; i < 32; i++) {
+    const a = i * 2.4
+    const tuft = group(wisps, 825 * sin(a), 310 + 81 * sin(7 * a), 825 * cos(a))
+    tuft.rotation.y = a
+    for (let j = -2; j <= 2; j++)
+      oval(tuft, 0xfff5dc, j * 42, 6 * cos(j + i), j * 4, 81 - 12 * abs(j), 6 + 4 * cos(j), 28, 7)
+  }
+  for (const g of [clouds, cloudsHigh, cloudsLow, wisps]) {
+    const cloud = bake(g)
+    cloud.material = weather.cloudMaterial
+    const { position, color } = cloud.geometry.attributes
+    const shade = new T.Color(0xcabfd0),
+      rim = new T.Color(0xfff9e5)
+    for (let i = 0; i < position.count; i++) {
+      const c = shade.clone().lerp(rim, clamp((position.getY(i) - 138) / 140, 0.25, 1))
+      color.setXYZ(i, c.r, c.g, c.b)
+    }
+  }
+  // Reuse a handful of sculpted low-poly tree models for the entire valley.
+  const models = valleyTreeModels()
   for (let j = 0; j < models.length; j++) {
     const count = j < 3 ? 890 : 185
-    const pines = new T.InstancedMesh(models[j].geometry, matte, count)
+    const pines = new T.InstancedMesh(models[j].geometry, foliage, count)
     pines.count = 0
     const temp = new T.Object3D()
     for (let i = 0; i < count; i++) {
@@ -205,6 +349,7 @@ export function valley(scene: T.Scene) {
         hypot(x - 119, z - 105) < 26 ||
         hypot(x + 155, z - 100) < 27 ||
         hypot(x + 70, z + 285) < 22 ||
+        hypot(x + 40, z + 602) < 28 ||
         abs(z + 90) < 9 ||
         hypot(x - 75, z - 402) < 26
       )
@@ -215,44 +360,109 @@ export function valley(scene: T.Scene) {
       temp.updateMatrix()
       pines.setMatrixAt(pines.count++, temp.matrix)
     }
+    pines.castShadow = true
     scene.add(pines)
   }
+  const oldSeed = state
+  const stands = new Map<number, T.InstancedMesh>()
+  const tree = new T.Object3D()
+
+  for (let i = 0; i < 5300; i++) {
+    const x = -745 - 1100 * random(),
+      z = (random() - 0.5) * 1020,
+      h = surfaceHeight(x, z)
+    if (
+      h < 3 ||
+      (Math.abs(z) < 15 && x > -880) ||
+      hypot(x + 965, z - 103) < 30 ||
+      hypot(x + 1240, z + 50) < 30 ||
+      hypot(x + 1540, z - 35) < 30
+    )
+      continue
+    const key = Math.floor(-x / 320) * 10 + Math.floor(z / 320)
+    let grove = stands.get(key)
+    if (!grove) {
+      grove = new T.InstancedMesh(models[1].geometry, foliage, 850)
+      grove.count = 0
+      grove.castShadow = true
+      stands.set(key, grove)
+      scene.add(grove)
+    }
+    tree.position.set(x, h - 1.4, z)
+    tree.scale.set(1, 1.4, 1).multiplyScalar(1.6 + random() * 2.45)
+    tree.rotation.y = random() * tau
+    tree.updateMatrix()
+    grove.setMatrixAt(grove.count, tree.matrix)
+    grove.setColorAt(grove.count++, new T.Color().setRGB(0.55 + random(), 0.74 + random(), 0.65 + random()))
+  }
+
+  const palms = group(scene)
+  for (const [cx, cz, r] of islands)
+    for (let i = 0; i < 9; i++) {
+      const a = random() * tau,
+        x = cx + sin(a) * r * 0.68,
+        z = cz + cos(a) * r * 0.68
+      addPalmTree(palms, x, ground(x, z) - 1, z, 0.72 + random() * 0.75, a + i * 0.9)
+    }
+  bake(palms).castShadow = true
+  const snowPineGeo = snowPineModel().geometry
+  const snowPines = new T.InstancedMesh(snowPineGeo, foliage, 1020)
+  snowPines.count = 0
+  for (let i = 0; i < 1020; i++) {
+    const x = (random() - 0.5) * 680,
+      z = -795 - random() * 998,
+      y = ground(x, z)
+    if (y < 25 || y > 112) continue
+    tree.position.set(x, surfaceHeight(x, z) - 1.6, z)
+    tree.scale.setScalar(1 + random() * 1.6)
+    tree.rotation.set(0, (i * 2.39996) % tau, 0)
+    tree.updateMatrix()
+    snowPines.setMatrixAt(snowPines.count++, tree.matrix)
+  }
+  snowPines.castShadow = true
+  scene.add(snowPines)
+  const flocks = { gulls: [] as T.Vector3[], woodland: [new T.Vector3(119, surfaceHeight(119, 105) + 12, 105)] }
+  const frontierAnchors = { tramway: new V(-18, 125, -939), dolphins: new V(-10, 4, 911) }
+  const wavers: Waver[] = []
+  const wildlife = outposts(scene, surfaceHeight, uniforms, foliage, flocks, frontierAnchors, wavers)
+  const thermals = createThermals(scene)
+  state = oldSeed
   const fixed = group(scene),
     plaster = 0xffe0aa,
     tile = 0xb6361c,
     wood = 0x653820,
     glass = 0x234458
+  const chimneys: T.Vector3[] = []
   function house(x: number, z: number, s: number) {
     const g = group(fixed, x, ground(x, z), z)
     g.scale.setScalar(s)
     g.rotation.y = random() - 0.5
-    box(g, plaster, 0, 1, 0, 8, 7, 6)
-    for (const side of [-1, 1]) {
-      box(g, tile, 0, 5.28, side * 1.78, 9, 0.5, 4.54).rotation.x = side * 0.57
-      box(g, glass, side * 2.46, 2.56, 3.02, 1.18, 1.36, 0.12)
+    chimneys.push(g.localToWorld(new V(2, 7.6, 0)))
+    finish(box(g, plaster, 0, 1, 0, 8, 7, 6), 'plaster')
+    for (const end of [-4, 4]) {
+      const gable = new T.BufferGeometry()
+      gable.setAttribute('position', new T.Float32BufferAttribute([end, 4, -3, end, 4, 3, end, 6.35, 0], 3))
+      mesh(g, gable, plaster, 0, 0, 0)
     }
-    box(g, wood, 0, 1.67, 3.04, 1.42, 3.44, 0.12)
-    box(g, plaster, 2, 6, 0, 0.72, 3, 0.74)
+    box(g, wood, 0, 4, 0, 8.16, 0.28, 6.2)
+    box(g, wood, 0, 6.52, 0, 9.3, 0.32, 0.42)
+    finish(box(g, 0xbd9673, 0, -0.65, 0, 8.23, 2.9, 6.22), 'stone')
+    for (const side of [-1, 1]) {
+      for (const end of [-1, 1]) {
+        box(g, wood, side * 3.88, 2.23, end * 2.96, 0.32, 3.88, 0.32)
+        finish(box(g, glass, side * 4.01, 2.42, end * 1.22, 0.14, 1.75, 1.18), 'lit')
+      }
+      box(g, wood, side * 2.46, 2.56, 3.1, 0.095, 1.46, 0.14)
+      box(g, wood, side * 2.46, 1.82, 3.12, 1.56, 0.15, 0.37)
+      for (const dir of [-1, 1]) box(g, 0x297269, side * 2.46 + dir * 0.82, 2.56, 3.065, 0.38, 1.42, 0.14)
+      finish(box(g, tile, 0, 5.28, side * 1.78, 9, 0.5, 4.54), 'tile').rotation.x = side * 0.57
+      finish(box(g, glass, side * 2.46, 2.56, 3.02, 1.18, 1.36, 0.12), 'lit')
+    }
+    finish(box(g, wood, 0, 1.67, 3.04, 1.42, 3.44, 0.12), 'wood')
+    finish(box(g, plaster, 2, 6, 0, 0.72, 3, 0.74), 'plaster')
   }
-  const millY = ground(119, 105)
-  const mill = group(fixed, 119, millY, 105)
-  mill.rotation.y = -0.43
-  tube(mill, plaster, 0, 8, 0, 5.7, 9, 25)
-  tube(mill, tile, 0, 24, 0, 0.3, 7.4, 8)
-  tube(mill, wood, 0, 11, 0, 7.66, 7.66, 1)
-  box(mill, wood, 0, 3, 8.4, 3, 6, 0.8)
-  const sail = group(scene, 119, millY + 18, 105)
-  sail.rotation.y = -0.43
-  const blades = group(sail, 0, 0, 8.6)
-  for (let j = 0; j < 4; j++) {
-    const arm = group(blades)
-    arm.rotation.z = (tau * j) / 4
-    box(arm, wood, 0, 8.5, 0, 0.6, 17, 0.65)
-    box(arm, 0xffedbc, 1.66, 10.46, 0, 2.84, 12.94, 0.24)
-    for (let k = 0; k < 6; k++) box(arm, wood, 1.69, 4.16 + k * 2.47, 0.2, 3.14, 0.17, 0.19)
-  }
-  oval(blades, tile, 0, 0, 0, 1.65, 1.65, 1.65)
-  bake(blades)
+  const arch = architecture(uniforms)
+  const { millY, blades } = buildWindmill(fixed, scene, ground, wavers)
   add(
     'mill',
     '风车牧场',
@@ -268,26 +478,7 @@ export function valley(scene: T.Scene) {
       z = 20 + random() * 220
     if (ground(x, z) > 3) house(x, z, 1 + random() * 0.75)
   }
-  const bridge = group(fixed, -36, 0, -90)
-  box(bridge, 0xad8360, 0, 23, 0, 306, 3.5, 11)
-  for (const s of [-1, 1]) box(bridge, 0xe4ba85, 0, 25, s * 5, 306, 1.68, 1)
-  for (let i = -3; i <= 3; i++) {
-    const x = i * 44
-    box(bridge, 0xb6906f, x - 22, 8, 0, 6, 28, 11)
-    for (let j = 0; j < 12; j++) {
-      const a = ((j + 0.5) * Math.PI) / 12
-      box(
-        bridge,
-        j % 2 ? 0xe4bd90 : 0xd7af81,
-        x + 19 * cos(a),
-        3 + 18 * sin(a),
-        0,
-        5.9,
-        4.6,
-        11.3,
-      ).rotation.z = a - Math.PI / 2
-    }
-  }
+  buildBridge(fixed)
   add(
     'arch',
     '七孔石桥',
@@ -298,13 +489,7 @@ export function valley(scene: T.Scene) {
     20,
     -90,
   )
-  const towerY = ground(-70, -285)
-  const tower = group(fixed, -70, towerY, -285)
-  for (let j = 0; j < 5; j++)
-    tube(tower, j % 2 ? tile : plaster, 0, j * 7, 0, 7 - j * 0.73, 7.73 - j * 0.73, 7.1)
-  tube(tower, wood, 0, 32, 0, 6, 6, 1.8)
-  tube(tower, 0xffc14c, 0, 35, 0, 3.6, 3.6, 6)
-  tube(tower, tile, 0, 40, 0, 0.35, 5.6, 5)
+  const towerY = buildLighthouse(fixed, scene, ground, wavers)
   add(
     'light',
     '白帆灯塔',
@@ -315,22 +500,7 @@ export function valley(scene: T.Scene) {
     towerY + 26,
     -285,
   )
-  const balloon = group(scene, -118, 158, -25)
-  for (let i = 0; i < 14; i++) {
-    const a = (tau * i) / 14
-    mesh(
-      balloon,
-      new T.SphereGeometry(14, 3, 16, a, tau / 14),
-      i % 2 ? 0xffbc50 : 0xb42b1a,
-      0,
-      0,
-      0,
-    ).scale.y = 1.21
-  }
-  tube(balloon, wood, 0, -16, 0, 6, 2.5, 5)
-  box(balloon, wood, 0, -22, 0, 4, 3, 4)
-  for (const s of [-1, 1]) rod(balloon, wood, 0.15, [s * 2, -21, 0], [s * 3, -17, 0])
-  bake(balloon)
+  const balloon = createBalloon(scene, arch, wavers)
   const aerostat = add(
     'balloon',
     '逐日号气球',
@@ -341,33 +511,11 @@ export function valley(scene: T.Scene) {
     158,
     -25,
   )
-  // Branching antlers distinguish the guardian from the grazing herd.
-  function stag(x: number, z: number, s: number) {
-    const g = group(fixed, x, ground(x, z), z)
-    g.scale.setScalar(s)
-    const coat = 0x9c5023,
-      gold = 0xffce68
-    oval(g, coat, 0, 2.4, 0, 2.16, 0.92, 0.89)
-    oval(g, coat, 1.62, 3.2, 0, 0.7, 1.5, 0.63).rotation.z = -0.42
-    oval(g, coat, 2.49, 4.42, 0, 1, 0.59, 0.55)
-    for (const k of [-1, 1]) {
-      for (const j of [-1, 1]) rod(g, coat, 0.19, [1.34 * j, 2.12, k * 0.44], [1.55 * j, -0.2, k * 0.55])
-      rod(g, gold, 0.13, [2.19, 4.66, 0], [1.12, 6.52, 1.6 * k])
-      for (let i = 0; i < 3; i++)
-        rod(
-          g,
-          gold,
-          0.085,
-          [2 - i * 0.38, 5.04 + i * 0.61, k * (0.34 + i * 0.51)],
-          [2.5 - i * 0.38, 6.1 + i * 0.56, k * (0.52 + i * 0.6)],
-        )
-      oval(g, iron, 2.71, 4.58, 0.48 * k, 0.095, 0.11, 0.115)
-    }
-  }
-  const iron = 0x24252b
-  stag(-155, 100, 4.25)
-  stag(-138, 103, 1.33)
-  stag(-175, 112, 1.56)
+  const herd = [
+    createStag(scene, -155, ground(-155, 100), 100, 4.25),
+    createStag(scene, -138, ground(-138, 103), 103, 1.33),
+    createStag(scene, -175, ground(-175, 112), 112, 1.56),
+  ]
   add(
     'deer',
     '金角白尾鹿',
@@ -378,21 +526,160 @@ export function valley(scene: T.Scene) {
     ground(-155, 100) + 14,
     100,
   )
-  bake(fixed)
-  const birds = Array.from({ length: 10 }, (_, i) => {
-    const g = group(scene),
-      c = i === 9 ? 0x502c19 : 0xfff5da
-    oval(g, c, 0, 0, 0, 0.27, 0.29, 1.09)
-    oval(g, 0xeb9826, 0, 0, -1.04, 0.19, 0.12, 0.39)
-    const wings = [-1, 1].map((k) => {
-      const pivot = group(g)
-      oval(pivot, c, k * 1.11, 0, 0, 1.28, 0.092, 0.54, 7)
-      oval(pivot, iron, k * 2.43, -0.09, 0.27, 0.94, 0.08, 0.36, 7).rotation.y = -k * 0.29
-      return pivot
+  // Lakeside docks, moorings, lanterns, anglers and moored skiffs.
+  const dockCoats = [0x2b688d, 0xc84e2e, 0x28786a, 0xd88b2a]
+  ;[
+    [45, 105],
+    [-25, -285],
+    [18, -602],
+    [25, 582],
+  ].forEach(([x, z], idx) => {
+    const sign = x > 30 || z > 500 ? 1 : -1
+    for (let i = 0; i < 24; i++) {
+      finish(box(fixed, i % 2 ? 0xb47242 : 0xc38c56, x + sign * i * 1.5, 1.7, z, 1.42, 0.55, 6), 'wood')
+      if (i % 5 === 0)
+        for (const side of [-3, 3]) {
+          tube(fixed, wood, x + sign * i * 1.5, 0, z + side, 0.4, 0.45, 6, 6)
+          tube(fixed, 0x8f5932, x + sign * i * 1.5, 2.35, z + side, 0.36, 0.38, 0.9, 6)
+        }
+    }
+    tube(fixed, wood, x, 6, z, 0.22, 0.22, 11)
+    box(fixed, tile, x + 2, 10, z, 4, 2, 0.16)
+    finish(box(fixed, 0xffbe49, x, 6.4, z + 2.4, 0.65, 0.95, 0.65), 'lit')
+    rod(fixed, wood, 0.12, [x, 6.9, z], [x, 6.9, z + 2.4])
+    // Seated angler fishing off the pier end + a small moored wooden rowboat
+    addPerson(fixed, x - sign * 0.4, 2.0, z + 1.2, {
+      coat: dockCoats[idx],
+      hat: 0xf2d48c,
+      scale: 1.45,
+      yaw: sign > 0 ? -Math.PI / 2 : Math.PI / 2,
+      sit: true,
+      fishing: true,
     })
-    g.scale.setScalar(i === 9 ? 2.6 : 1.2)
-    return { g, wings }
+    const skiff = group(fixed, x + sign * 8, 0.35, z - 5.2)
+    skiff.rotation.y = 0.22
+    oval(skiff, idx % 2 ? 0x196665 : tile, 0, 0, 0, 3.6, 0.9, 1.45, 8)
+    oval(skiff, plaster, 0, 0.42, 0, 3.2, 0.5, 1.25, 8)
+    box(skiff, wood, 0, 0.72, 0, 0.85, 0.16, 2.4)
   })
+  // Lakeside travelers' camp on the sunlit eastern cove (tents, glowing campfire & 2 campers)
+  const campX = 112,
+    campZ = 248,
+    campY = ground(campX, campZ)
+  if (campY > 2) {
+    const camp = group(fixed, campX, campY, campZ)
+    camp.rotation.y = -0.55
+    for (const [tx, tz, tint, ang] of [
+      [-4.2, -1.8, 0xffe8b5, 0.25],
+      [4.5, -2.5, 0x26756b, -0.35],
+    ]) {
+      const tent = group(camp, tx, 0, tz)
+      tent.rotation.y = ang
+      const tMesh = tube(tent, tint, 0, 2.1, 0, 2.6, 2.6, 4.6, 3)
+      tMesh.rotation.x = Math.PI / 2
+      tMesh.scale.set(1.15, 1, 0.92)
+    }
+    // Campfire ring of stones + glowing ember log fire
+    for (let k = 0; k < 7; k++) {
+      const a = (k * tau) / 7
+      oval(camp, 0x8b7e72, 1.15 * cos(a), 0.25, 1.8 + 1.15 * sin(a), 0.36, 0.25, 0.32, 5)
+    }
+    finish(tube(camp, 0xff9f38, 0, 0.68, 1.8, 0.14, 0.68, 1.35, 6), 'lit')
+    box(camp, wood, -1.8, 0.45, 3.4, 2.8, 0.65, 0.72).rotation.y = 0.22
+    addPerson(camp, -2.2, 0.6, 3.4, { coat: 0xc9492a, hat: 0xf4dca0, scale: 1.4, yaw: 2.8, sit: true })
+    const campWaverOffset = new V(2.4, 0.05, 2.2).applyAxisAngle(new V(0, 1, 0), -0.55)
+    addWaver(
+      scene,
+      campX + campWaverOffset.x,
+      campY + campWaverOffset.y,
+      campZ + campWaverOffset.z,
+      { coat: 0x2c6b8c, hat: 0x6b4226, scale: 1.45, yaw: -1.65 },
+      wavers,
+    )
+  }
+  const coralSloop = createSloop(scene, arch, wavers)
+  const water = createWater(heights, uniforms, [coralSloop.boat, ...scene.getObjectsByProperty('name', 'outrigger')])
+  scene.add(water.surface)
+  const sloop = add(
+    'sloop',
+    '珊瑚号帆船',
+    '山河志',
+    '掉头往南，飞过云海飞鳐的水域。',
+    '红帆满载南湾的海盐，日落前会驶回磨坊的木栈桥。',
+    -36,
+    14,
+    570,
+  )
+
+  const observatory = buildObservatory(fixed, scene, ground, wavers)
+  add(
+    'summit',
+    '星落天文台',
+    '山河志',
+    '向东爬升至 180 米，找山脊上的蓝色圆顶。',
+    '守夜人用黄铜望远镜记下流星坠落的方向。',
+    594,
+    observatory.position.y + 30,
+    54,
+  )
+
+  const temple = buildPagoda(fixed, scene, ground, wavers)
+  const phenomena = createPhenomena(scene, temple.position.y)
+  add(
+    'pagoda',
+    '松月四重塔',
+    '山河志',
+    '越过灯塔继续向北，湖尽头的小岛上立着四层青瓦。',
+    '每到月圆，四层灯火就会照亮北岸的归途。',
+    -40,
+    temple.position.y + 28,
+    -602,
+  )
+
+  const zeppelin = createZeppelin(scene, arch, wavers)
+  const airship = add(
+    'zeppelin',
+    '西风邮艇',
+    '山河志',
+    '飞向西侧山脊，寻找金色的空中邮局。',
+    '邮差从吊舱抛下系着红绸的信袋，风会把信送进山谷。',
+    -593,
+    188,
+    -70,
+  )
+  const walkers = [0xba4831, 0x305d87, 0x297568, 0xd58028, 0x8f4668, 0xc75c2c].map((coat, i) => {
+    const w = createWalker(scene, coat, i % 2 ? 0xeebb63 : 0xf4e3bd, i % 3 === 0 ? 0xd94226 : undefined)
+    w.person.scale.setScalar(1.32)
+    return w
+  })
+  const bridgeWalkers = [0x2a668a, 0xc9482a, 0xd98a2b, 0x28786a].map((coat, i) => {
+    const w = createWalker(scene, coat, i % 2 ? 0xf5dfa2 : 0x5c3a24, i % 2 ? 0xb9371e : 0xffd15c)
+    w.person.scale.setScalar(1.38)
+    return w
+  })
+  const smoke = new T.InstancedMesh(
+    new T.IcosahedronGeometry(1, 0),
+    new T.MeshLambertMaterial({ color: 0xfff2e0, transparent: true, opacity: 0.31, depthWrite: false }),
+    chimneys.length * 5,
+  )
+  smoke.frustumCulled = false
+  const puff = new T.Object3D()
+  const beam = new T.Mesh(
+    new T.ConeGeometry(22, 188, 18, 1, true).translate(0, -94, 0).rotateZ(Math.PI / 2),
+    new T.MeshBasicMaterial({
+      color: 0xffda83,
+      transparent: true,
+      opacity: 0.13,
+      blending: T.AdditiveBlending,
+      depthWrite: false,
+    }),
+  )
+  beam.position.set(-70, towerY + 35, -285)
+  scene.add(smoke, beam)
+  const scenery = bake(fixed, arch)
+  scenery.castShadow = scenery.receiveShadow = true
+
+  const birds = Array.from({ length: 10 }, (_, i) => (i === 9 ? createEagle(scene) : createGull(scene)))
   const gulls = add(
     'gulls',
     '银翼湖鸥',
@@ -403,6 +690,7 @@ export function valley(scene: T.Scene) {
     0,
     0,
   )
+  flocks.gulls.push(gulls.point)
   const eagle = add(
     'eagle',
     '山地金雕',
@@ -413,16 +701,7 @@ export function valley(scene: T.Scene) {
     0,
     0,
   )
-  const ray = group(scene)
-  oval(ray, 0x36597c, 0, 0, 0, 7, 2.2, 12)
-  oval(ray, 0xffeed0, 0, -0.94, 0, 6.8, 1.56, 11.7)
-  for (const s of [-1, 1]) {
-    oval(ray, 0x457798, 9 * s, 0, 1, 12, 0.84, 6, 10).rotation.y = -s * 0.31
-    oval(ray, 0xffcf7c, 4 * s, -0.05, -8, 0.64, 0.6, 0.67)
-    oval(ray, 0xffefcf, 4 * s, 0, -11, 1, 0.99, 4)
-  }
-  rod(ray, 0x294768, 0.43, [0, 0, 8], [0, 1, 29])
-  bake(ray)
+  const ray = createManta(scene)
   const manta = add(
     'ray',
     '云海飞鳐',
@@ -433,16 +712,137 @@ export function valley(scene: T.Scene) {
     0,
     0,
   )
+  // Four outer frontier compendium subjects ("四境远航")
+  const tramwayItem = add(
+    'tramway',
+    '雪峰缆车',
+    '山河志',
+    '从霜冠雪山出发，向北寻找悬于雪谷间的红色缆车。',
+    '红色车厢载着旅人缓缓滑过冰谷，窗内总有人朝掠过的双翼机挥手。',
+    -18,
+    125,
+    -939,
+  )
+  const dolphinsItem = add(
+    'dolphins',
+    '琉璃跃豚',
+    '万物志',
+    '从琉璃群岛出发，低飞巡视碧蓝海湾里成群跃水的身影。',
+    '四只海豚排成弧线跃出浪尖，溅起的浪花在阳光下像碎裂的琉璃。',
+    -10,
+    4,
+    911,
+  )
+  add(
+    'canyon',
+    '丹霞悬桥',
+    '山河志',
+    '从丹霞峡谷出发，沿赤壁河谷向东寻找挂满红幡的吊桥。',
+    '峡谷山风吹得红幡猎猎作响，徒步的旅人正从百米高空缓步过桥。',
+    984,
+    126,
+    gorge(984),
+  )
+  add(
+    'fireflies',
+    '杉海萤湖',
+    '万物志',
+    '从杉海森林出发，越过金红林带飞向深处大湖，入夜可见漫湖金萤。',
+    '暮色降临，数百点金萤从湖面升起，与林梢瞭望塔的灯光遥相呼应。',
+    -1370,
+    24,
+    18,
+  )
+  function cloudMist(pos: T.Vector3) {
+    const a = cloudsLow.rotation.y
+    const ca = cos(a),
+      sa = sin(a),
+      dy = cloudsLow.position.y
+    let best = 0
+    for (const [cx, cy, cz] of lowCloudCenters) {
+      const wx = cx * ca + cz * sa
+      const wz = -cx * sa + cz * ca
+      const wy = cy + dy
+      const dist = Math.hypot((pos.x - wx) / 68, (pos.y - wy) / 24, (pos.z - wz) / 48)
+      if (dist < 1) best = max(best, 1 - dist * dist)
+    }
+    return best
+  }
   return {
     items,
+    flocks,
+    options: weather.options,
     terrain,
-    animate(t: number, camera: T.Camera) {
-      sky.position.copy(camera.position)
-      water.material.uniforms.clock.value = t
+    updraft: thermals.updraft,
+    cloudMist,
+    animate(t: number, camera: T.Camera, planePos?: T.Vector3) {
+      const { dark, rain, cloud, mist, step } = weather.update(t, camera)
+      wildlife(t, camera.position, dark, rain, planePos)
+      thermals.animate(t, 1 - dark)
+      phenomena.update(t, 1 - dark, cloud, rain, mist, weather.options.forecast)
+      animateWavers(wavers, t, planePos)
+      tramwayItem.point.copy(frontierAnchors.tramway)
+      dolphinsItem.point.copy(frontierAnchors.dolphins)
+      beam.visible = dark > 0.04
+      beam.rotation.y = t * 0.67
+      beam.material.opacity = 0.15 * dark
+      walkers.forEach(({ person, feet }, i) => {
+        const phase = t * 0.049 + i * 1.08
+        const x = 151 + 56 * sin(phase),
+          z = 111 + 7 * sin((x - 86) * 0.075) + ((i % 2) - 0.5) * 1.8
+        person.position.set(x, surfaceHeight(x, z), z)
+        person.rotation.y = -Math.atan(0.525 * cos((x - 86) * 0.075)) + (cos(phase) < 0 ? Math.PI : 0)
+        feet[0].rotation.z = 0.55 * sin(x * 3.6)
+        feet[1].rotation.z = -feet[0].rotation.z
+      })
+      bridgeWalkers.forEach(({ person, feet }, i) => {
+        const phase = t * 0.042 + i * 1.55
+        const x = -36 + 118 * sin(phase)
+        const z = -90 + (i % 2 ? 2.4 : -2.4)
+        person.position.set(x, 24.75, z)
+        person.rotation.y = cos(phase) >= 0 ? 0 : Math.PI
+        feet[0].rotation.z = 0.55 * sin(x * 3.2)
+        feet[1].rotation.z = -feet[0].rotation.z
+      })
+      chimneys.forEach((chimney, i) => {
+        for (let j = 0; j < 5; j++) {
+          const phase = (t * 0.13 + j / 5 + i * 0.34) % 1
+          puff.position.copy(chimney)
+          puff.position.x += phase * phase * (10 + rain * 9) + sin(phase * 6 + i) * phase
+          puff.position.y += phase * 14
+          puff.rotation.z = i + t * 0.32
+          puff.scale.setScalar(0.4 + 2.25 * sin(phase * Math.PI))
+          puff.updateMatrix()
+          smoke.setMatrixAt(i * 5 + j, puff.matrix)
+        }
+      })
+      smoke.instanceMatrix.needsUpdate = true
+      herd.forEach(
+        (head, i) =>
+          (head.rotation.z =
+            -1.42 * T.MathUtils.smoothstep(sin(t * 0.76 + i * 2), -0.45, 0.7) + 0.035 * sin(t * 3 + i)),
+      )
+      coralSloop.animate(t)
+      sloop.point.copy(coralSloop.boat.position)
+      sloop.point.y += 14
+      water.update(t)
       blades.rotation.z = t * 0.47 + 0.6
-      clouds.rotation.y = t * 0.0015
-      balloon.position.y = 158 + 4 * sin(t * 0.36)
-      aerostat.point.copy(balloon.position)
+      clouds.rotation.y = t * 0.0095
+      clouds.position.y = 2.6 * sin(t * 0.14)
+      cloudsHigh.rotation.y = t * 0.015
+      cloudsHigh.position.y = 3.2 * cos(t * 0.11)
+      cloudsLow.rotation.y = t * 0.012
+      cloudsLow.position.y = 2.0 * sin(t * 0.18 + 1.2)
+      wisps.rotation.y = -t * 0.018
+      clouds.scale.y = cloudsHigh.scale.y = cloudsLow.scale.y = 1 - 0.19 * cloud
+      wisps.scale.y = 1 - 0.32 * cloud
+      const balloonBoost = planePos
+        ? 1 - T.MathUtils.smoothstep(planePos.distanceTo(balloon.group.position), 26, 120)
+        : 0
+      balloon.animate(t, dark, balloonBoost)
+      aerostat.point.copy(balloon.group.position)
+      zeppelin.animate(t)
+      airship.point.copy(zeppelin.group.position)
       birds.forEach(({ g, wings }, i) => {
         const a = t * 0.174 + 0.2
         if (i === 9) {
@@ -463,10 +863,9 @@ export function valley(scene: T.Scene) {
           (w, j) => (w.rotation.z = (j ? 1 : -1) * (0.18 + 0.48 * sin(t * (i === 9 ? 2.1 : 5.7) + i))),
         )
       })
-      const a = t * 0.101
-      ray.position.set(95 * sin(a), 123 + 10 * sin(t * 0.45), 422 + 49 * cos(a))
-      ray.rotation.set(0.08 * sin(t), a - Math.PI / 2, 0.17 * sin(t * 0.7), 'YXZ')
-      manta.point.copy(ray.position)
+      ray.animate(t)
+      manta.point.copy(ray.group.position)
+      return step
     },
   }
 }
