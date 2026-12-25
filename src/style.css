@@ -833,11 +833,13 @@ article small {
 .soundSettings {
   display: flex;
   align-items: center;
-  gap: 12px;
+  flex-wrap: wrap;
+  gap: 10px;
   margin: 14px 0;
 }
 .soundSettings button {
-  min-width: 6.5em;
+  min-width: 5.5em;
+  padding-inline: 10px;
 }
 .soundSettings input {
   flex: 1;

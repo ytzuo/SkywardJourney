@@ -292,12 +292,12 @@ function setMode(next: Mode) {
   loop()
 }
 function start(index = 0) {
-  sound.restart()
+  const { x, y, z, yaw } = departures[index]
+  sound.restart(x, z)
   trails.reset()
   stampTracker.reset()
   autopilot = false
   origin = index
-  const { x, y, z, yaw } = departures[index]
   flight = new Flight()
   flight.pos.set(x, y, z)
   flight.yaw = yaw
@@ -415,7 +415,17 @@ function mixSound() {
   const { x, z } = flight.pos
   const { period, forecast } = world.options
   const { daylight, rain } = conditions(time, period, forecast)
-  sound.update(flight.speed, flight.pos, surfaceHeight(x, z), daylight, rain, mode === 'photo', flight.rpmScale)
+  sound.update(
+    flight.speed,
+    flight.pos,
+    surfaceHeight(x, z),
+    daylight,
+    rain,
+    mode === 'photo',
+    flight.rpmScale,
+    world.cloudMist(flight.pos),
+    world.phenomena,
+  )
 }
 function loop() {
   if (mode !== 'home') mixSound()
@@ -549,6 +559,7 @@ function help() {
       ['拍摄图鉴或明信片', '空格 / 快门'],
       ['旅行手记', 'Tab'],
       ['静音 / 恢复声音', 'M'],
+      ['动态配乐开关', 'N'],
       ['暂停 / 返回', 'Esc'],
     ]
       .map(([a, b]) => '<div class="row"><span>' + a + '</span><b>' + b + '</b></div>')
@@ -561,7 +572,8 @@ function soundSettings() {
   return `<div class="soundSettings">
     <button id="mute" aria-pressed="${sound.muted}">${sound.muted ? '取消静音' : '静音'}</button>
     <input id="volume" type="range" aria-label="音效音量" min="0" max="100" value="${sound.volume}">
-    <output for="volume" id="level">${sound.volume}%</output></div>`
+    <output for="volume" id="level">${sound.volume}%</output>
+    <button id="musicToggle" aria-pressed="${sound.musicEnabled}" class="${sound.musicEnabled ? 'chosen' : ''}">${sound.musicEnabled ? '配乐：开' : '配乐：关'}</button></div>`
 }
 function bindSound() {
   const slider = el('volume') as HTMLInputElement
@@ -569,9 +581,17 @@ function bindSound() {
     el('mute').textContent = sound.muted ? '取消静音' : '静音'
     el('mute').setAttribute('aria-pressed', String(sound.muted))
     el('level').textContent = sound.volume + '%'
+    const mt = el('musicToggle')
+    mt.textContent = sound.musicEnabled ? '配乐：开' : '配乐：关'
+    mt.setAttribute('aria-pressed', String(sound.musicEnabled))
+    mt.classList.toggle('chosen', sound.musicEnabled)
   }
   on('mute', () => {
     sound.configure(sound.volume, !sound.muted)
+    refresh()
+  })
+  on('musicToggle', () => {
+    sound.configure(sound.volume, sound.muted, !sound.musicEnabled)
     refresh()
   })
   slider.oninput = () => {
@@ -976,6 +996,11 @@ window.addEventListener('keydown', (e) => {
   if (code === 'KeyM' && !modal && mode !== 'home' && !e.repeat) {
     sound.configure(sound.volume, !sound.muted)
     toast(sound.muted ? '已静音' : '音效音量 ' + sound.volume + '%')
+    return
+  }
+  if (code === 'KeyN' && !modal && mode !== 'home' && !e.repeat) {
+    sound.configure(sound.volume, sound.muted, !sound.musicEnabled)
+    toast(sound.musicEnabled ? '动态配乐 · 已开启' : '动态配乐 · 已关闭')
     return
   }
   if (['Space', 'Tab', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(code) && mode !== 'home')

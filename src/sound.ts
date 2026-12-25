@@ -6,6 +6,7 @@ import camera from './sfx/camera.wav'
 
 import { Vector3, type Camera } from 'three'
 import { ambience, BirdCalls, Emitter, riverPoint, type Flocks } from './soundscape'
+import { ProceduralMusic, type PhenomenaLevels } from './music'
 import meadow from './sfx/meadow.wav'
 import snow from './sfx/snow.wav'
 import river from './sfx/river.wav'
@@ -34,8 +35,10 @@ const key = 'skyward.sound'
 export class FlightSound {
   volume = 55
   muted = false
+  musicEnabled = true
   private ctx?: AudioContext
   private master?: GainNode
+  private music?: ProceduralMusic
   private shutter?: AudioBuffer
   private layers = new Map<Loop, { source: AudioBufferSourceNode; gain: GainNode }>()
   private calls = new Map<keyof Flocks, BirdCalls>()
@@ -54,14 +57,17 @@ export class FlightSound {
       if (Number.isInteger(prefs.volume) && prefs.volume >= 0 && prefs.volume <= 100)
         this.volume = prefs.volume
       this.muted = prefs.muted === true
+      this.musicEnabled = prefs.music !== false
     } catch { /* Storage may be disabled. */ }
   }
 
-  configure(volume: number, muted: boolean) {
+  configure(volume: number, muted: boolean, musicEnabled = this.musicEnabled) {
     this.volume = volume
     this.muted = muted
+    this.musicEnabled = musicEnabled
+    if (this.music) this.music.enabled = musicEnabled
     try {
-      localStorage.setItem(key, JSON.stringify({ volume, muted }))
+      localStorage.setItem(key, JSON.stringify({ volume, muted, music: musicEnabled }))
     } catch { /* Keep session settings. */ }
     this.play(this.active)
   }
@@ -105,6 +111,8 @@ export class FlightSound {
         this.master = ctx.createGain()
         this.master.gain.value = 0
         this.master.connect(ctx.destination)
+        this.music = new ProceduralMusic(ctx, this.master)
+        this.music.enabled = this.musicEnabled
         for (const name of Object.keys(clips) as Sound[])
           this.load(ctx, name).catch((err) => console.warn('音效加载失败', name, err))
       } catch { return }
@@ -120,15 +128,30 @@ export class FlightSound {
     this.master.gain.setTargetAtTime(audible ? this.volume / 100 : 0, ctx.currentTime, 0.025)
   }
 
-  update(speed: number, pos: Vector3, ground: number, daylight: number, rain: number, photo: boolean, rpmScale: number) {
+  update(
+    speed: number,
+    pos: Vector3,
+    ground: number,
+    daylight: number,
+    rain: number,
+    photo: boolean,
+    rpmScale: number,
+    cloudMist = 0,
+    phenomena?: PhenomenaLevels,
+  ) {
     this.mix = flightMix(speed, pos.y, ground, rain, photo, rpmScale)
     this.landscape = ambience(pos, ground, daylight, rain)
     riverPoint(pos.x, this.streamPoint)
     this.applyMix()
+    this.music?.update(
+      { x: pos.x, y: pos.y, z: pos.z, daylight, rain, cloudMist, photo, phenomena },
+      this.active && !this.muted && this.volume > 0,
+    )
   }
 
-  restart() {
+  restart(x = 0, z = 0) {
     for (const calls of this.calls.values()) calls.reset()
+    this.music?.reset(x, z)
   }
 
   locate(camera: Camera, flocks: Flocks) {
