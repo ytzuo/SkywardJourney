@@ -936,22 +936,85 @@ article small {
   background: radial-gradient(circle, #fffdf4b8 15%, #fff8e6ea 100%);
   transition: opacity 0.14s linear;
 }
-.smokeBtn {
+.flightActions {
   position: absolute;
   right: var(--pad);
   bottom: calc(var(--pad) + 64px);
-  height: 40px;
-  padding: 0 15px;
-  border-radius: 26px;
-  font-size: 14px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+}
+.miniBtn {
+  height: 36px;
+  padding: 0 13px;
+  border-radius: 22px;
+  font-size: 13px;
   background: #122e38b8;
   border: 1px solid #fff5;
   backdrop-filter: blur(12px);
 }
-.smokeBtn.on {
+.miniBtn.on {
   background: #fcd37fe8;
   color: #3d301d;
   border-color: #fff2c2;
+}
+.stampGrid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 14px;
+  margin-top: 18px;
+}
+.stampCard {
+  display: flex;
+  gap: 14px;
+  align-items: center;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: #fffbed;
+  border: 2px dashed #cbb182;
+  text-align: left;
+}
+.stampCard.locked {
+  opacity: 0.68;
+  background: #f2e8ce;
+}
+.stampSeal {
+  width: 58px;
+  height: 58px;
+  flex-shrink: 0;
+  border-radius: 8px;
+  display: grid;
+  place-items: center;
+  border: 2px solid currentColor;
+  background: #fff9e8;
+}
+.stampSeal svg {
+  width: 30px;
+  height: 30px;
+}
+.stampInfo strong {
+  display: block;
+  font: bold 16px var(--serif);
+  color: var(--ink);
+}
+.stampInfo em {
+  display: block;
+  font: 700 10px Georgia, serif;
+  letter-spacing: 0.14em;
+  opacity: 0.72;
+  margin-bottom: 4px;
+}
+.stampInfo p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: #5b4933;
+}
+@media (max-width: 720px) {
+  .stampGrid {
+    grid-template-columns: 1fr;
+  }
 }
 #thermal {
   position: absolute;
@@ -1008,7 +1071,7 @@ article small {
   color: #822b1c !important;
 }
 @media (pointer: coarse) {
-  .smokeBtn {
+  .flightActions {
     bottom: calc(var(--pad) + 124px);
   }
 }

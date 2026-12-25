@@ -8,6 +8,7 @@ import { biplane } from './plane'
 import { valley, surfaceHeight, clamp, type Subject, clearance } from './world'
 import { Flight, cruise } from './flight'
 import { createFlightTrails } from './effects'
+import { flightStamps, StampTracker } from './stamps'
 
 const sound = new FlightSound()
 const el = (id: string) => document.getElementById(id)!
@@ -29,11 +30,13 @@ const scene = new T.Scene(),
 scene.add(cam)
 const world = valley(scene),
   craft = biplane(),
-  trails = createFlightTrails(scene)
+  trails = createFlightTrails(scene),
+  stampTracker = new StampTracker()
 let flight = new Flight(),
   lastShadow = -1,
   origin = 0,
   smokeOn = false,
+  autopilot = false,
   inThermal = 0,
   orbitPhoto = false,
   showGrid = true,
@@ -103,6 +106,31 @@ function persistPostcards() {
     /* storage quota or private browsing */
   }
 }
+const stampKey = 'skyward.v1.stamps'
+const stamps = new Map<string, string>()
+try {
+  const saved = JSON.parse(localStorage.getItem(stampKey) || '{}')
+  if (saved && typeof saved === 'object') {
+    for (const s of flightStamps) {
+      if (typeof saved[s.id] === 'string') stamps.set(s.id, saved[s.id])
+    }
+  }
+} catch {
+  /* storage unavailable */
+}
+function awardStamp(id: string) {
+  if (stamps.has(id)) return false
+  const def = flightStamps.find((s) => s.id === id)
+  if (!def) return false
+  stamps.set(id, new Date().toLocaleDateString('zh-CN'))
+  try {
+    localStorage.setItem(stampKey, JSON.stringify(Object.fromEntries(stamps)))
+  } catch {
+    /* storage unavailable */
+  }
+  toast('✦ 解锁飞行邮票 · ' + def.name)
+  return true
+}
 const paintKey = 'skyward.v1.paint'
 let paint = '晨曦红'
 try {
@@ -154,7 +182,7 @@ function draw() {
     p.scale.setScalar(Math.min(width * (narrow ? 0.078 : 0.041), 1.54))
   } else if (mode === 'flight') {
     p.position.copy(flight.pos)
-    p.rotation.set(flight.pitch, flight.yaw, flight.roll, 'YXZ')
+    p.rotation.set(flight.pitch, flight.yaw, flight.visualRoll, 'YXZ')
     const d = cam.aspect < 1 ? 17 / cam.aspect : 16.5
     offset.set(-flight.roll * 2.2, 5.85 - flight.pitch * 8, d).applyAxisAngle(axis, flight.yaw)
     cam.position.copy(flight.pos).add(offset)
@@ -162,7 +190,7 @@ function draw() {
     cam.rotation.set(flight.pitch * 0.68 - 0.14, flight.yaw, flight.roll * 0.145, 'YXZ')
   } else if (orbitPhoto) {
     p.position.copy(flight.pos)
-    p.rotation.set(flight.pitch, flight.yaw, flight.roll, 'YXZ')
+    p.rotation.set(flight.pitch, flight.yaw, flight.visualRoll, 'YXZ')
     const dist = 18.5 / Math.sqrt(zoom)
     const cp = Math.cos(lookY)
     // Subtle rule-of-thirds framing offset so the biplane rests gracefully off-center instead of behind the reticle
@@ -266,6 +294,8 @@ function setMode(next: Mode) {
 function start(index = 0) {
   sound.restart()
   trails.reset()
+  stampTracker.reset()
+  autopilot = false
   origin = index
   const { x, y, z, yaw } = departures[index]
   flight = new Flight()
@@ -306,9 +336,12 @@ function hud() {
     '°'
   el('speed').textContent = String(Math.round(flight.speed * 3.6))
   el('alt').textContent = String(Math.round(flight.pos.y))
-  el('guide').textContent = guideTime > 0 ? 'A / D 转向　W / S 俯仰　Shift / 空格 油门　R 拉烟　F 取景' : ''
-  el('thermal').textContent = inThermal > 0.15 ? '↑ 乘着上升气流' : ''
+  el('guide').textContent =
+    guideTime > 0 ? 'A/D 转向 · W/S 俯仰 · Q/E 桶滚 · P 观光巡航 · R 拉烟 · F 取景' : ''
+  el('thermal').textContent =
+    inThermal > 0.15 ? '↑ 乘着上升气流' : autopilot ? '✦ 自动观光巡航中（随时按键接管）' : ''
   el('smoke').classList.toggle('on', smokeOn)
+  el('autopilot').classList.toggle('on', autopilot)
   if (flight.turnBack) el('nav').textContent = '已到山谷边界 · 自动返航中'
   else if (goal) {
     const v = goal.point.clone().sub(flight.pos)
@@ -331,10 +364,27 @@ function tick(now: number) {
   time += dt
   if (mode === 'flight') {
     const down = (...k: string[]) => Number(k.some((x) => keys.has(x)))
-    const x = down('KeyD', 'ArrowRight') - down('KeyA', 'ArrowLeft') + stick.x
-    const y = down('KeyS', 'ArrowDown') - down('KeyW', 'ArrowUp') + stick.y
-    inThermal = world.updraft(flight.pos.x, flight.pos.y, flight.pos.z)
-    flight.step(dt, clamp(x, -1, 1), clamp(y, -1, 1), down('ShiftLeft', 'ShiftRight') - down('Space'), inThermal)
+    let x = down('KeyD', 'ArrowRight') - down('KeyA', 'ArrowLeft') + stick.x
+    let y = down('KeyS', 'ArrowDown') - down('KeyW', 'ArrowUp') + stick.y
+    const th = down('ShiftLeft', 'ShiftRight') - down('Space')
+    if (autopilot) {
+      if (Math.abs(x) > 0.12 || Math.abs(y) > 0.12 || th !== 0) {
+        autopilot = false
+        el('autopilot').classList.remove('on')
+        toast('已切回手动驾驶')
+      } else {
+        const auto = flight.scenicControl(goal?.point)
+        x = auto.steer
+        y = auto.lift
+      }
+    }
+    const thermal = world.thermalAt(flight.pos.x, flight.pos.y, flight.pos.z)
+    inThermal = thermal.strength
+    flight.step(dt, clamp(x, -1, 1), clamp(y, -1, 1), th, inThermal)
+    const groundH = surfaceHeight(flight.pos.x, flight.pos.z)
+    for (const sid of stampTracker.step(dt, flight.pos, groundH, thermal.index, flight.isRolling)) {
+      awardStamp(sid)
+    }
     // Dynamic speed-responsive FOV: glides feel intimate, full-power dives feel fast
     const targetFov = 53.5 + T.MathUtils.smoothstep(flight.speed, 11, 43) * 9.5
     flightFov = T.MathUtils.damp(flightFov, targetFov, 4, dt)
@@ -353,7 +403,7 @@ function tick(now: number) {
       dt,
       craft.plane,
       flight.speed,
-      flight.roll,
+      flight.isRolling ? 0.78 : flight.roll,
       surfaceHeight(flight.pos.x, flight.pos.z),
       smokeOn,
       true,
@@ -375,6 +425,12 @@ function loop() {
   if (modal || mode === 'photo' || document.hidden) return
   last = performance.now()
   frame = requestAnimationFrame(tick)
+}
+function checkPhenomenaStamp() {
+  const ph = world.phenomena
+  if (ph.rainbow > 0.12 || ph.meteors > 0.12 || ph.lanterns > 0.25 || ph.aurora > 0.15) {
+    awardStamp('rare_moment')
+  }
 }
 function save() {
   if (mode !== 'photo' || modal) return
@@ -410,6 +466,7 @@ function save() {
     el('flash').className = 'on'
     setTimeout(() => (el('flash').className = ''), 350)
     toast(message)
+    checkPhenomenaStamp()
     focus()
     return
   }
@@ -450,6 +507,7 @@ function save() {
   el('flash').className = 'on'
   setTimeout(() => (el('flash').className = ''), 350)
   toast('已保存旅途明信片 · ' + place)
+  checkPhenomenaStamp()
 }
 
 function dialog(type: string, title: string, content: string, wide = false) {
@@ -482,6 +540,8 @@ function help() {
       ['俯冲 / 拉升', 'W / S　或　↑ / ↓'],
       ['加油门 / 收油门', 'Shift / 空格'],
       ['恢复巡航油门', 'C · 50%'],
+      ['特技横滚桶滚', 'Q 左滚 / E 右滚'],
+      ['自动观光巡航', 'P'],
       ['翼尖拉烟开关', 'R'],
       ['打开或收起相机', 'F'],
       ['切换跟拍 / 滤镜 / 网格', 'V / T / G'],
@@ -681,7 +741,7 @@ function book() {
     'journal',
     '旅行手记　<small>' + photos.size + ' / ' + world.items.length + '</small>',
     '<div class="filters">' +
-      ['全部', '山河志', '万物志', '已收录', '明信片', '航图与任务']
+      ['全部', '山河志', '万物志', '已收录', '明信片', '飞行邮票', '航图与任务']
         .map(
           (k) =>
             '<button data-filter="' +
@@ -691,6 +751,7 @@ function book() {
             '">' +
             k +
             (k === '明信片' && postcards.length ? ' (' + postcards.length + ')' : '') +
+            (k === '飞行邮票' ? ' (' + stamps.size + '/' + flightStamps.length + ')' : '') +
             '</button>',
         )
         .join('') +
@@ -706,6 +767,25 @@ function book() {
   )
   if (filter === '航图与任务') return missions()
   const grid = article.querySelector('.grid')!
+  if (filter === '飞行邮票') {
+    grid.className = 'stampGrid'
+    grid.innerHTML = flightStamps
+      .map((s) => {
+        const earned = stamps.get(s.id)
+        return `<div class="stampCard ${earned ? '' : 'locked'}">
+          <div class="stampSeal" style="color:${earned ? s.color : '#9c8b6e'}">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="${s.glyph}"/></svg>
+          </div>
+          <div class="stampInfo">
+            <strong>${s.name} ${earned ? '✓' : ''}</strong>
+            <em>${earned ? s.motto + ' · ' + earned : '未解锁邮票'}</em>
+            <p>${s.hint}</p>
+          </div>
+        </div>`
+      })
+      .join('')
+    return
+  }
   if (filter === '明信片') {
     for (const c of postcards) {
       const b = document.createElement('button')
@@ -832,6 +912,17 @@ function toggleSmoke() {
   el('smoke').classList.toggle('on', smokeOn)
   toast(smokeOn ? '翼尖拉烟 · 已开启' : '翼尖拉烟 · 已关闭')
 }
+function toggleAutopilot() {
+  if (mode !== 'flight' || modal) return
+  autopilot = !autopilot
+  el('autopilot').classList.toggle('on', autopilot)
+  hud()
+  toast(autopilot ? '自动观光巡航 · 已开启' : '自动观光巡航 · 已关闭')
+}
+function doRoll(dir: -1 | 1) {
+  if (mode !== 'flight' || modal) return
+  if (flight.triggerRoll(dir)) toast(dir < 0 ? '向左横滚桶滚' : '向右横滚桶滚')
+}
 function toggleCamView() {
   if (mode !== 'photo' || modal) return
   orbitPhoto = !orbitPhoto
@@ -858,6 +949,8 @@ on('journal', book)
 on('help', help)
 on('camera', togglePhoto)
 on('smoke', toggleSmoke)
+on('autopilot', toggleAutopilot)
+on('rollBtn', () => doRoll(1))
 on('camView', toggleCamView)
 on('camFilter', cycleFilter)
 on('camGrid', toggleGrid)
@@ -900,6 +993,9 @@ window.addEventListener('keydown', (e) => {
   if (modal) return
   if (code === 'KeyC' && mode === 'flight') restoreCruise()
   else if (code === 'KeyR' && mode === 'flight') toggleSmoke()
+  else if (code === 'KeyP' && mode === 'flight') toggleAutopilot()
+  else if (code === 'KeyQ' && mode === 'flight') doRoll(-1)
+  else if (code === 'KeyE' && mode === 'flight') doRoll(1)
   else if (code === 'KeyF') togglePhoto()
   else if (mode === 'photo' && code === 'KeyV') toggleCamView()
   else if (mode === 'photo' && code === 'KeyT') cycleFilter()

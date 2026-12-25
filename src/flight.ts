@@ -4,6 +4,18 @@ import { clearance } from './world'
 const { clamp, damp } = MathUtils
 
 export const cruise = 0.5
+export const ceiling = 285
+
+const scenicWaypoints: [number, number, number][] = [
+  [-24, 62, -90], // Seven-arch bridge
+  [125, 86, 105], // Windmill meadow
+  [-118, 152, -25], // Hot air balloon
+  [0, 128, 420], // Sky manta bay
+  [-245, 252, 235], // Sky Windmill floating isle
+  [255, 268, -245], // Ancient Cloud Stone Ring
+  [-40, 92, -590], // Pine-Moon Pagoda
+  [-70, 74, -285], // Lighthouse
+]
 
 export class Flight {
   pos = new Vector3(0, 84, 310)
@@ -15,6 +27,9 @@ export class Flight {
   throttle = cruise
   engine = cruise
   propeller = 0
+  private rollSpin = 0
+  private rollDir = 0
+  private scenicIdx = 0
 
   setThrottle(value: number) {
     this.throttle = clamp(value, 0, 1)
@@ -24,10 +39,55 @@ export class Flight {
     return 0.66 + 0.68 * this.engine
   }
 
+  get isRolling() {
+    return this.rollSpin > 0 && this.rollSpin < 1
+  }
+
+  get visualRoll() {
+    if (!this.isRolling) return this.roll
+    const u = this.rollSpin
+    const eased = u * u * (3 - 2 * u)
+    return this.roll + this.rollDir * Math.PI * 2 * eased
+  }
+
+  triggerRoll(dir: -1 | 1 = 1) {
+    if (this.isRolling) return false
+    this.rollDir = dir
+    this.rollSpin = 0.0001
+    return true
+  }
+
+  // Smooth scenic autopilot steering toward an optional goal orbit or curated valley-to-sky tour.
+  scenicControl(goal?: Vector3) {
+    let tx: number, ty: number, tz: number
+    if (goal) {
+      const ang = Math.atan2(this.pos.x - goal.x, this.pos.z - goal.z) + 0.45
+      tx = goal.x + Math.sin(ang) * 92
+      tz = goal.z + Math.cos(ang) * 92
+      ty = clamp(goal.y + 18, Math.max(26, clearance(tx, tz) + 22), ceiling - 12)
+    } else {
+      const [wx, wy, wz] = scenicWaypoints[this.scenicIdx]
+      if (Math.hypot(this.pos.x - wx, this.pos.z - wz) < 88) {
+        this.scenicIdx = (this.scenicIdx + 1) % scenicWaypoints.length
+      }
+      ;[tx, ty, tz] = scenicWaypoints[this.scenicIdx]
+    }
+    const desiredYaw = Math.atan2(-(tx - this.pos.x), -(tz - this.pos.z))
+    const dyaw = Math.atan2(Math.sin(desiredYaw - this.yaw), Math.cos(desiredYaw - this.yaw))
+    const steer = clamp(-dyaw * 1.15, -0.78, 0.78)
+    const safeY = Math.max(ty, clearance(this.pos.x, this.pos.z) + 24)
+    const lift = clamp((safeY - this.pos.y) / 34, -0.52, 0.68)
+    return { steer, lift }
+  }
+
   step(dt: number, steer: number, lift: number, throttleInput: number, updraft = 0) {
     if (throttleInput) this.setThrottle(this.throttle + throttleInput * dt * 0.8)
     this.engine = damp(this.engine, this.throttle, 7, dt)
     this.propeller = (this.propeller + 37 * this.rpmScale * dt) % (Math.PI * 2)
+    if (this.isRolling) {
+      this.rollSpin += dt / 0.92
+      if (this.rollSpin >= 1) this.rollSpin = 0
+    }
     const r = Math.hypot(this.pos.x, this.pos.z)
     if (r > radius) this.turnBack = true
     if (r < radius - 75) this.turnBack = false
@@ -40,7 +100,7 @@ export class Flight {
     this.yaw += this.roll * 1.18 * dt
     // Ease out of dives and climbs before the hard clearance limits.
     const minY = Math.max(5, clearance(this.pos.x, this.pos.z) + 7)
-    const margin = lift < 0 ? this.pos.y - minY : 214 - this.pos.y
+    const margin = lift < 0 ? this.pos.y - minY : ceiling - this.pos.y
     const authority = clamp(margin / (0.45 * this.speed), 0, 1)
     const climb = lift > 0 ? 0.45 + Math.min(this.engine, cruise) * 1.1 : 1
     this.pitch = damp(this.pitch, lift * 0.61 * authority * climb, 3.7, dt)
@@ -54,7 +114,7 @@ export class Flight {
     this.pos.y += (Math.sin(this.pitch) * this.speed + updraft * 4.8) * dt
     const floor = Math.max(5, clearance(this.pos.x, this.pos.z) + 7)
     if (this.pos.y <= floor) this.pitch = Math.max(0, this.pitch)
-    if (this.pos.y >= 214) this.pitch = Math.min(0, this.pitch)
-    this.pos.y = clamp(this.pos.y, floor, 214)
+    if (this.pos.y >= ceiling) this.pitch = Math.min(0, this.pitch)
+    this.pos.y = clamp(this.pos.y, floor, ceiling)
   }
 }
