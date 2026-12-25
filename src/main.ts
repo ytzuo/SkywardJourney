@@ -1,9 +1,15 @@
+import { departures, radius, extent, district } from './frontier'
+import { FlightSound } from './sound'
+import { conditions, times, skies } from './climate'
+import { routes, remaining, region } from './expeditions'
 import * as T from 'three'
 import { icon } from './icons'
 import { biplane } from './plane'
-import { valley, clamp, type Subject, ground } from './world'
-import { Flight } from './flight'
+import { valley, surfaceHeight, clamp, type Subject, clearance } from './world'
+import { Flight, cruise } from './flight'
+import { createFlightTrails } from './effects'
 
+const sound = new FlightSound()
 const el = (id: string) => document.getElementById(id)!
 const on = (id: string, cb: () => void) => (el(id).onclick = cb)
 const canvas = el('scene') as HTMLCanvasElement
@@ -13,12 +19,31 @@ if (!ctx) {
   throw Error('WebGL 2 unavailable')
 }
 const renderer = new T.WebGLRenderer({ canvas, context: ctx, antialias: true })
+renderer.shadowMap.enabled = true
+renderer.shadowMap.type = T.PCFShadowMap
+// Only fixed scenery and instanced trees cast shadows.
+renderer.shadowMap.autoUpdate = false
+renderer.shadowMap.needsUpdate = true
 const scene = new T.Scene(),
   cam = new T.PerspectiveCamera(54, 1, 0.18, 3000)
 scene.add(cam)
 const world = valley(scene),
-  craft = biplane()
-let flight = new Flight()
+  craft = biplane(),
+  trails = createFlightTrails(scene)
+let flight = new Flight(),
+  lastShadow = -1,
+  origin = 0,
+  smokeOn = false,
+  inThermal = 0,
+  orbitPhoto = false,
+  showGrid = true,
+  photoFilterIdx = 0
+const photoFilters = [
+  { name: '原色', css: 'none' },
+  { name: '暖阳胶片', css: 'sepia(0.18) saturate(1.16) contrast(1.04) brightness(1.03)' },
+  { name: '青岚复古', css: 'contrast(1.06) saturate(0.92) hue-rotate(-8deg) brightness(1.02)' },
+  { name: '明信片', css: 'sepia(0.24) contrast(0.95) saturate(1.08) brightness(1.06)' },
+]
 type Mode = 'home' | 'flight' | 'photo'
 let mode: Mode = 'home',
   time = 0,
@@ -44,6 +69,7 @@ function toast(msg: string) {
   notice = window.setTimeout(() => (el('toast').textContent = ''), 2500)
 }
 type RecordCard = { src: string; date: string }
+type Postcard = { id: string; src: string; date: string; place: string; mood: string }
 const photos = new Map<string, RecordCard>()
 const storageKey = (s: Subject) => 'skyward.v1.' + s.id
 for (const s of world.items) {
@@ -55,14 +81,50 @@ for (const s of world.items) {
     /* private browsing or corrupted entry */
   }
 }
+const postcardKey = 'skyward.v1.postcards'
+let postcards: Postcard[] = []
+try {
+  const saved = JSON.parse(localStorage.getItem(postcardKey) || '[]')
+  if (Array.isArray(saved))
+    postcards = saved.filter(
+      (c): c is Postcard =>
+        typeof c?.id === 'string' &&
+        typeof c?.src === 'string' &&
+        c.src.startsWith('data:image/jpeg;base64,') &&
+        typeof c?.place === 'string',
+    )
+} catch {
+  /* storage unavailable */
+}
+function persistPostcards() {
+  try {
+    localStorage.setItem(postcardKey, JSON.stringify(postcards))
+  } catch {
+    /* storage quota or private browsing */
+  }
+}
+const paintKey = 'skyward.v1.paint'
+let paint = '晨曦红'
+try {
+  const saved = localStorage.getItem(paintKey)
+  const route = routes.find((r) => r.paint === saved && !remaining(r, photos).length)
+  if (route) {
+    paint = route.paint
+    craft.paint(route.colors)
+    trails.setColor(route.colors[1])
+  }
+} catch {
+  /* storage unavailable */
+}
 function counts() {
   document
     .querySelectorAll('.count')
     .forEach((n) => (n.textContent = photos.size + ' / ' + world.items.length))
 }
 counts()
+let flightFov = 56
 function projection() {
-  cam.fov = mode === 'photo' ? 54 / zoom : mode === 'home' ? 49 : 56
+  cam.fov = mode === 'photo' ? 54 / zoom : mode === 'home' ? 49 : flightFov
   cam.updateProjectionMatrix()
 }
 function resize() {
@@ -94,17 +156,40 @@ function draw() {
     p.position.copy(flight.pos)
     p.rotation.set(flight.pitch, flight.yaw, flight.roll, 'YXZ')
     const d = cam.aspect < 1 ? 17 / cam.aspect : 16.5
-    offset.set(0, 5.85 - flight.pitch * 8, d).applyAxisAngle(axis, flight.yaw)
+    offset.set(-flight.roll * 2.2, 5.85 - flight.pitch * 8, d).applyAxisAngle(axis, flight.yaw)
     cam.position.copy(flight.pos).add(offset)
-    cam.position.y = Math.max(cam.position.y, ground(cam.position.x, cam.position.z) + 3, 3)
-    cam.rotation.set(flight.pitch * 0.68 - 0.14, flight.yaw, flight.roll * 0.125, 'YXZ')
+    cam.position.y = Math.max(cam.position.y, clearance(cam.position.x, cam.position.z) + 3, 3)
+    cam.rotation.set(flight.pitch * 0.68 - 0.14, flight.yaw, flight.roll * 0.145, 'YXZ')
+  } else if (orbitPhoto) {
+    p.position.copy(flight.pos)
+    p.rotation.set(flight.pitch, flight.yaw, flight.roll, 'YXZ')
+    const dist = 17.5 / Math.sqrt(zoom)
+    const cp = Math.cos(lookY)
+    cam.position.set(
+      flight.pos.x + Math.sin(lookX) * cp * dist,
+      Math.max(flight.pos.y - Math.sin(lookY) * dist, clearance(flight.pos.x, flight.pos.z) + 2, 2),
+      flight.pos.z + Math.cos(lookX) * cp * dist,
+    )
+    cam.lookAt(flight.pos.x, flight.pos.y + 0.6, flight.pos.z)
   } else {
     cam.position.copy(flight.pos)
     cam.rotation.set(lookY, lookX, 0, 'YXZ')
   }
-  craft.animate(time)
-  world.animate(time, cam)
+  craft.animate(
+    time,
+    mode === 'home' ? undefined : flight.propeller,
+    mode === 'home' ? 0 : flight.roll,
+    mode === 'home' ? 0 : flight.pitch,
+  )
+  const step = world.animate(time, cam, mode === 'home' ? undefined : flight.pos)
+  const mist = mode === 'flight' ? world.cloudMist(cam.position) : 0
+  el('cloudVeil').style.opacity = (mist * 0.68).toFixed(3)
+  if (step !== lastShadow) {
+    renderer.shadowMap.needsUpdate = true
+    lastShadow = step
+  }
   renderer.render(scene, cam)
+  if (mode !== 'home') sound.locate(cam, world.flocks)
 }
 const raycaster = new T.Raycaster()
 function focus() {
@@ -133,41 +218,82 @@ function focus() {
   subject = best
   el('subject').textContent = best
     ? (photos.has(best.id) ? '已收录 · ' : '发现 · ') + best.name
-    : '将目标对准中心'
+    : '自由随拍 · 明信片'
   el('subject').classList.toggle('locked', !!best)
+  el('photo').classList.toggle('locked', !!best)
   el('zoom').textContent = zoom.toFixed(1) + '×'
+}
+function syncPhotoUI() {
+  canvas.style.filter = mode === 'photo' ? photoFilters[photoFilterIdx].css : 'none'
+  el('camView').textContent = orbitPhoto ? '环绕跟拍' : '第一人称'
+  el('camView').classList.toggle('on', orbitPhoto)
+  el('camFilter').textContent = photoFilters[photoFilterIdx].name
+  el('camFilter').classList.toggle('on', photoFilterIdx > 0)
+  el('camGrid').classList.toggle('on', showGrid)
+  el('frame').classList.toggle('noGrid', !showGrid)
+  craft.plane.visible = mode !== 'photo' || orbitPhoto
 }
 function setMode(next: Mode) {
   mode = next
   document.body.dataset.mode = mode
   resetInput()
-  if (mode === 'home') cam.add(craft.plane)
-  else scene.add(craft.plane)
-  craft.plane.visible = mode !== 'photo'
+  if (mode === 'home') {
+    cam.add(craft.plane)
+    trails.reset()
+  } else scene.add(craft.plane)
   craft.plane.scale.setScalar(1)
   if (mode === 'photo') {
     lookX = flight.yaw
-    lookY = flight.pitch - 0.13
-    if (goal) {
+    lookY = orbitPhoto ? -0.18 : flight.pitch - 0.13
+    if (goal && !orbitPhoto) {
       const direction = goal.point.clone().sub(flight.pos)
       lookX = Math.atan2(-direction.x, -direction.z)
       lookY = Math.atan2(direction.y, Math.hypot(direction.x, direction.z))
     }
     zoom = 1
   }
+  syncPhotoUI()
   projection()
   draw()
   if (mode === 'photo') focus()
   if (mode === 'flight') hud()
   loop()
 }
-function start() {
+function start(index = 0) {
+  sound.restart()
+  trails.reset()
+  origin = index
+  const { x, y, z, yaw } = departures[index]
   flight = new Flight()
+  flight.pos.set(x, y, z)
+  flight.yaw = yaw
+  flightFov = 56
   time = 0
+  showThrottle()
   guideTime = 8
+  mixSound()
   setMode('flight')
 }
+const throttle = el('throttle') as HTMLInputElement
+function showThrottle() {
+  const value = Math.round(flight.throttle * 100)
+  throttle.valueAsNumber = value
+  throttle.setAttribute('aria-valuetext', value + '%')
+  throttle.style.setProperty('--power', value + '%')
+  el('power').textContent = value + '%'
+}
+throttle.oninput = () => {
+  flight.setThrottle(throttle.valueAsNumber / 100)
+  showThrottle()
+}
+throttle.onchange = () => throttle.blur()
+function restoreCruise() {
+  flight.setThrottle(cruise)
+  showThrottle()
+}
+on('cruise', restoreCruise)
 function hud() {
+  el('region').textContent = region(flight.pos.x, flight.pos.z)
   const deg = ((Math.round((-flight.yaw * 180) / Math.PI) % 360) + 360) % 360
   el('bearing').textContent =
     ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'][Math.round(deg / 45) % 8] +
@@ -176,7 +302,9 @@ function hud() {
     '°'
   el('speed').textContent = String(Math.round(flight.speed * 3.6))
   el('alt').textContent = String(Math.round(flight.pos.y))
-  el('guide').textContent = guideTime > 0 ? 'A / D 转向　 W / S 俯冲与拉升　 F 取景' : ''
+  el('guide').textContent = guideTime > 0 ? 'A / D 转向　W / S 俯仰　Shift / 空格 油门　R 拉烟　F 取景' : ''
+  el('thermal').textContent = inThermal > 0.15 ? '↑ 乘着上升气流' : ''
+  el('smoke').classList.toggle('on', smokeOn)
   if (flight.turnBack) el('nav').textContent = '已到山谷边界 · 自动返航中'
   else if (goal) {
     const v = goal.point.clone().sub(flight.pos)
@@ -201,17 +329,43 @@ function tick(now: number) {
     const down = (...k: string[]) => Number(k.some((x) => keys.has(x)))
     const x = down('KeyD', 'ArrowRight') - down('KeyA', 'ArrowLeft') + stick.x
     const y = down('KeyS', 'ArrowDown') - down('KeyW', 'ArrowUp') + stick.y
-    flight.step(dt, clamp(x, -1, 1), clamp(y, -1, 1), down('ShiftLeft', 'ShiftRight') - down('Space'))
+    inThermal = world.updraft(flight.pos.x, flight.pos.y, flight.pos.z)
+    flight.step(dt, clamp(x, -1, 1), clamp(y, -1, 1), down('ShiftLeft', 'ShiftRight') - down('Space'), inThermal)
+    // Dynamic speed-responsive FOV: glides feel intimate, full-power dives feel fast
+    const targetFov = 53.5 + T.MathUtils.smoothstep(flight.speed, 11, 43) * 9.5
+    flightFov = T.MathUtils.damp(flightFov, targetFov, 4, dt)
+    if (Math.abs(cam.fov - flightFov) > 0.05) projection()
+    if (Math.round(flight.throttle * 100) !== throttle.valueAsNumber) showThrottle()
     guideTime -= dt
     if (now > readout) {
       hud()
+      mixSound()
       readout = now + 100
     }
   }
   draw()
+  if (mode === 'flight') {
+    trails.update(
+      dt,
+      craft.plane,
+      flight.speed,
+      flight.roll,
+      surfaceHeight(flight.pos.x, flight.pos.z),
+      smokeOn,
+      true,
+    )
+  }
   frame = requestAnimationFrame(tick)
 }
+function mixSound() {
+  const { x, z } = flight.pos
+  const { period, forecast } = world.options
+  const { daylight, rain } = conditions(time, period, forecast)
+  sound.update(flight.speed, flight.pos, surfaceHeight(x, z), daylight, rain, mode === 'photo', flight.rpmScale)
+}
 function loop() {
+  if (mode !== 'home') mixSound()
+  sound.play(!modal && mode !== 'home' && !document.hidden && document.hasFocus())
   if (frame) cancelAnimationFrame(frame)
   frame = 0
   if (modal || mode === 'photo' || document.hidden) return
@@ -222,34 +376,76 @@ function save() {
   if (mode !== 'photo' || modal) return
   draw()
   focus()
-  if (!subject) {
-    toast('未对准图鉴目标，请转动镜头或靠近一些')
+  const filterCss = photoFilters[photoFilterIdx].css
+  const today = new Date().toLocaleDateString('zh-CN')
+  const image = document.createElement('canvas')
+  const scale = Math.min(canvas.width / 800, canvas.height / 500)
+  const sw = scale * 800,
+    sh = scale * 500
+
+  if (subject) {
+    image.width = 800
+    image.height = 500
+    const ctx2d = image.getContext('2d')!
+    ctx2d.filter = filterCss
+    ctx2d.drawImage(canvas, (canvas.width - sw) / 2, (canvas.height - sh) / 2, sw, sh, 0, 0, 800, 500)
+    const card = { src: image.toDataURL('image/jpeg', 0.82), date: today }
+    const update = photos.has(subject.id)
+    photos.set(subject.id, card)
+    let message = subject.name + (update ? ' · 已更新照片' : ' · 已收录到旅行手记')
+    const completed = routes.find((r) => r.ids.includes(subject!.id) && !remaining(r, photos).length)
+    if (!update && completed) message = completed.name + '完成 · 解锁' + completed.paint + '涂装'
+    try {
+      localStorage.setItem(storageKey(subject), JSON.stringify(card))
+    } catch {
+      message = '本次飞行已收录，浏览器无法永久保存'
+    }
+    if (goal === subject) goal = undefined
+    counts()
+    sound.snap()
+    el('flash').className = 'on'
+    setTimeout(() => (el('flash').className = ''), 350)
+    toast(message)
+    focus()
     return
   }
-  const image = document.createElement('canvas')
-  image.width = 800
-  image.height = 500
-  const scale = Math.min(canvas.width / image.width, canvas.height / image.height)
-  const sw = scale * image.width,
-    sh = scale * image.height
-  image
-    .getContext('2d')!
-    .drawImage(canvas, (canvas.width - sw) / 2, (canvas.height - sh) / 2, sw, sh, 0, 0, 800, 500)
-  const card = { src: image.toDataURL('image/jpeg', 0.8), date: new Date().toLocaleDateString('zh-CN') }
-  const update = photos.has(subject.id)
-  photos.set(subject.id, card)
-  let message = subject.name + (update ? ' · 已更新照片' : ' · 已收录到旅行手记')
-  try {
-    localStorage.setItem(storageKey(subject), JSON.stringify(card))
-  } catch {
-    message = '本次飞行已收录，浏览器无法永久保存'
+
+  // Free scenic postcard capture with vintage parchment frame & place/weather stamp
+  image.width = 840
+  image.height = 580
+  const ctx2d = image.getContext('2d')!
+  ctx2d.fillStyle = '#fff5de'
+  ctx2d.fillRect(0, 0, 840, 580)
+  ctx2d.filter = filterCss
+  ctx2d.drawImage(canvas, (canvas.width - sw) / 2, (canvas.height - sh) / 2, sw, sh, 20, 20, 800, 500)
+  ctx2d.filter = 'none'
+  const place = region(flight.pos.x, flight.pos.z)
+  const { period, forecast } = world.options
+  const mood =
+    (period ? times[period] : '旅途') + ' · ' + (forecast ? skies[forecast] : '漫游')
+  ctx2d.fillStyle = '#243d3e'
+  ctx2d.font = 'bold 20px Georgia, "Songti SC", serif'
+  ctx2d.fillText(place, 24, 556)
+  ctx2d.fillStyle = '#836440'
+  ctx2d.font = '15px system-ui, sans-serif'
+  ctx2d.fillText(mood + '  ·  ' + today, 24 + ctx2d.measureText(place).width + 26, 555)
+  ctx2d.textAlign = 'right'
+  ctx2d.font = 'bold 14px Georgia, serif'
+  ctx2d.fillStyle = '#b45a28'
+  ctx2d.fillText('SKYWARD · 云端航记', 816, 555)
+  const postcard: Postcard = {
+    id: String(Date.now()),
+    src: image.toDataURL('image/jpeg', 0.8),
+    date: today,
+    place,
+    mood,
   }
-  if (goal === subject) goal = undefined
-  counts()
+  postcards = [postcard, ...postcards].slice(0, 12)
+  persistPostcards()
+  sound.snap()
   el('flash').className = 'on'
   setTimeout(() => (el('flash').className = ''), 350)
-  toast(message)
-  focus()
+  toast('已保存旅途明信片 · ' + place)
 }
 
 function dialog(type: string, title: string, content: string, wide = false) {
@@ -280,30 +476,104 @@ function help() {
     [
       ['左右转弯', 'A / D　或　← / →'],
       ['俯冲 / 拉升', 'W / S　或　↑ / ↓'],
-      ['加速 / 减速', 'Shift / 空格'],
+      ['加油门 / 收油门', 'Shift / 空格'],
+      ['恢复巡航油门', 'C · 50%'],
+      ['翼尖拉烟开关', 'R'],
       ['打开或收起相机', 'F'],
+      ['切换跟拍 / 滤镜 / 网格', 'V / T / G'],
       ['调整镜头', '拖动 · 滚轮变焦'],
-      ['拍摄并收录', '空格 / 快门'],
+      ['拍摄图鉴或明信片', '空格 / 快门'],
       ['旅行手记', 'Tab'],
+      ['静音 / 恢复声音', 'M'],
       ['暂停 / 返回', 'Esc'],
     ]
       .map(([a, b]) => '<div class="row"><span>' + a + '</span><b>' + b + '</b></div>')
       .join('') +
-      '<p>飞行时可在手记中选择目标导航。取景会暂停飞行，对准目标后按下快门。每个条目保留最近一张照片。</p>' +
+      '<p>拖动油门或按住按键调节，松开后保持开度。按 C 恢复巡航。打开旅行手记中的「航图与任务」，选择航标导航。集齐每组照片可解锁飞机涂装。取景会暂停飞行，对准目标后按下快门。每个条目保留最近一张照片。</p>' +
       (coarse ? '<p>触屏拖动左侧摇杆控制飞机，向下拉升，向上俯冲。</p>' : ''),
   )
 }
+function soundSettings() {
+  return `<div class="soundSettings">
+    <button id="mute" aria-pressed="${sound.muted}">${sound.muted ? '取消静音' : '静音'}</button>
+    <input id="volume" type="range" aria-label="音效音量" min="0" max="100" value="${sound.volume}">
+    <output for="volume" id="level">${sound.volume}%</output></div>`
+}
+function bindSound() {
+  const slider = el('volume') as HTMLInputElement
+  const refresh = () => {
+    el('mute').textContent = sound.muted ? '取消静音' : '静音'
+    el('mute').setAttribute('aria-pressed', String(sound.muted))
+    el('level').textContent = sound.volume + '%'
+  }
+  on('mute', () => {
+    sound.configure(sound.volume, !sound.muted)
+    refresh()
+  })
+  slider.oninput = () => {
+    sound.configure(slider.valueAsNumber, false)
+    refresh()
+  }
+}
+function environment() {
+  const choices = (list: string[], id: string, chosen: number) =>
+    `<div class="choices">${list
+      .map(
+        (label, i) =>
+          `<button data-${id}="${i}" aria-pressed="${chosen === i}" class="${chosen === i ? 'chosen' : ''}">${label}</button>`,
+      )
+      .join('')}</div>`
+  const { period, forecast } = world.options
+  dialog(
+    'environment',
+    '飞行环境',
+    `
+    <strong>时段</strong>${choices(times, 'period', period)}
+    <strong>天气</strong>${choices(skies, 'forecast', forecast)}
+    ${soundSettings()}
+    <small>自动模式下，8 分钟经历一天，天气独立变化。</small>
+    <button class="block strong" id="applySky">${mode === 'home' ? '返回主菜单' : '原地继续飞行'}</button>
+    <div class="depart"><strong>换个起点出发</strong><small> 选择区域立即重新起飞</small>
+    <div class="choices">${departures.map((d, i) => `<button data-depart="${i}">${d.name}</button>`).join('')}</div></div>`,
+  )
+  bindSound()
+  for (const k of ['period', 'forecast'] as const) {
+    article.querySelectorAll<HTMLButtonElement>('[data-' + k + ']').forEach(
+      (b) =>
+        (b.onclick = () => {
+          world.options[k] = Number(b.dataset[k])
+          draw()
+          b.parentElement!.querySelectorAll('button').forEach((n) => {
+            n.classList.toggle('chosen', n === b)
+            n.setAttribute('aria-pressed', String(n === b))
+          })
+        }),
+    )
+  }
+  on('applySky', dismiss)
+  article.querySelectorAll<HTMLButtonElement>('[data-depart]').forEach(
+    (b) =>
+      (b.onclick = () => {
+        goal = undefined
+        dismiss()
+        start(Number(b.dataset.depart))
+      }),
+  )
+}
+on('environment', environment)
 function pause() {
   dialog(
     'pause',
     '飞行暂停',
-    '<button class="block strong" id="resume">继续飞行</button><button class="block" id="keys">操作说明</button><button class="block" id="restart">重新起飞</button><button class="block" id="homeBtn">返回主菜单</button>',
+    soundSettings() + '<button class="block strong" id="resume">继续飞行</button><button class="block" id="skySettings">飞行环境与起点</button><button class="block" id="keys">操作说明</button><button class="block" id="restart">重新起飞</button><button class="block" id="homeBtn">返回主菜单</button>',
   )
+  bindSound()
   on('resume', dismiss)
   on('restart', () => {
     dismiss()
-    start()
+    start(origin)
   })
+  on('skySettings', environment)
   on('keys', help)
   on('homeBtn', () => {
     goal = undefined
@@ -311,13 +581,96 @@ function pause() {
     setMode('home')
   })
 }
+function missions() {
+  const grid = article.querySelector('.grid')!
+  grid.className = 'missions'
+  const pos = mode === 'home' ? new Flight().pos : flight.pos
+  const at = (x: number, z: number) => `left:${50 + (x * 50) / extent}%;top:${50 + (z * 50) / extent}%`
+  grid.innerHTML = `<div class="atlas">
+    <svg viewBox="-${extent} -${extent} ${2 * extent} ${2 * extent}" aria-hidden="true">
+      <circle r="${radius}" fill="#c3cb92" stroke="#957645" stroke-width="6" stroke-dasharray="14 12"/>
+      <path fill="#91b584" d="M-660 -300L-302 -498 -360 210 -540 405Z M250 -395L640 -240 575 386 294 260Z"/>
+      <path stroke="#f8e4aa" stroke-width="230" fill="none" d="M-38 -668Q100 -418 -40 -174T24 260L0 666"/>
+      <path stroke="#61abb2" stroke-width="190" fill="none" d="M-38 -668Q100 -418 -40 -174T24 260L0 666"/>
+      <path fill="#fff6db" d="M-520 -230l80 120h-160z M-405 -155l64 100h-128z M477 150l80 120h-160z"/>
+      <path fill="#fdf7ef" d="M-608 -770L-344 -1270 -180 -1080 28 -1510 257 -1100 441 -1310 630 -770Z"/>
+      <path fill="#498367" d="M-1370 -453l228 440h-140l235 423h-628l225 -423h-138Z"/>
+      <path fill="#c46d45" d="M1020 339L1108 -292 1317 -317 1250 138 1520 -240 1640 317Z"/>
+      <ellipse cx="0" cy="1220" rx="570" ry="472" fill="#61abb2"/>
+      <path fill="#e7d691" d="M-416 1130l238 -100 180 78 -274 122Z M76 1270l174 -190 222 161 -222 119Z"/>
+      <g font-size="120" font-weight="bold" text-anchor="middle" fill="#213e42">
+        <text y="-1550">霜冠雪山</text><text y="1520">琉璃群岛</text>
+        <text x="-1300" y="-520">杉海森林</text><text x="1300" y="-520">丹霞峡谷</text>
+      </g>
+    </svg>
+    ${world.items.map((s, i) => `<button data-point="${s.id}" aria-label="${s.name}" title="${s.name}" style="${at(s.point.x, s.point.z)}" class="${photos.has(s.id) ? 'done' : ''}">${i + 1}</button>`).join('')}
+    <i style="${at(pos.x, pos.z)};transform:translate(-50%,-50%) rotate(${mode === 'home' ? 0 : -flight.yaw}rad)">▲</i>
+    </div><div class="routes"><small>▲ 当前位置　·　点选航标查看线索</small>
+    ${routes
+      .map((route, i) => {
+        const left = remaining(route, photos)
+        return `<div class="route"><strong>${route.name}　${route.ids.length - left.length}/${route.ids.length}</strong>
+      <div>${route.ids
+        .map((id) => {
+          const n = world.items.findIndex((s) => s.id === id)
+          return `<button data-point="${id}" class="${photos.has(id) ? 'done' : ''}">${photos.has(id) ? '✓' : n + 1} ${world.items[n].name}</button>`
+        })
+        .join('')}</div>
+      ${left.length ? `<small>集齐解锁 · ${route.paint}涂装</small>` : paintButton(i)}</div>`
+      })
+      .join('')}
+    ${paintButton(-1)}</div>`
+  // Keep moving subjects selectable when their map coordinates coincide.
+  const atlas = grid.querySelector<HTMLElement>('.atlas')!
+  const pins = atlas.querySelectorAll('button')
+  const spacing = ((pins[0].offsetWidth + 3) * 2 * extent) / atlas.offsetWidth
+  const occupied = [pos]
+  pins.forEach((pin, i) => {
+    const point = world.items[i].point
+    const marker = point.clone()
+    for (
+      let j = 1;
+      j <= 80 && occupied.some((p) => Math.hypot(p.x - marker.x, p.z - marker.z) < spacing);
+      j++
+    ) {
+      const r = spacing * Math.ceil(j / 10)
+      marker.x = point.x + Math.cos(j * 0.6283) * r
+      marker.z = point.z + Math.sin(j * 0.6283) * r
+    }
+    pin.style.cssText = at(marker.x, marker.z)
+    occupied.push(marker)
+  })
+  grid.querySelectorAll<HTMLButtonElement>('[data-point]').forEach((b) => {
+    b.onclick = () => detail(world.items.find((s) => s.id === b.dataset.point)!)
+  })
+  grid.querySelectorAll<HTMLButtonElement>('[data-paint]').forEach((b) => {
+    b.onclick = () => {
+      const route = routes[Number(b.dataset.paint)]
+      paint = route?.paint ?? '晨曦红'
+      craft.paint(route?.colors)
+      trails.setColor(route?.colors[1] ?? 0xe73824)
+      try {
+        localStorage.setItem(paintKey, paint)
+      } catch {
+        toast('涂装仅在本次飞行生效')
+      }
+      draw()
+      book()
+    }
+  })
+}
+function paintButton(i: number) {
+  const route = routes[i],
+    name = route?.paint ?? '晨曦红'
+  return `<button data-paint="${i}" class="${paint === name ? 'chosen' : ''}"><i style="background:#${(route?.colors[1] ?? 0xe73824).toString(16)}"></i>${paint === name ? '使用中' : '换装'} · ${name}</button>`
+}
 let filter = '全部'
 function book() {
   dialog(
     'journal',
     '旅行手记　<small>' + photos.size + ' / ' + world.items.length + '</small>',
     '<div class="filters">' +
-      ['全部', '山河志', '万物志', '已收录']
+      ['全部', '山河志', '万物志', '已收录', '明信片', '航图与任务']
         .map(
           (k) =>
             '<button data-filter="' +
@@ -326,6 +679,7 @@ function book() {
             (k === filter ? 'chosen' : '') +
             '">' +
             k +
+            (k === '明信片' && postcards.length ? ' (' + postcards.length + ')' : '') +
             '</button>',
         )
         .join('') +
@@ -339,7 +693,22 @@ function book() {
         book()
       }),
   )
+  if (filter === '航图与任务') return missions()
   const grid = article.querySelector('.grid')!
+  if (filter === '明信片') {
+    for (const c of postcards) {
+      const b = document.createElement('button')
+      const img = new Image()
+      img.src = c.src
+      b.append(img)
+      b.insertAdjacentHTML('beforeend', '<span>' + c.place + '<small>' + c.date + '</small></span>')
+      b.onclick = () => postcardDetail(c)
+      grid.append(b)
+    }
+    if (!grid.children.length)
+      grid.innerHTML = '<p>还没有旅途明信片。在任意风景处按 F 取景，未锁定目标时按空格即可保存带邮戳的明信片。</p>'
+    return
+  }
   for (const s of world.items) {
     if (filter !== '全部' && filter !== s.kind && !(filter === '已收录' && photos.has(s.id))) continue
     const b = document.createElement('button')
@@ -360,14 +729,39 @@ function book() {
   }
   if (!grid.children.length) grid.innerHTML = '<p>还没有照片。起飞后按 F 取景，试着拍下前方的湖鸥。</p>'
 }
+function postcardDetail(c: Postcard) {
+  dialog(
+    'detail',
+    c.place + ' · 明信片',
+    '<small>' +
+      c.mood +
+      '　/　' +
+      c.date +
+      '</small><img id="print"><a class="block strong" id="download">下载明信片</a><button id="delCard" class="block deleteBtn">删除明信片</button><button id="return" class="block">返回手记</button>',
+  )
+  ;(el('print') as HTMLImageElement).src = c.src
+  const link = el('download') as HTMLAnchorElement
+  link.href = c.src
+  link.download = 'Skyward-postcard-' + c.id + '.jpg'
+  on('delCard', () => {
+    postcards = postcards.filter((x) => x.id !== c.id)
+    persistPostcards()
+    book()
+  })
+  on('return', book)
+}
 function detail(s: Subject) {
   const card = photos.get(s.id)
+  const area = region(s.point.x, s.point.z)
+  const sector = district(s.point.x, s.point.z)
   dialog(
     'detail',
     s.name,
     '<small>' +
       s.kind +
-      '　/　晨曦山谷</small><p>' +
+      '　/　' +
+      area +
+      '</small><p>' +
       s.hint +
       '</p>' +
       (card
@@ -377,7 +771,11 @@ function detail(s: Subject) {
         : '') +
       '<button id="track" class="strong block">' +
       (goal === s ? '取消导航' : mode === 'home' ? '起飞并导航' : '导航前往') +
-      '</button><button id="return" class="block">返回手记</button>',
+      '</button>' +
+      (sector && mode === 'flight'
+        ? '<button id="jumpStart" class="block">从' + departures[sector].name + '起点起飞</button>'
+        : '') +
+      '<button id="return" class="block">返回手记</button>',
   )
   if (card) {
     ;(el('print') as HTMLImageElement).src = card.src
@@ -389,14 +787,21 @@ function detail(s: Subject) {
   on('track', () => {
     goal = goal === s ? undefined : s
     dismiss()
-    if (mode === 'home' && goal) start()
+    if (mode === 'home' && goal) start(sector)
     if (mode === 'flight') hud()
   })
+  if (sector && mode === 'flight') {
+    on('jumpStart', () => {
+      goal = s
+      dismiss()
+      start(sector)
+    })
+  }
   on('return', book)
 }
 function back() {
   if (modal === 'detail') book()
-  else if (modal === 'help' && mode === 'flight') pause()
+  else if ((modal === 'help' || modal === 'environment') && mode === 'flight') pause()
   else if (modal) dismiss()
   else if (mode === 'photo') setMode('flight')
   else if (mode === 'flight') pause()
@@ -410,12 +815,41 @@ function zoomBy(v: number) {
   draw()
   focus()
 }
-on('start', start)
+function toggleSmoke() {
+  if (mode !== 'flight' || modal) return
+  smokeOn = !smokeOn
+  el('smoke').classList.toggle('on', smokeOn)
+  toast(smokeOn ? '翼尖拉烟 · 已开启' : '翼尖拉烟 · 已关闭')
+}
+function toggleCamView() {
+  if (mode !== 'photo' || modal) return
+  orbitPhoto = !orbitPhoto
+  lookX = flight.yaw
+  lookY = orbitPhoto ? -0.18 : flight.pitch - 0.13
+  syncPhotoUI()
+  draw()
+  focus()
+}
+function cycleFilter() {
+  if (mode !== 'photo' || modal) return
+  photoFilterIdx = (photoFilterIdx + 1) % photoFilters.length
+  syncPhotoUI()
+}
+function toggleGrid() {
+  if (mode !== 'photo' || modal) return
+  showGrid = !showGrid
+  syncPhotoUI()
+}
+on('start', () => start())
 on('pause', pause)
 on('log', book)
 on('journal', book)
 on('help', help)
 on('camera', togglePhoto)
+on('smoke', toggleSmoke)
+on('camView', toggleCamView)
+on('camFilter', cycleFilter)
+on('camGrid', toggleGrid)
 on('exitPhoto', togglePhoto)
 on('shutter', save)
 on('plus', () => zoomBy(0.5))
@@ -433,7 +867,13 @@ panel.onclick = (e) => {
 }
 window.addEventListener('keydown', (e) => {
   if (e.metaKey || e.altKey || e.ctrlKey) return
+  if (e.target instanceof HTMLInputElement && e.target !== throttle && e.code !== 'Escape') return
   const code = e.code
+  if (code === 'KeyM' && !modal && mode !== 'home' && !e.repeat) {
+    sound.configure(sound.volume, !sound.muted)
+    toast(sound.muted ? '已静音' : '音效音量 ' + sound.volume + '%')
+    return
+  }
   if (['Space', 'Tab', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(code) && mode !== 'home')
     e.preventDefault()
   if (e.repeat) return
@@ -447,7 +887,12 @@ window.addEventListener('keydown', (e) => {
     return
   }
   if (modal) return
-  if (code === 'KeyF') togglePhoto()
+  if (code === 'KeyC' && mode === 'flight') restoreCruise()
+  else if (code === 'KeyR' && mode === 'flight') toggleSmoke()
+  else if (code === 'KeyF') togglePhoto()
+  else if (mode === 'photo' && code === 'KeyV') toggleCamView()
+  else if (mode === 'photo' && code === 'KeyT') cycleFilter()
+  else if (mode === 'photo' && code === 'KeyG') toggleGrid()
   else if (mode === 'photo' && code === 'Space') save()
   else if (mode === 'flight') keys.add(code)
 })
@@ -498,10 +943,12 @@ function loseFocus() {
   loop()
 }
 window.addEventListener('blur', loseFocus)
+window.addEventListener('focus', loop)
 document.addEventListener('visibilitychange', () => (document.hidden ? loseFocus() : loop()))
 window.addEventListener('resize', () => {
   resize()
   if (mode === 'photo') focus()
+  if (modal === 'journal' && filter === '航图与任务') book()
 })
 setMode('home')
 resize()

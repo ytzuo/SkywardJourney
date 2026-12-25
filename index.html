@@ -9,6 +9,7 @@
   </head>
   <body data-mode="home">
     <canvas id="scene" aria-label="晨曦山谷三维飞行场景"></canvas>
+    <div id="cloudVeil"></div>
     <div class="shade"></div>
     <div id="error" hidden>无法启动 3D 场景，请在支持 WebGL 2 的浏览器中开启硬件加速后重试。</div>
     <section id="home">
@@ -22,13 +23,14 @@
         </div>
       </main>
       <div class="tools">
+        <button id="environment">☼　飞行环境</button>
         <button id="help" aria-label="操作说明"><span data-icon="keyboard"></span></button>
         <button id="fullscreen" aria-label="全屏"><span data-icon="full"></span></button>
       </div>
       <div class="homefoot"><span data-icon="aperture"></span>图鉴收录 <b class="count"></b><i></i></div>
     </section>
     <section id="flight">
-      <div class="map"><span data-icon="pin"></span>晨曦山谷</div>
+      <div class="map"><span data-icon="pin"></span><span id="region">晨曦山谷</span></div>
       <div class="tools">
         <button id="log" aria-label="旅行手记"><span data-icon="book"></span><b class="count"></b></button>
         <button id="pause" aria-label="暂停"><span data-icon="pause"></span></button>
@@ -38,20 +40,32 @@
         <div><span data-icon="speed"></span><b id="speed"></b> km/h</div>
         <div><span data-icon="mountain"></span><b id="alt"></b> m</div>
       </div>
+      <div class="throttle">
+        <label for="throttle">油门 <b id="power">50%</b></label>
+        <input id="throttle" type="range" min="0" max="100" value="50" aria-label="节流阀开度" />
+        <button id="cruise" title="恢复 50% 巡航油门 (C)">巡航</button>
+      </div>
       <div id="joystick"><i></i></div>
+      <button id="smoke" class="smokeBtn" title="翼尖拉烟 (R)">拉烟 <kbd>R</kbd></button>
       <button id="camera" class="pill"><span data-icon="camera"></span>取景 <kbd>F</kbd></button>
+      <div id="thermal"></div>
       <div id="guide"></div>
       <div id="nav"></div>
     </section>
     <section id="photo">
-      <div class="frame"><i></i><i></i><i></i><i></i></div>
+      <div class="frame" id="frame"><i></i><i></i><i></i><i></i></div>
       <div class="reticle"></div>
       <button id="exitPhoto" class="back"><span data-icon="back"></span>返回飞行</button>
+      <div class="photoTools">
+        <button id="camView" title="切换跟拍视角 (V)">第一人称</button>
+        <button id="camFilter" title="切换滤镜 (T)">原色</button>
+        <button id="camGrid" title="构图网格 (G)">网格</button>
+      </div>
       <div id="subject"></div>
       <div class="cameraBar">
         <button id="minus" aria-label="缩小">−</button><b id="zoom"></b
         ><button id="plus" aria-label="放大">+</button> <button id="shutter" aria-label="拍摄"></button
-        ><span>拖动取景<br />按空格拍摄</span>
+        ><span>拖动构图 · 随处可拍<br />按空格拍摄</span>
       </div>
     </section>
     <div id="overlay" hidden><article></article></div>
