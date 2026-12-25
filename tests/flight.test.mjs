@@ -8,7 +8,8 @@ const vite = await createServer({
   appType: 'custom',
   optimizeDeps: { noDiscovery: true },
 })
-const { Flight } = await vite.ssrLoadModule('/src/flight.ts')
+const { Flight, ceiling } = await vite.ssrLoadModule('/src/flight.ts')
+const { StampTracker, flightStamps } = await vite.ssrLoadModule('/src/stamps.ts')
 const { valley, ground, surfaceHeight } = await vite.ssrLoadModule('/src/world.ts')
 const { biplane } = await vite.ssrLoadModule('/src/plane.ts')
 const { routes, remaining, region } = await vite.ssrLoadModule('/src/expeditions.ts')
@@ -130,7 +131,7 @@ test('all departures clear visible terrain and return before leaving the mesh', 
         if (f.turnBack) turned = true
         if (turned && !f.turnBack) returned = true
         const { x, y, z } = f.pos
-        assert.ok(Math.hypot(x, z) < extent && y <= 214 && y >= surfaceHeight(x, z) + 6.999, name)
+        assert.ok(Math.hypot(x, z) < extent && y <= ceiling && y >= surfaceHeight(x, z) + 6.999, name)
       }
       assert.ok(turned && returned, name)
     }
@@ -239,11 +240,11 @@ test('idle, cruise and full power are bounded and repeatable at different frame 
 test('holding dive or climb at altitude limits levels the nose without changing throttle', () => {
   for (const lift of [-1, 1]) {
     const f = new Flight()
-    f.pos.set(0, lift < 0 ? 8 : 211, 150)
+    f.pos.set(0, lift < 0 ? 8 : ceiling - 3, 150)
     f.setThrottle(0.8)
     for (let i = 0; i < 180; i++) f.step(1 / 60, 0, lift, 0)
     assert.ok(Math.abs(f.pitch) < 0.01)
-    assert.ok(f.pos.y >= 5 && f.pos.y <= 214)
+    assert.ok(f.pos.y >= 5 && f.pos.y <= ceiling)
     assert.equal(f.throttle, 0.8)
   }
 })
@@ -255,7 +256,7 @@ test('thermals provide bounded climb lift and cloud mist activates only inside l
   const f = new Flight()
   const y0 = f.pos.y
   for (let i = 0; i < 60; i++) f.step(1 / 60, 0, 0, 0, 1)
-  assert.ok(f.pos.y > y0 + 2 && f.pos.y <= 214)
+  assert.ok(f.pos.y > y0 + 2 && f.pos.y <= ceiling)
   assert.equal(world.cloudMist(new T.Vector3(0, 40, 0)), 0)
 })
 
@@ -276,4 +277,39 @@ test('low flyby triggers synchronized dolphin breach and balloon burner salute',
   const calmY = balloonItem.point.y
   world.animate(t, camera, new T.Vector3(-118, 158, -25))
   assert.ok(balloonItem.point.y > calmY + 1.5)
+})
+
+test('barrel roll completes 360° smoothly, scenic autopilot steers safely, and flight stamps detect stunts', () => {
+  const f = new Flight()
+  assert.equal(f.triggerRoll(1), true)
+  assert.equal(f.isRolling, true)
+  let sawSpin = false
+  for (let i = 0; i < 70; i++) {
+    const auto = f.scenicControl()
+    f.step(1 / 60, auto.steer, auto.lift, 0)
+    if (Math.abs(f.visualRoll - f.roll) > 1.5) sawSpin = true
+  }
+  assert.ok(sawSpin && !f.isRolling)
+
+  const tracker = new StampTracker()
+  const earned = new Set()
+  const feed = (dt, pos, g, tIdx, rolling) => {
+    for (const id of tracker.step(dt, pos, g, tIdx, rolling)) earned.add(id)
+  }
+  // Under seven-arch bridge
+  feed(0.1, new T.Vector3(-20, 14, -85), -2, -1, false)
+  feed(0.1, new T.Vector3(-20, 14, -95), -2, -1, false)
+  // Under Danxia canyon bridge & Sea Arch
+  feed(0.1, new T.Vector3(980, 90, gorge(984)), -2, -1, false)
+  feed(0.1, new T.Vector3(990, 90, gorge(984)), -2, -1, false)
+  feed(0.1, new T.Vector3(28, 22, 1140), -2, -1, false)
+  feed(0.1, new T.Vector3(28, 22, 1150), -2, -1, false)
+  // Water skimming 3.1s, thermal chain (0 -> 1), sky realm (>=225m), barrel roll finish
+  for (let i = 0; i < 32; i++) feed(0.1, new T.Vector3(0, 12, 200), -3, -1, false)
+  feed(0.1, new T.Vector3(188, 120, 58), 40, 0, true)
+  feed(0.1, new T.Vector3(472, 232, 48), 80, 1, false)
+  assert.equal(flightStamps.length, 8)
+  for (const id of ['bridge_arch', 'canyon_under', 'sea_arch', 'water_skim', 'thermal_chain', 'sky_realm', 'barrel_ace']) {
+    assert.ok(earned.has(id), 'missing stamp ' + id)
+  }
 })
