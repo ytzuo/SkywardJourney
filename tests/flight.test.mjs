@@ -16,6 +16,9 @@ const { biplane } = await vite.ssrLoadModule('/src/plane.ts')
 const { routes, remaining, region } = await vite.ssrLoadModule('/src/expeditions.ts')
 const { departures, radius, extent, gorge } = await vite.ssrLoadModule('/src/frontier.ts')
 const { conditions, cycle } = await vite.ssrLoadModule('/src/climate.ts')
+const { airMailMissions, createAirMailSystem, findDropTarget } = await vite.ssrLoadModule('/src/mail.ts')
+const { applyCameraPose, nextFlightView, targetFlightFov } = await vite.ssrLoadModule('/src/camera.ts')
+const { SkywardStore } = await vite.ssrLoadModule('/src/storage.ts')
 await vite.close()
 
 test('level flight, banking and throttle', () => {
@@ -377,4 +380,92 @@ test('photo rating, pilot passport ranks, and nearby / recommended light guidanc
   const rec2 = recommendNext(pos, items, new Map([['a', { stars: 2 }], ['b', { stars: 3 }]]))
   assert.equal(rec2?.item.id, 'a')
   assert.equal(rec2?.reason, 'upgrade')
+})
+
+test('air mail parcel drop lands within target catch zone, triggers completion, and supports passport progress', () => {
+  assert.equal(airMailMissions.length, 8)
+  const scene = new T.Scene()
+  const system = createAirMailSystem(scene, surfaceHeight)
+  const delivered = new Map()
+  const first = airMailMissions[0]
+  const dropPos = new T.Vector3(first.target.x + 25, 90, first.target.z + 20)
+
+  const zone = findDropTarget(dropPos, first.id, delivered)
+  assert.ok(zone && zone.inRange && zone.mission.id === first.id)
+
+  const dropped = system.drop(dropPos, 0, 22, first.id, delivered)
+  assert.equal(dropped.launched, true)
+  assert.equal(dropped.inRangeTarget?.id, first.id)
+
+  let completed = []
+  for (let i = 0; i < 400; i++) {
+    const res = system.update(0.05, i * 0.05, dropPos, first.id, delivered, true)
+    if (res.completed.length) {
+      completed = res.completed
+      break
+    }
+  }
+  assert.equal(completed.length, 1)
+  assert.equal(completed[0].id, first.id)
+
+  const passWithMail = pilotPassport(24, 24, 24, 10, 10, 8, 8)
+  assert.equal(passWithMail.pct, 100)
+  assert.equal(passWithMail.title, '苍穹传奇')
+})
+
+test('multi-view camera poses and cockpit pilot toggle produce finite transforms', () => {
+  const craft = biplane()
+  const f = new Flight()
+  const cam = new T.PerspectiveCamera(54, 16 / 9, 0.18, 3000)
+
+  assert.equal(nextFlightView('third'), 'cockpit')
+  assert.equal(nextFlightView('cockpit'), 'wing')
+  assert.equal(nextFlightView('wing'), 'third')
+
+  for (const view of ['third', 'cockpit', 'wing']) {
+    craft.setCockpitView(view === 'cockpit')
+    craft.animate(2.5, 2.5 * 37, -0.32, 0.24, 28, 0.8, -0.32)
+    assert.equal(craft.horizonUniforms.uRoll.value, -0.32)
+    assert.equal(craft.horizonUniforms.uPitch.value, 0.24)
+    applyCameraPose({
+      cam,
+      plane: craft.plane,
+      flight: f,
+      mode: 'flight',
+      flightView: view,
+      orbitPhoto: false,
+      lookX: 0,
+      lookY: 0,
+      zoom: 1,
+      time: 2.5,
+      clearanceAt: surfaceHeight,
+    })
+    cam.updateMatrixWorld(true)
+    assert.ok(cam.matrixWorld.elements.every(Number.isFinite), view)
+    assert.ok(targetFlightFov(23, view) > 50)
+  }
+})
+
+test('passport backup export and import validates schema and restores progress cleanly', () => {
+  const storeA = new SkywardStore()
+  storeA.saveStamp('bridge_arch', '2026/12/25')
+  storeA.saveDelivery('mill_to_light', '2026/12/25')
+  storeA.savePhoto('gulls', {
+    src: 'data:image/jpeg;base64,/9j/4AAQ',
+    date: '2026/12/25',
+    stars: 3,
+    score: 92,
+    tags: ['居正构图'],
+  })
+  const backup = storeA.exportBackup()
+
+  const storeB = new SkywardStore()
+  const res = storeB.importBackup(backup, ['gulls', 'mill'], ['mill_to_light', 'valley_to_summit'])
+  assert.equal(res.ok, true)
+  assert.equal(storeB.photos.get('gulls')?.stars, 3)
+  assert.equal(storeB.stamps.get('bridge_arch'), '2026/12/25')
+  assert.equal(storeB.deliveries.get('mill_to_light'), '2026/12/25')
+
+  const bad = storeB.importBackup('invalid', ['gulls'], ['mill_to_light'])
+  assert.equal(bad.ok, false)
 })
