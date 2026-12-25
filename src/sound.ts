@@ -138,13 +138,14 @@ export class FlightSound {
     rpmScale: number,
     cloudMist = 0,
     phenomena?: PhenomenaLevels,
+    chapter: 'ch1' | 'ch2' = 'ch1',
   ) {
     this.mix = flightMix(speed, pos.y, ground, rain, photo, rpmScale)
     this.landscape = ambience(pos, ground, daylight, rain)
     riverPoint(pos.x, this.streamPoint)
     this.applyMix()
     this.music?.update(
-      { x: pos.x, y: pos.y, z: pos.z, daylight, rain, cloudMist, photo, phenomena },
+      { x: pos.x, y: pos.y, z: pos.z, daylight, rain, cloudMist, photo, phenomena, chapter },
       this.active && !this.muted && this.volume > 0,
     )
   }

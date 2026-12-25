@@ -4,7 +4,7 @@ import { extent } from './frontier'
 
 // PlaneGeometry uses the same triangle diagonal as the terrain. Keep the last
 // shoreline row intact and add a separate outer row for the open ocean.
-function waterGeometry(heights: Float32Array) {
+function waterGeometry(heights: Float32Array, eastSea: boolean) {
   const cells = extent / 5,
     stride = cells + 1
   const lake = new T.PlaneGeometry(2 * extent, 2 * extent + 10, cells, cells + 1)
@@ -15,6 +15,10 @@ function waterGeometry(heights: Float32Array) {
   for (let i = heights.length; i < vertices.count; i++) {
     vertices.setY(i, -4300)
     depth[i] = depth[i - stride]
+  }
+  // Chapter two opens east. Its outermost column lies entirely offshore.
+  if (eastSea) {
+    for (let i = cells; i < vertices.count; i += stride) vertices.setX(i, 4300)
   }
   lake.setAttribute('depthBelow', new T.BufferAttribute(depth, 1))
   const indices = lake.index!.array
@@ -59,9 +63,11 @@ const vertexShader = `
 
 const fragmentShader = `
   uniform sampler2D tDiffuse;
-  uniform float clock,daylight,sunset,rain,cloud,fogDensity;
+  uniform float clock,daylight,sunset,rain,cloud,fogDensity,saltMode;
   uniform vec3 sunDir,haze;
+  #if BOAT_COUNT > 0
   uniform vec4 wakes[BOAT_COUNT];
+  #endif
   varying float depth;
   varying vec3 world;
   varying vec4 mirror;
@@ -70,6 +76,17 @@ const fragmentShader = `
   vec2 wave(vec2 p, vec2 k, float speed){
     float phase=dot(p,k)+clock*speed;
     return k*cos(phase)*(1.-smoothstep(.65,2.9,fwidth(phase)));
+  }
+  // Subtle Salar de Uyuni crystalline salt-crust hexagonal ridge pattern (anti-aliased).
+  float hexRidge(vec2 p){
+    vec2 s=vec2(1.,1.7320508);
+    vec2 h=s*.5;
+    vec2 a=mod(p,s)-h;
+    vec2 b=mod(p-h,s)-h;
+    vec2 gv=dot(a,a)<dot(b,b)?a:b;
+    float edge=max(abs(gv.x),dot(abs(gv),normalize(s)));
+    float aa=max(.015,fwidth(edge)*1.4);
+    return smoothstep(.47-aa,.50,edge);
   }
   float rings(vec2 p){
     vec2 tile=floor(p);
@@ -94,6 +111,96 @@ const fragmentShader = `
     vec3 ray=world-cameraPosition;
     float dist=length(ray);
     vec3 view=ray/dist;
+
+    if(saltMode > 0.5){
+      // Chapter 2 water: Central Mirror Salt Flats (Uyuni sky-mirror), Adriatic East Bay,
+      // Jade South Caldera Lake & Emerald North Oasis.
+      float radial=length(p);
+      float inSalt=1.-smoothstep(620.,775.,radial);
+      float inBay=smoothstep(760.,910.,p.x);
+      float inCaldera=smoothstep(760.,910.,p.y)*(1.-inBay);
+      float inOasis=smoothstep(760.,910.,-p.y)*(1.-inBay);
+
+      // Ultra-calm glass-like mirror on the salt flats; gentle lively waves in the Mediterranean east bay.
+      float waveAmp=mix(.16,.055,inSalt)+.52*inBay+.14*rain;
+      vec2 flow=p+vec2(sin(p.y*.12+clock*.25),cos(p.x*.14-clock*.22));
+      vec2 slope=(wave(flow,vec2(.16,.38),1.05)*.065+
+        wave(flow,vec2(-.48,.27),1.45)*.038+
+        wave(flow,vec2(.68,1.22),-1.9)*.015)*waveAmp;
+      float drops=0.;
+      if(rain>.01 && dist<145.){
+        drops=rain*(rings(p*.84)+rings(p*1.18+23.))*(1.-smoothstep(36.,145.,dist));
+        slope+=drops*vec2(.07,-.06);
+      }
+      vec3 normal=normalize(vec3(slope.x,1.,slope.y));
+      float facing=clamp(dot(normal,-view),0.,1.);
+      float fresnel=pow(1.-facing,2.6);
+      float shallows=exp(-max(0.,depth)*.55);
+
+      // Crisp luminous Salar de Uyuni mineral brine palette (crystal sky-aqua & pearlescent white salt)
+      vec3 saltDeep=vec3(.24,.66,.84);
+      vec3 saltShallow=vec3(.82,.95,.98);
+      vec3 bayDeep=vec3(.03,.32,.62);
+      vec3 bayShallow=vec3(.16,.84,.82);
+      vec3 calderaDeep=vec3(.06,.45,.54);
+      vec3 calderaShallow=vec3(.42,.88,.84);
+      vec3 oasisDeep=vec3(.07,.58,.60);
+
+      vec3 deep=saltDeep;
+      vec3 shelf=saltShallow;
+      deep=mix(deep,bayDeep,inBay);
+      shelf=mix(shelf,bayShallow,inBay);
+      deep=mix(deep,calderaDeep,inCaldera);
+      shelf=mix(shelf,calderaShallow,inCaldera);
+      deep=mix(deep,oasisDeep,inOasis);
+      shelf=mix(shelf,vec3(.50,.94,.80),inOasis);
+
+      vec3 col=mix(deep,shelf,clamp(shallows*.85+.04,0.,1.));
+
+      // Subtle pearlescent hexagonal salt-crust polygons shimmering through the shallow brine
+      float hexMask=inSalt*(1.-smoothstep(180.,680.,dist));
+      if(hexMask>.005){
+        float hex=hexRidge(p*.085);
+        float hexFine=hexRidge(p*.22+vec2(3.1,1.7));
+        float crust=(hex*.68+hexFine*.32)*(.42+.58*shallows);
+        col=mix(col,vec3(.96,.99,1.),crust*hexMask*.46);
+      }
+
+      // Clean daylight / sunset / night water tint (avoid muddy brown wash!)
+      vec3 dayTint=mix(vec3(.20,.34,.58),vec3(1.),daylight);
+      dayTint=mix(dayTint,vec3(1.,.78,.80),sunset*.36);
+      col*=dayTint*(1.-.20*cloud);
+
+      // Crystal-sharp mirror reflection of sky, clouds, train & clocktower, cooled slightly so warm haze never turns water muddy beige
+      vec2 uv=mirror.xy/mirror.w;
+      float distScale=mix(.14,.022,inSalt)+.12*inBay;
+      vec2 distortion=vec2(slope.x,slope.y*1.5)*distScale;
+      vec3 rawRefl=sRGBTransferEOTF(texture2D(tDiffuse,clamp(uv+distortion,.002,.998))).rgb;
+      vec3 mirrorSkyTint=mix(vec3(.24,.40,.72),vec3(.64,.88,.99),daylight);
+      mirrorSkyTint=mix(mirrorSkyTint,vec3(1.,.76,.74),sunset*.55);
+      vec3 reflected=mix(rawRefl,rawRefl*mirrorSkyTint*1.12,inSalt*.55);
+
+      // Balanced glass-mirror reflectivity so both crisp reflections and crystal-aqua salt polygons shine together
+      float saltRefl=clamp(.44+.38*fresnel+.10*sunset-.18*shallows*shallows,0.,.84);
+      float seaRefl=clamp(.26+.52*fresnel+.14*sunset,0.,.82);
+      float refl=mix(seaRefl,saltRefl,inSalt);
+      col=mix(col,reflected,refl);
+
+      // Crisp crystalline sun sparkle & delicate pearlescent salt-frost shoreline rim
+      float sun=max(0.,dot(reflect(view,normal),sunDir));
+      vec3 glow=mix(vec3(.58,.82,1.),mix(vec3(1.,.96,.82),vec3(1.,.66,.46),sunset),daylight);
+      col+=glow*(1.-.92*cloud)*(.28*pow(sun,88.)+1.1*pow(sun,1200.));
+
+      float shoreRim=(1.-smoothstep(.0,.65+fwidth(depth),depth))*(.62+.32*inSalt);
+      vec3 frost=mix(vec3(.32,.46,.66),vec3(.96,.99,1.),daylight)*(1.-.16*cloud);
+      col=mix(col,frost,clamp(shoreRim+.38*drops,0.,.90));
+
+      vec3 saltHaze=mix(haze,mix(vec3(.24,.38,.62),vec3(.78,.91,.97),daylight),inSalt*.45*(1.-sunset*.6));
+      float fog=1.-exp(-pow(dist*fogDensity,2.));
+      gl_FragColor=vec4(mix(col,saltHaze,fog),1.);
+      return;
+    }
+
     float sea=smoothstep(740.,920.,p.y);
     float ice=smoothstep(1180.,1290.,-p.y)*(1.-smoothstep(125.,236.,abs(p.x)));
     float river=smoothstep(760.,860.,p.x);
@@ -142,7 +249,9 @@ const fragmentShader = `
     float band=depth-.47-.22*sin(clock*1.75+banks*4.)-.13*chop;
     float foam=(1.-smoothstep(.04,.31+fwidth(depth),abs(band)))*(.48+.19*chop);
     foam+=.32*(1.-smoothstep(.0,.16,abs(band-.62)))*smoothstep(.1,1.3,chop);
+    #if BOAT_COUNT > 0
     for(int i=0;i<BOAT_COUNT;i++)foam+=foamTrail(p,wakes[i],i==0?16.:6.4,chop);
+    #endif
     vec3 white=mix(vec3(.18,.32,.49),vec3(.92,1.,.95),daylight)*(1.-.28*cloud);
     col=mix(col,white,clamp(foam+.41*drops,0.,.88));
     float fog=1.-exp(-pow(dist*fogDensity,2.));
@@ -155,8 +264,13 @@ export function reflectionSize(size: T.Vector2) {
   return size.multiplyScalar(scale).round().clampScalar(1, 720)
 }
 
-export function createWater(heights: Float32Array, sky: Record<string, T.IUniform>, boats: T.Object3D[]) {
-  const { lake, patches } = waterGeometry(heights)
+export function createWater(
+  heights: Float32Array,
+  sky: Record<string, T.IUniform>,
+  boats: T.Object3D[],
+  saltMode = false,
+) {
+  const { lake, patches } = waterGeometry(heights, saltMode)
   const surface = new Reflector(lake, {
     textureWidth: 640,
     textureHeight: 400,
@@ -172,7 +286,11 @@ export function createWater(heights: Float32Array, sky: Record<string, T.IUnifor
   const shader = surface.material as T.ShaderMaterial
   shader.defines.BOAT_COUNT = boats.length
   const clock = { value: 0 }
-  Object.assign(shader.uniforms, sky, { clock, wakes: { value: wakes } })
+  Object.assign(shader.uniforms, sky, {
+    clock,
+    wakes: { value: wakes },
+    saltMode: { value: saltMode ? 1 : 0 },
+  })
   surface.rotation.x = -Math.PI / 2
   surface.name = 'water'
   const render = surface.onBeforeRender

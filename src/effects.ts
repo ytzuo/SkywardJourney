@@ -299,7 +299,7 @@ export const thermalSites: ThermalSite[] = [
   { x: -1120, yMin: 52, yMax: 185, z: -26, radius: 38 }, // Cedar Forest clearing lift
 ]
 
-export function createThermals(scene: T.Scene) {
+export function createThermals(scene: T.Scene, sites: readonly ThermalSite[] = thermalSites) {
   // Soft tapered ribbon strips (instead of hard 1px dashed lines) + gentle rising wind motes
   const streamsPerThermal = 3
   const segsPerStream = 30
@@ -309,8 +309,8 @@ export function createThermals(scene: T.Scene) {
   const indices: number[] = []
   let vBase = 0
 
-  for (let s = 0; s < thermalSites.length; s++) {
-    const t = thermalSites[s]
+  for (let s = 0; s < sites.length; s++) {
+    const t = sites[s]
     const h = t.yMax - t.yMin
     for (let k = 0; k < streamsPerThermal; k++) {
       const a0 = (k * tau) / streamsPerThermal + s * 1.15
@@ -389,11 +389,11 @@ export function createThermals(scene: T.Scene) {
 
   // Delicate rising golden-white air motes inside each thermal
   const motesPer = 14
-  const motePos = new Float32Array(thermalSites.length * motesPer * 3)
-  const motePhase = new Float32Array(thermalSites.length * motesPer)
+  const motePos = new Float32Array(sites.length * motesPer * 3)
+  const motePhase = new Float32Array(sites.length * motesPer)
   let mi = 0
-  for (let s = 0; s < thermalSites.length; s++) {
-    const t = thermalSites[s]
+  for (let s = 0; s < sites.length; s++) {
+    const t = sites[s]
     const h = t.yMax - t.yMin
     for (let k = 0; k < motesPer; k++) {
       const ang = k * 2.39996 + s
@@ -450,8 +450,8 @@ export function createThermals(scene: T.Scene) {
   function thermalAt(x: number, y: number, z: number) {
     let best = 0,
       index = -1
-    for (let i = 0; i < thermalSites.length; i++) {
-      const t = thermalSites[i]
+    for (let i = 0; i < sites.length; i++) {
+      const t = sites[i]
       if (y < t.yMin - 12 || y > t.yMax + 8) continue
       const d = hypot(x - t.x, z - t.z)
       if (d >= t.radius) continue

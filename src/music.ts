@@ -45,6 +45,7 @@ export type MusicInput = {
   cloudMist: number
   photo: boolean
   phenomena?: PhenomenaLevels
+  chapter?: 'ch1' | 'ch2'
 }
 
 type BiomePalette = {
@@ -124,6 +125,75 @@ export const biomePalettes: Record<BiomeKey, BiomePalette> = {
   },
 }
 
+// Chapter 2 ("琥珀镜海") bespoke palettes mapped to center + N/S/E/W directions
+export const ch2BiomePalettes: Record<BiomeKey, BiomePalette> = {
+  // 镜海盐原 · 清澈八音盒与钢片琴（Ebmaj9 / 天空之镜通透感）
+  valley: {
+    timbre: 'chime',
+    tempo: 1.52,
+    chords: [
+      [51, 58, 62, 65, 70],
+      [48, 55, 58, 62, 67],
+      [44, 51, 55, 58, 63],
+      [46, 53, 58, 62, 65],
+    ],
+    melody: [70, 72, 74, 77, 79, 82, 86],
+    brightness: 2800,
+  },
+  // 鎏金沙海 (北) · 异域柔美拨弦（D Mixolydian 暖阳沙丘）
+  snow: {
+    timbre: 'pluck',
+    tempo: 1.44,
+    chords: [
+      [50, 57, 62, 66, 69],
+      [48, 55, 60, 64, 67],
+      [45, 52, 57, 62, 64],
+      [43, 50, 55, 59, 62],
+    ],
+    melody: [69, 71, 74, 76, 78, 81, 83],
+    brightness: 2350,
+  },
+  // 绯樱火口湖 (南) · 古筝/木琴五声（G 五声音阶清雅治愈）
+  islands: {
+    timbre: 'marimba',
+    tempo: 1.62,
+    chords: [
+      [55, 62, 64, 67, 71],
+      [52, 59, 62, 64, 67],
+      [48, 55, 59, 62, 64],
+      [50, 57, 62, 64, 69],
+    ],
+    melody: [67, 69, 71, 74, 76, 79, 81],
+    brightness: 2200,
+  },
+  // 绯崖海港 (东) · 地中海暖阳钢琴（Amaj9 / 红猪海湾漫游）
+  canyon: {
+    timbre: 'piano',
+    tempo: 1.38,
+    chords: [
+      [57, 64, 68, 71, 73],
+      [54, 61, 64, 68, 71],
+      [50, 57, 61, 64, 66],
+      [52, 59, 64, 66, 68],
+    ],
+    melody: [69, 71, 73, 76, 78, 81, 83],
+    brightness: 2500,
+  },
+  // 玄武风原 (西) · 高原清亮陶笛木管（C Lydian 辽阔西风）
+  forest: {
+    timbre: 'flute',
+    tempo: 1.66,
+    chords: [
+      [48, 55, 60, 64, 66],
+      [50, 57, 62, 66, 69],
+      [52, 59, 64, 67, 71],
+      [45, 52, 57, 60, 64],
+    ],
+    melody: [72, 74, 76, 78, 79, 83, 84],
+    brightness: 2050,
+  },
+}
+
 const biomeOrder: readonly BiomeKey[] = ['valley', 'snow', 'islands', 'canyon', 'forest']
 
 export function dominantBiome(x: number, z: number, previous: BiomeKey = 'valley'): BiomeKey {
@@ -143,8 +213,14 @@ export function midiToHz(midi: number) {
   return 440 * Math.pow(2, (midi - 69) / 12)
 }
 
-export function musicProfile(biome: BiomeKey, daylight: number, photo: boolean, rain = 0) {
-  const palette = biomePalettes[biome]
+export function musicProfile(
+  biome: BiomeKey,
+  daylight: number,
+  photo: boolean,
+  rain = 0,
+  chapter: 'ch1' | 'ch2' = 'ch1',
+) {
+  const palette = (chapter === 'ch2' ? ch2BiomePalettes : biomePalettes)[biome]
   const night = 1 - smoothstep(daylight, 0.14, 0.5)
   const timbre: Timbre = night > 0.62 ? 'pad' : palette.timbre
   const baseGain = photo ? 0.32 : 1.0
@@ -219,7 +295,8 @@ export class MusicDirector {
     this.clock += dt
     const prevBiome = this.biome
     this.biome = dominantBiome(input.x, input.z, this.biome)
-    const profile = musicProfile(this.biome, input.daylight, input.photo, input.rain)
+    const ch = input.chapter ?? 'ch1'
+    const profile = musicProfile(this.biome, input.daylight, input.photo, input.rain, ch)
     const notes: MusicNote[] = []
 
     // Track cloud traversal for "冲出云层" detection
@@ -281,7 +358,7 @@ export class MusicDirector {
 
     // Advance active musical phrase and emit note events
     if (this.active) {
-      const palette = biomePalettes[this.biome]
+      const palette = (ch === 'ch2' ? ch2BiomePalettes : biomePalettes)[this.biome]
       const tempo = palette.tempo * (1 + profile.night * 0.26)
       this.phraseElapsed += dt
       const env =
