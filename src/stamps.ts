@@ -10,6 +10,24 @@ export type StampDef = {
   glyph: string
 }
 
+export type SmokeStyleId = 'classic' | 'stardust' | 'aurora' | 'sakura' | 'rainbow'
+
+export type SmokeStyleDef = {
+  id: SmokeStyleId
+  name: string
+  needStamps: number
+  swatch: string
+  shaderIndex: number
+}
+
+export const smokeStyles: SmokeStyleDef[] = [
+  { id: 'classic', name: '涂装同色', needStamps: 0, swatch: 'linear-gradient(135deg,#e73824,#ffedc4)', shaderIndex: 0 },
+  { id: 'stardust', name: '星尘流金', needStamps: 2, swatch: 'linear-gradient(135deg,#f4c258,#fff5cf)', shaderIndex: 1 },
+  { id: 'aurora', name: '极光翠雾', needStamps: 4, swatch: 'linear-gradient(135deg,#2be0b5,#648cff)', shaderIndex: 2 },
+  { id: 'sakura', name: '绯樱落霞', needStamps: 6, swatch: 'linear-gradient(135deg,#ff8fb1,#ffd0a6)', shaderIndex: 3 },
+  { id: 'rainbow', name: '七彩长虹', needStamps: 8, swatch: 'linear-gradient(135deg,#ff6b6b,#ffd166,#4ecdc4,#8470ff)', shaderIndex: 4 },
+]
+
 export const flightStamps: StampDef[] = [
   {
     id: 'bridge_arch',
@@ -74,6 +92,22 @@ export const flightStamps: StampDef[] = [
     hint: '在取景模式拍下限定天象：雨后彩虹、夜空流星、四重塔天灯或霜冠极光。',
     color: '#2e7b63',
     glyph: 'M12 3l2.2 5.2L20 9l-4.2 3.8 1.2 5.7L12 15.6 7 18.5l1.2-5.7L4 9l5.8-.8z',
+  },
+  {
+    id: 'sky_portal',
+    name: '石环穿越',
+    motto: 'SKY PORTAL',
+    hint: '在高空 250 米以上的云上古代石环遗迹中，飞穿悬浮青晶所在的巨型石环门。',
+    color: '#2f6ea8',
+    glyph: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zm0 4 3 5-3 5-3-5 3-5z',
+  },
+  {
+    id: 'gold_shot',
+    name: '完美定格',
+    motto: 'GOLD FRAME',
+    hint: '调整居中构图与合适焦距，拍下第一张 ★★★ 完美定格图鉴照片。',
+    color: '#c98a18',
+    glyph: 'M4 8h3l2-3h6l2 3h3v11H4V8zm8 2.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7z',
   },
 ]
 
@@ -147,7 +181,12 @@ export class StampTracker {
     // 6. Reach the high-altitude Cloud Floating Islands airspace (>= 225m)
     if (pos.y >= 225) unlocked.push('sky_realm')
 
-    // 7. Complete a 360° acrobatic barrel roll
+    // 7. Fly directly through the Ancient Cloud Stone Ring Portal (center 255, 275, -245, radius 19.5)
+    if (Math.hypot(pos.x - 255, pos.y - 275, pos.z + 245) < 18.5) {
+      unlocked.push('sky_portal')
+    }
+
+    // 8. Complete a 360° acrobatic barrel roll
     if (this.wasRolling && !isRolling) unlocked.push('barrel_ace')
     this.wasRolling = isRolling
 

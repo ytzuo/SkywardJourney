@@ -37,6 +37,8 @@ export function createFlightTrails(scene: T.Scene) {
     const uniforms = {
       tint: { value: white.clone() },
       opacity: { value: 0.45 },
+      style: { value: 0 },
+      clock: { value: 0 },
     }
     const mat = new T.ShaderMaterial({
       transparent: true,
@@ -53,6 +55,8 @@ export function createFlightTrails(scene: T.Scene) {
       fragmentShader: `
         uniform vec3 tint;
         uniform float opacity;
+        uniform float style;
+        uniform float clock;
         varying vec2 vUv;
         void main() {
           // Soft feathered edges across ribbon width + organic wispy fade along the tail
@@ -60,7 +64,28 @@ export function createFlightTrails(scene: T.Scene) {
           edge = pow(max(edge, 0.0), 1.65);
           float tail = pow(vUv.x, 1.45) * smoothstep(1.0, 0.94, vUv.x);
           float wisp = 0.82 + 0.18 * sin(vUv.x * 26.0 + vUv.y * 4.0);
-          gl_FragColor = vec4(tint, opacity * edge * tail * wisp);
+          vec3 col = tint;
+          float extraGlow = 1.0;
+          if (style > 0.5 && style < 1.5) {
+            // Stardust gold shimmer
+            float spark = pow(0.5 + 0.5 * sin(vUv.x * 46.0 - clock * 9.0 + vUv.y * 12.0), 4.0);
+            col = mix(vec3(0.96, 0.78, 0.36), vec3(1.0, 0.98, 0.85), spark * 0.85);
+            extraGlow = 1.0 + spark * 0.25;
+          } else if (style >= 1.5 && style < 2.5) {
+            // Polar aurora cyan-emerald-violet flow
+            float wave = 0.5 + 0.5 * sin(vUv.x * 9.0 - clock * 2.4 + vUv.y * 2.5);
+            col = mix(vec3(0.22, 0.90, 0.72), vec3(0.46, 0.56, 0.98), wave);
+          } else if (style >= 2.5 && style < 3.5) {
+            // Sakura sunset blossom gradient
+            float petal = 0.5 + 0.5 * sin(vUv.x * 14.0 - clock * 3.2 + vUv.y * 5.0);
+            col = mix(vec3(1.0, 0.62, 0.74), vec3(1.0, 0.88, 0.74), petal);
+          } else if (style >= 3.5) {
+            // Prismatic rainbow ribbon
+            float h = fract(vUv.x * 1.4 - clock * 0.32 + vUv.y * 0.2);
+            vec3 k = clamp(abs(mod(h * 6.0 + vec3(0.0, 4.0, 2.0), 6.0) - 3.0) - 1.0, 0.0, 1.0);
+            col = mix(vec3(1.0), k, 0.76);
+          }
+          gl_FragColor = vec4(col, min(1.0, opacity * edge * tail * wisp * extraGlow));
         }
       `,
     })
@@ -80,6 +105,7 @@ export function createFlightTrails(scene: T.Scene) {
   let initialized = false
   let sampleAccum = 0
   let clock = 0
+  let smokeStyleIndex = 0
 
   // Fine multi-sized low-altitude water-skimming spray mist (56 delicate foam droplets)
   const sprayCount = 56
@@ -120,6 +146,10 @@ export function createFlightTrails(scene: T.Scene) {
 
   function setColor(hex: number) {
     smokeTint.setHex(hex).lerp(white, 0.32)
+  }
+
+  function setSmokeStyle(index: number) {
+    smokeStyleIndex = index
   }
 
   function update(
@@ -166,7 +196,9 @@ export function createFlightTrails(scene: T.Scene) {
     ribbons.forEach((r, s) => {
       r.mesh.visible = true
       r.uniforms.tint.value.copy(curColor)
-      r.uniforms.opacity.value = smokeOn ? 0.64 : 0.42
+      r.uniforms.opacity.value = smokeOn ? 0.68 : 0.42
+      r.uniforms.style.value = smokeOn ? smokeStyleIndex : 0
+      r.uniforms.clock.value = clock
       tipWorld.copy(localTips[s]).applyMatrix4(plane.matrixWorld)
       if (shift) {
         for (let i = N - 1; i > 0; i--) {
@@ -247,7 +279,7 @@ export function createFlightTrails(scene: T.Scene) {
     sprayMesh.instanceMatrix.needsUpdate = true
   }
 
-  return { update, reset, setColor }
+  return { update, reset, setColor, setSmokeStyle }
 }
 
 // ============================================================================
