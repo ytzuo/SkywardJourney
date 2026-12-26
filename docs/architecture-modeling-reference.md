@@ -425,6 +425,11 @@
 
 ![Grumman G-21 Goose 船身式水上飞机水面滑行](references/seaplane_grumman_goose.jpg)
 
+#### ③-补充 双发船身式水陆两栖机四视图（Grumman G-21 Goose，Nano Banana 基于实拍照片补充生成）
+> **观察重点**：将黑白实拍图转化为彩色正交四视图（侧视 / 正视 / 顶视 / 水面 3/4 透视），清晰保留机身侧面内收起落架主轮、船底断阶、双发星形发动机短舱与翼下水滴形稳定浮筒结构，可直接用于高精度 3D 建模。
+
+![Grumman G-21 Goose 双发水陆两栖飞机四视图（Nano Banana 补充生成）](references/gen_grumman_goose_turnaround_sheet.jpg)
+
 #### ④ 小型高单翼双浮筒水上飞机（de Havilland DHC-3 Otter）—— 现代/复古通航双浮筒参考
 > **观察重点**：清晰展示高单翼斜撑杆、双浮筒 V 形底面与断阶、连接机腹的支架与登机梯结构，适合作为常规小型水上飞机建模蓝本。  
 > 来源：Wikimedia Commons（CC BY 3.0）
@@ -441,6 +446,45 @@
 > **补充目的**：真实历史资料中极少存在单翼船身式水上飞机的完整高清彩绘正交四视图；本图基于 Macchi M.33 船身构型与 Macchi M.39 绯红涂装，一次性补齐**侧视、正视、顶视与水面 3/4 透视**，可直接用于第二章红岩秘密海湾红翼水上机的精细建模。
 
 ![复古绯红单翼船身式水上飞机四视图（Nano Banana 补充生成）](references/gen_seaplane_turnaround_sheet.jpg)
+
+---
+
+### 4.2.1 超紧凑单发 / 2 座小型水上飞机精选参考
+
+> 若希望停泊在海湾或湖畔的水上飞机体量更轻巧紧凑（明显小于双发的 Grumman G-21 Goose），可优先参考以下 6 款单发小型船身式水上飞机（均为 Wikimedia Commons 开源实拍图）。
+
+| 机型 | 座位 | 机身长 / 翼展 | 布局与造型特色 |
+| --- | --- | --- | --- |
+| **Thurston TSC-1 Teal** | 2 座 | `7.2 m` / `9.7 m` | 复古前置支架拉进发动机、T 形尾翼、精致小巧船身 |
+| **Volmer VJ-22 Sportsman** | 2 座 | `7.3 m` / `11.1 m` | 复古木布蒙皮高单翼小船身机，上方支架短舱拉桨 |
+| **Progressive Aerodyne SeaRey** | 2 座 | `6.8 m` / `9.4 m` | 超轻型两栖小飞艇，气泡座舱 + 顶置推桨 |
+| **ICON A5** | 2 座 | `7.0 m` / `10.6 m` | 现代运动超轻水陆两栖机，流线船底 + 侧舷浮水翼（Seawings） |
+| **Republic RC-3 Seabee** | 4 座（紧凑） | `8.5 m` / `11.5 m` | 1940s 复古单发顶置推桨小飞艇，圆润敦实轮廓 |
+| **Lake LA-4-200 Buccaneer** | 4 座（紧凑） | `7.6 m` / `11.6 m` | 紧凑高置推桨两栖飞艇，清晰单发短舱与断阶船底 |
+
+![Thurston TSC-1 Teal 2 座复古单发小型水上飞机](references/seaplane_small_thurston_teal.jpg)
+*▲ Thurston TSC-1 Teal（Wikimedia Commons）：超紧凑 2 座复古船身机（长 7.2 m），前置支架短舱拉桨与简洁 T 尾非常贴合海湾小飞艇定位。*
+
+![Thurston TSC-1 Teal 2 座复古水上飞机四视图（Nano Banana 补充生成）](references/gen_thurston_teal_turnaround_sheet.jpg)
+*▲ 补充建模参考图（Nano Banana 基于实拍图生成）：奶油白配焦橙复古涂装，包含侧视、正视、顶视与水面 3/4 透视（注：建模时以正视/3/4 视图的翼展与翼下浮筒支架为准）。*
+
+![Volmer VJ-22 Sportsman 2 座复古木布蒙皮小船身机](references/seaplane_small_volmer_vj22.jpg)
+*▲ Volmer VJ-22 Sportsman（Wikimedia Commons）：经典 2 座自制复古小水上机，船形机身与机翼上方短舱比例十分轻盈。*
+
+![Volmer VJ-22 Sportsman 2 座复古水上飞机四视图（Nano Banana 补充生成）](references/gen_volmer_vj22_turnaround_sheet.jpg)
+*▲ 补充建模参考图（Nano Banana 基于实拍图生成）：象牙白配绯红机头与腰线，包含侧视、正视、顶视与水面 3/4 透视（注：顶视图短舱螺旋桨画在后方，实际建模请按侧视/正视/3/4 视图的前置拉桨为准）。*
+
+![Progressive Aerodyne SeaRey 超轻型 2 座两栖小飞艇](references/seaplane_small_searey.jpg)
+*▲ Progressive Aerodyne SeaRey（Wikimedia Commons）：长度仅 6.8 m 的超轻型 2 座水上机，高单翼支架与顶置推桨结构直观。*
+
+![ICON A5 现代运动超轻型 2 座水陆两栖机](references/seaplane_small_icon_a5.jpg)
+*▲ ICON A5（Wikimedia Commons）：仰视角度清晰展现紧凑流线船底、梯形断阶与机腹两侧的浮水稳定翼（Seawings）。*
+
+![Republic RC-3 Seabee 1940s 复古单发小飞艇](references/seaplane_small_rc3_seabee.jpg)
+*▲ Republic RC-3 Seabee（Wikimedia Commons）：1940 年代全金属单发顶置推桨小飞艇，圆润憨厚的造型与翼下小浮筒很有辨识度。*
+
+![Lake LA-4-200 Buccaneer 紧凑单发高置推桨两栖机](references/seaplane_small_lake_buccaneer.jpg)
+*▲ Lake LA-4-200 Buccaneer（Wikimedia Commons）：机身仅 7.6 m 的单发推桨两栖机，清晰呈现高置短舱与船身侧面收放轮舱。*
 
 ---
 
