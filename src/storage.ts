@@ -184,7 +184,7 @@ export class SkywardStore {
 
     try {
       const savedCh = localStorage.getItem(CHAPTER_KEY)
-      if (savedCh === 'ch1' || savedCh === 'ch2') this.chapter = savedCh
+      if (savedCh === 'ch1' || savedCh === 'ch2' || savedCh === 'ch3') this.chapter = savedCh
     } catch {
       /* storage unavailable */
     }

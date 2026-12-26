@@ -45,7 +45,7 @@ export type MusicInput = {
   cloudMist: number
   photo: boolean
   phenomena?: PhenomenaLevels
-  chapter?: 'ch1' | 'ch2'
+  chapter?: 'ch1' | 'ch2' | 'ch3'
 }
 
 type BiomePalette = {
@@ -213,14 +213,87 @@ export function midiToHz(midi: number) {
   return 440 * Math.pow(2, (midi - 69) / 12)
 }
 
+// Chapter 3 ("南洋群岛") bespoke Southeast Asian folk & gamelan/pentatonic palettes
+export const ch3BiomePalettes: Record<BiomeKey, BiomePalette> = {
+  // 南洋侨港 (中) · 温暖南洋弦乐与五声拨弦（G 大调五声民谣）
+  valley: {
+    timbre: 'pluck',
+    tempo: 1.42,
+    chords: [
+      [55, 62, 67, 69, 71],
+      [52, 59, 64, 67, 71],
+      [48, 55, 60, 62, 67],
+      [50, 57, 62, 66, 69],
+    ],
+    melody: [67, 69, 71, 74, 76, 79, 81],
+    brightness: 2450,
+  },
+  // 翡翠喀斯特 (北) · 清澈甘美兰钢片琴（C Slendro/Pelog 琉璃海湾感）
+  snow: {
+    timbre: 'chime',
+    tempo: 1.56,
+    chords: [
+      [48, 55, 60, 62, 67],
+      [50, 57, 62, 64, 69],
+      [45, 52, 57, 60, 64],
+      [43, 50, 55, 59, 62],
+    ],
+    melody: [72, 74, 76, 79, 81, 84],
+    brightness: 2850,
+  },
+  // 三色火山岛 (南) · 苍茫热带木笛与深沉暖音（D Dorian 季风山海）
+  islands: {
+    timbre: 'flute',
+    tempo: 1.66,
+    chords: [
+      [50, 57, 62, 65, 69],
+      [48, 55, 60, 62, 67],
+      [46, 53, 58, 62, 65],
+      [45, 52, 57, 60, 64],
+    ],
+    melody: [69, 72, 74, 77, 79, 81],
+    brightness: 2050,
+  },
+  // 梯田牛角岛 (东) · 热带竹木琴（F 大调田园流水韵律）
+  canyon: {
+    timbre: 'marimba',
+    tempo: 1.38,
+    chords: [
+      [53, 60, 65, 67, 69],
+      [50, 57, 62, 64, 69],
+      [46, 53, 58, 60, 65],
+      [48, 55, 60, 64, 67],
+    ],
+    melody: [69, 72, 74, 77, 79, 81, 84],
+    brightness: 2250,
+  },
+  // 圣庙佛塔岛 (西) · 宁静钟磬与晨曦钢琴（E 五声禅意古庙）
+  forest: {
+    timbre: 'piano',
+    tempo: 1.68,
+    chords: [
+      [52, 59, 64, 66, 71],
+      [49, 56, 61, 64, 68],
+      [45, 52, 57, 59, 64],
+      [47, 54, 59, 61, 66],
+    ],
+    melody: [68, 71, 73, 76, 78, 80, 83],
+    brightness: 2150,
+  },
+}
+
+function paletteForChapter(chapter: 'ch1' | 'ch2' | 'ch3') {
+  return chapter === 'ch3' ? ch3BiomePalettes : chapter === 'ch2' ? ch2BiomePalettes : biomePalettes
+}
+
 export function musicProfile(
   biome: BiomeKey,
   daylight: number,
   photo: boolean,
   rain = 0,
-  chapter: 'ch1' | 'ch2' = 'ch1',
+  chapter: 'ch1' | 'ch2' | 'ch3' = 'ch1',
 ) {
-  const palette = (chapter === 'ch2' ? ch2BiomePalettes : biomePalettes)[biome]
+  const palette = paletteForChapter(chapter)[biome]
   const night = 1 - smoothstep(daylight, 0.14, 0.5)
   const timbre: Timbre = night > 0.62 ? 'pad' : palette.timbre
   const baseGain = photo ? 0.32 : 1.0
@@ -358,7 +431,7 @@ export class MusicDirector {
 
     // Advance active musical phrase and emit note events
     if (this.active) {
-      const palette = (ch === 'ch2' ? ch2BiomePalettes : biomePalettes)[this.biome]
+      const palette = paletteForChapter(ch)[this.biome]
       const tempo = palette.tempo * (1 + profile.night * 0.26)
       this.phraseElapsed += dt
       const env =

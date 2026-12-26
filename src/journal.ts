@@ -14,6 +14,7 @@ import {
   allMailMissions,
   allStamps,
   allSubjectIds,
+  biplaneRoutes,
   chapter1Progress,
   chapterList,
   chapters,
@@ -340,6 +341,13 @@ export function createJournalUI(deps: JournalDeps) {
         unlocked: !remaining(r, store.photos).length,
         route: r as RouteDef | undefined,
       })),
+      ...chapters.ch3.routes.map((r) => ({
+        name: r.paint,
+        colors: r.colors,
+        hint: `集齐第三章「${r.name}」4 处图鉴解锁`,
+        unlocked: !remaining(r, store.photos).length,
+        route: r as RouteDef | undefined,
+      })),
     ]
     grid.className = 'hangarWrap'
     grid.innerHTML = `
@@ -379,7 +387,7 @@ export function createJournalUI(deps: JournalDeps) {
         </div>
       </div>
       <div class="liverySection">
-        <strong>${shownCraft === 'monoplane' ? '琥珀雨燕 · 第二章成就涂装' : '晨曦号 · 第一章航线涂装'}</strong>
+        <strong>${shownCraft === 'monoplane' ? '琥珀雨燕 · 第二章成就涂装' : '晨曦号 · 航线涂装（第一 / 三章）'}</strong>
         <div class="liveryGrid">
           ${
             shownCraft === 'monoplane'
@@ -426,7 +434,7 @@ export function createJournalUI(deps: JournalDeps) {
     grid.querySelectorAll<HTMLButtonElement>('[data-paint]').forEach((b) => {
       b.onclick = () => {
         const name = b.dataset.paint!
-        const route = name === '__default__' ? undefined : chapters.ch1.routes.find((r) => r.paint === name)
+        const route = name === '__default__' ? undefined : biplaneRoutes.find((r) => r.paint === name)
         deps.onEquipPaint(route)
         refresh()
       }
@@ -472,7 +480,7 @@ export function createJournalUI(deps: JournalDeps) {
         ${left.length ? `<small>集齐解锁 · ${ch.id === 'ch2' ? '琥珀雨燕「' + route.paint + '」' : route.paint}涂装</small>` : paintButton(route, ch.id === 'ch2')}</div>`
         })
         .join('')}
-      <div class="paintRow">${ch.id === 'ch1' ? paintButton(undefined, false) : `<button id="openHangarFromRoutes">前往机库切换机型与成就涂装 →</button>`}</div></div>`
+      <div class="paintRow">${ch.id === 'ch2' ? `<button id="openHangarFromRoutes">前往机库切换机型与成就涂装 →</button>` : paintButton(undefined, false)}</div></div>`
 
     const atlas = grid.querySelector<HTMLElement>('.atlas')!
     const pins = atlas.querySelectorAll('button')
@@ -506,7 +514,7 @@ export function createJournalUI(deps: JournalDeps) {
     grid.querySelectorAll<HTMLButtonElement>('[data-paint]').forEach((b) => {
       b.onclick = () => {
         const name = b.dataset.paint!
-        const route = name === '__default__' ? undefined : chapters.ch1.routes.find((r) => r.paint === name)
+        const route = name === '__default__' ? undefined : biplaneRoutes.find((r) => r.paint === name)
         deps.onEquipPaint(route)
         book()
       }
@@ -785,8 +793,7 @@ export function createJournalUI(deps: JournalDeps) {
   function detail(s: Subject) {
     const ch = deps.getChapter()
     const card = deps.store.photos.get(s.id)
-    const skyLabel = ch.id === 'ch2' ? '星轨云海' : '云上仙境'
-    const area = s.point.y >= 220 ? skyLabel : ch.region(s.point.x, s.point.z)
+    const area = s.point.y >= 220 ? ch.skyName : ch.region(s.point.x, s.point.z)
     const sector = ch.district(s.point.x, s.point.z)
     const cur = deps.getGoal()
     const isTracked = cur?.kind === 'subject' && cur.subject === s

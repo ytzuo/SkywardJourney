@@ -25,8 +25,10 @@ import {
   allMailMissions,
   allStamps,
   allSubjectIds,
+  biplaneRoutes,
   chapter1Progress,
   Ch2StampTracker,
+  Ch3StampTracker,
   chapters,
   isMonoplaneLiveryUnlocked,
   monoplaneLiveries,
@@ -59,6 +61,7 @@ const hangar: Record<AircraftId, AircraftCraft> = {
 }
 const stampTracker = new StampTracker()
 const ch2StampTracker = new Ch2StampTracker()
+const ch3StampTracker = new Ch3StampTracker()
 const store = new SkywardStore()
 store.load()
 let craft: AircraftCraft = hangar[store.aircraft]
@@ -134,7 +137,7 @@ function applyStoredVisuals() {
     craft.paint(cols)
     trails.setColor(cols[0])
   } else {
-    const route = chapters.ch1.routes.find((r) => r.paint === store.paint && !remaining(r, store.photos).length)
+    const route = biplaneRoutes.find((r) => r.paint === store.paint && !remaining(r, store.photos).length)
     if (route) {
       craft.paint(route.colors)
       trails.setColor(route.colors[1])
@@ -545,6 +548,7 @@ function start(index = 0) {
   trails.reset()
   stampTracker.reset()
   ch2StampTracker.reset()
+  ch3StampTracker.reset()
   airMail.reset()
   autopilot = false
   origin = index
@@ -581,8 +585,8 @@ function restoreCruise() {
 on('cruise', restoreCruise)
 
 function hud() {
-  const skyName = chapterSpec.id === 'ch2' ? '星轨云海' : '云上仙境'
-  el('region').textContent = flight.pos.y >= 220 ? skyName : chapterSpec.region(flight.pos.x, flight.pos.z)
+  el('region').textContent =
+    flight.pos.y >= 220 ? chapterSpec.skyName : chapterSpec.region(flight.pos.x, flight.pos.z)
   const deg = ((Math.round((-flight.yaw * 180) / Math.PI) % 360) + 360) % 360
   el('bearing').textContent =
     ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'][Math.round(deg / 45) % 8] +
@@ -698,12 +702,19 @@ function tick(now: number) {
     const unlockedStamps =
       chapterSpec.id === 'ch1'
         ? stampTracker.step(dt, flight.pos, groundH, thermal.index, flight.isRolling)
-        : ch2StampTracker.step(
-            dt,
-            flight.pos,
-            groundH,
-            world.dynamicMailTargets?.get('ch2_mirror_train'),
-          )
+        : chapterSpec.id === 'ch2'
+          ? ch2StampTracker.step(
+              dt,
+              flight.pos,
+              groundH,
+              world.dynamicMailTargets?.get('ch2_mirror_train'),
+            )
+          : ch3StampTracker.step(
+              dt,
+              flight.pos,
+              groundH,
+              world.dynamicMailTargets?.get('ch3_pinisi_mail'),
+            )
     for (const sid of unlockedStamps) awardStamp(sid)
 
     const activeMailId = goal?.kind === 'mail' ? goal.mail.id : undefined
@@ -861,8 +872,7 @@ function savePhoto() {
   ctx2d.filter = filterCss
   ctx2d.drawImage(canvas, (canvas.width - sw) / 2, (canvas.height - sh) / 2, sw, sh, 20, 20, 800, 500)
   ctx2d.filter = 'none'
-  const skyName = chapterSpec.id === 'ch2' ? '星轨云海' : '云上仙境'
-  const place = flight.pos.y >= 220 ? skyName : chapterSpec.region(flight.pos.x, flight.pos.z)
+  const place = flight.pos.y >= 220 ? chapterSpec.skyName : chapterSpec.region(flight.pos.x, flight.pos.z)
   const { period, forecast } = world.options
   const mood = `${period ? times[period] : '旅途'} · ${forecast ? skies[forecast] : '漫游'}`
   ctx2d.fillStyle = '#243d3e'

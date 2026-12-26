@@ -17,10 +17,21 @@ import {
 import { portTower } from './chapter2_port'
 import { linePath, junction, islandZ } from './chapter2_line'
 import { createChapter2World } from './chapter2'
+import {
+  ch3Clearance,
+  ch3Departures,
+  ch3District,
+  ch3Extent,
+  ch3Ground,
+  ch3Radius,
+  ch3Region,
+  ch3SurfaceHeight,
+} from './chapter3_terrain'
+import { createChapter3World } from './chapter3'
 import type { PhenomenaLevels } from './music'
 import type { Flocks } from './soundscape'
 
-export type ChapterId = 'ch1' | 'ch2'
+export type ChapterId = 'ch1' | 'ch2' | 'ch3'
 
 export type RouteDef = {
   name: string
@@ -47,6 +58,7 @@ export type ChapterSpec = {
   badge: string
   title: string
   subtitle: string
+  skyName: string
   radius: number
   extent: number
   departures: readonly { name: string; x: number; z: number; y: number; yaw: number }[]
@@ -224,8 +236,214 @@ export const ch2Stamps: StampDef[] = [
   },
 ]
 
+export const ch3Routes: RouteDef[] = [
+  {
+    name: '南洋侨港',
+    ids: ['clan_kongsi', 'nanyang_arcade', 'clan_jetty', 'pinisi_ship'],
+    paint: '南洋翡翠',
+    colors: [0x1c6e68, 0xeeb846],
+  },
+  {
+    name: '碧海渔歌',
+    ids: ['karst_arch', 'kelong_rig', 'kampong_lagoon', 'red_junk'],
+    paint: '海峡瓷蓝',
+    colors: [0x1f5c88, 0xf2e6cc],
+  },
+  {
+    name: '古庙梯田',
+    ids: ['kek_lok_pagoda', 'split_gate', 'rice_terraces', 'horn_village'],
+    paint: '娘惹绯釉',
+    colors: [0xb83428, 0xf2c652],
+  },
+  {
+    name: '火山季风',
+    ids: ['tricolor_lakes', 'volcano_bay', 'monsoon_balloons', 'giant_kites'],
+    paint: '赤道琥珀',
+    colors: [0x2a2e38, 0xe8a238],
+  },
+]
+
+export const ch3MailMissions: AirMailMission[] = [
+  {
+    id: 'ch3_pinisi_mail',
+    title: '海峡商船提货单',
+    from: '南洋侨港货栈掌柜',
+    to: '皮尼西香料商船船长',
+    regionName: '南洋海峡',
+    target: new T.Vector3(46, 12, 24),
+    dropRadius: 155,
+    brief: '一封加盖火漆的丁香与肉豆蔻提货单，追上在群岛主航道上扬帆巡航的皮尼西双桅商船「南风号」，顺风空投到甲板上！',
+    reply: '七面大帆刚吃满南风，你的降落伞就稳稳落在了主桅旁！水手们齐声朝你挥帽致意，今晚进港请你喝一碗冰镇娘惹煎蕊。',
+    replySign: '—— 皮尼西商船「南风号」 · 船长',
+    color: '#1e6e68',
+  },
+  {
+    id: 'ch3_to_jetty',
+    title: '姓氏桥家书与茶饼',
+    from: '骑楼老街侨批馆',
+    to: '姓氏桥水上木屋桥长',
+    regionName: '姓氏桥水上村',
+    target: new T.Vector3(88, 6, 255),
+    dropRadius: 145,
+    brief: '一包来自闽南老家的乌龙茶饼与侨批家书，飞抵侨港东南浅滩的姓氏桥水上木屋尽头空投。',
+    reply: '邮包落在了大伯公神龛前的木栈道上！傍晚涨潮时整条桥的街坊都闻到了茶香，红灯笼已经替你提前点亮啦。',
+    replySign: '—— 姓氏桥水上聚落 · 桥长',
+    color: '#c43a28',
+  },
+  {
+    id: 'ch3_to_kelong',
+    title: '外海奎笼气象报',
+    from: '海峡八角灯塔守望员',
+    to: '外海奎笼渔排老渔夫',
+    regionName: '外海奎笼渔场',
+    target: new T.Vector3(340, 12, -1940),
+    dropRadius: 155,
+    brief: '最新的季风潮汐气象图与备用灯芯，越过北境翡翠喀斯特海拱，空投到东北外海孤立的奎笼木架捕鱼台。',
+    reply: '正拉起清晨第一网银鱼，天上飘来的气象报来得太及时了！晚上飞过北境海域时，认准我们那三盏最亮的诱鱼暖灯。',
+    replySign: '—— 北境奎笼渔排 · 老渔夫',
+    color: '#257c74',
+  },
+  {
+    id: 'ch3_to_pagoda',
+    title: '万佛塔香火木雕',
+    from: '燕尾脊宗祠会馆执事',
+    to: '山巅万佛宝塔住持',
+    regionName: '圣庙佛塔岛',
+    target: new T.Vector3(-1760, 74, -75),
+    dropRadius: 160,
+    brief: '一尊细雕檀香莲花木雕，向西穿行善恶门后爬升至圣山山脊，空投给俯瞰海峡的七层万佛宝塔广场。',
+    reply: '檀香木雕已安放进大殿供桌！钟磬声随海风回荡在山谷间，愿顺风与平安常伴你的每一次起落。',
+    replySign: '—— 山巅万佛宝塔 · 住持',
+    color: '#d49a2a',
+  },
+  {
+    id: 'ch3_to_horn',
+    title: '梯田新米竹筒礼',
+    from: '三桅红头福船大副',
+    to: '牛角大屋村长老',
+    regionName: '梯田牛角岛',
+    target: new T.Vector3(1760, 56, 195),
+    dropRadius: 160,
+    brief: '一捆精纺彩染峇迪布匹，向东越过层层镜面水田梯田，空投到山脊上的米南加保牛角屋与托拉查船形村广场。',
+    reply: '彩布随风落在了牛角大屋前埕！村里的乐手敲响了木鼓与竹筒琴，欢迎你下次低飞掠过梯田听我们迎客。',
+    replySign: '—— 梯田牛角村 · 长老',
+    color: '#9e3824',
+  },
+  {
+    id: 'ch3_to_balloons',
+    title: '季风云海风向标',
+    from: '三色火山观象台',
+    to: '云海热气球领航员',
+    regionName: '季风云海',
+    target: new T.Vector3(-210, 246, 340),
+    dropRadius: 170,
+    isSkyTarget: true,
+    brief: '一枚精致的黄铜高空风速标，借南境火山地热或海峡上升气流爬升至 230 米以上，投向西南云端领航热气球。',
+    reply: '吊篮里一把接住了你的黄铜风标！整个编队同时喷出橘色火焰向你致敬，赤道云海之上的晨风真是绝景。',
+    replySign: '—— 季风云海热气球编队 · 领航员',
+    color: '#c85a26',
+  },
+]
+
+export const ch3Stamps: StampDef[] = [
+  {
+    id: 'ch3_ship_escort',
+    name: '海帆伴飞',
+    motto: 'PINISI ESCORT',
+    hint: '低空与巡航在群岛海峡中的皮尼西香料商船「南风号」并行伴飞满 3 秒。',
+    color: '#1e6e68',
+    glyph: 'M3 17h18l-2 3H5l-2-3zm4 0V7l5 4V5l6 12',
+  },
+  {
+    id: 'ch3_karst_arch',
+    name: '穿拱听涛',
+    motto: 'KARST ARCH',
+    hint: '低空飞穿北境翡翠喀斯特群岛的天然石灰岩「破碎海滩海拱」。',
+    color: '#2c7e74',
+    glyph: 'M2 19h20M4 19V11a8 8 0 0 1 16 0v8M8 19v-5a4 4 0 0 1 8 0v5',
+  },
+  {
+    id: 'ch3_split_gate',
+    name: '善恶穿门',
+    motto: 'SPLIT GATE',
+    hint: '正中低空飞穿西境圣庙佛塔岛岬角的巴厘巨型「善恶门」。',
+    color: '#8f4632',
+    glyph: 'M4 20h5V6l-3 2v12zm11 0h5V8l-3-2v14zM9 12h6',
+  },
+  {
+    id: 'ch3_lagoon_skim',
+    name: '碧波掠翼',
+    motto: 'CORAL SKIM',
+    hint: '贴近南洋群岛翡翠浅海海面低空掠飞激起水花，连续保持 3 秒。',
+    color: '#1f7aa1',
+    glyph: 'M2 15c2-2 4-2 6 0s4 2 6 0 4-2 6 0M2 19c2-2 4-2 6 0s4 2 6 0 4-2 6 0M12 5l6 5H6z',
+  },
+  {
+    id: 'ch3_monsoon_sky',
+    name: '季风凌云',
+    motto: 'MONSOON SKY',
+    hint: '爬升至 225 米以上的季风云海空域，造访云海热气球编队与巨型传统风筝阵。',
+    color: '#c85a26',
+    glyph: 'M12 3a6 6 0 0 0-6 6c0 4 6 8 6 8s6-4 6-8a6 6 0 0 0-6-6zm-2 17h4',
+  },
+  {
+    id: 'ch3_gold_shot',
+    name: '南洋金帧',
+    motto: 'NANYANG FRAME',
+    hint: '在第三章拍下首张 ★★★ 完美定格图鉴照片。',
+    color: '#c98a18',
+    glyph: 'M4 8h3l2-3h6l2 3h3v11H4V8zm8 2.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7z',
+  },
+]
+
 const crossed = (a: number, b: number, plane: number) =>
   (a < plane && b >= plane) || (a > plane && b <= plane)
+
+export class Ch3StampTracker {
+  private prev?: { x: number; y: number; z: number }
+  private skimTime = 0
+  private shipTime = 0
+
+  reset() {
+    this.prev = undefined
+    this.skimTime = 0
+    this.shipTime = 0
+  }
+
+  step(dt: number, pos: T.Vector3, groundH: number, shipPos?: T.Vector3): string[] {
+    const unlocked: string[] = []
+    const p = this.prev
+    if (p) {
+      // 1. Fly through North Broken Beach Karst Sea Arch (z = -1390, x in [-332, -248], y < 44)
+      if (crossed(p.z, pos.z, -1390) && Math.abs(pos.x + 290) < 42 && pos.y < 44) {
+        unlocked.push('ch3_karst_arch')
+      }
+      // 2. Fly through West Giant Candi Bentar Split Gate (x = -1440, z in [-4, 44], y < 82)
+      if (crossed(p.x, pos.x, -1440) && Math.abs(pos.z - 20) < 24 && pos.y > 22 && pos.y < 82) {
+        unlocked.push('ch3_split_gate')
+      }
+    }
+    // 3. Tropical lagoon / sea surface skimming >= 3s
+    if (groundH < -0.2 && pos.y < 17.5) {
+      this.skimTime += dt
+      if (this.skimTime >= 3.0) unlocked.push('ch3_lagoon_skim')
+    } else {
+      this.skimTime = Math.max(0, this.skimTime - dt * 2)
+    }
+    // 4. Escort the sailing Pinisi Schooner within 82m for 3s
+    if (shipPos && pos.distanceTo(shipPos) < 82 && pos.y < 52) {
+      this.shipTime += dt
+      if (this.shipTime >= 3.0) unlocked.push('ch3_ship_escort')
+    } else {
+      this.shipTime = Math.max(0, this.shipTime - dt * 1.5)
+    }
+    // 5. Ascend into Monsoon Cloud Sea (>= 225m)
+    if (pos.y >= 225) unlocked.push('ch3_monsoon_sky')
+
+    this.prev = { x: pos.x, y: pos.y, z: pos.z }
+    return unlocked
+  }
+}
 
 export class Ch2StampTracker {
   private prev?: { x: number; y: number; z: number }
@@ -317,12 +535,57 @@ const ch2AtlasSvg = `<svg viewBox="-${ch2Extent} -${ch2Extent} ${2 * ch2Extent} 
   </g>
 </svg>`
 
+const ch3AtlasSvg = `<svg viewBox="-${ch3Extent} -${ch3Extent} ${2 * ch3Extent} ${2 * ch3Extent}" aria-hidden="true">
+  <circle r="${ch3Radius}" fill="#2b7e96" stroke="#957645" stroke-width="8" stroke-dasharray="18 14"/>
+  <!-- Shallow turquoise coral shelves around the five island clusters -->
+  <ellipse cx="-140" cy="40" rx="440" ry="370" fill="#52b8b0" opacity="0.55"/>
+  <ellipse cx="0" cy="-1630" rx="540" ry="430" fill="#4ec2b6" opacity="0.62"/>
+  <ellipse cx="0" cy="1740" rx="560" ry="490" fill="#4cb4b0" opacity="0.5"/>
+  <ellipse cx="1680" cy="0" rx="490" ry="470" fill="#52b8b0" opacity="0.5"/>
+  <ellipse cx="-1680" cy="0" rx="510" ry="460" fill="#52b8b0" opacity="0.5"/>
+  <!-- Maritime shipping lanes (Pinisi, Red-Head Junk & Strait Ferry) -->
+  <g stroke="#ffe8b0" stroke-width="10" stroke-dasharray="28 22" fill="none" opacity="0.88">
+    <path d="M46 24 Q380 -180 145 -920 T-65 -1275 Q-860 -860 -1195 -165 Q-720 640 335 455 Z"/>
+    <path d="M52 -56 Q640 -75 1185 -25 Q660 85 52 -56"/>
+    <path d="M-125 245 Q-75 780 135 1235 Q240 760 -125 245"/>
+  </g>
+  <!-- Center: Nanyang Port Main Island + Lighthouse Headland + Clan Jetties -->
+  <path fill="#4a8c4e" d="M-655 -120 Q-460 -695 -126 -477 L-36 -190 L-32 185 L-180 211 Q-384 675 -580 247 Z"/>
+  <circle cx="225" cy="-185" r="56" fill="#6b9654"/>
+  <path stroke="#d9a86c" stroke-width="24" d="M-32 138 L92 256 M-64 168 L28 272"/>
+  <!-- North: Emerald Karst Archipelago + Star Lagoon -->
+  <g fill="#4c8c54" stroke="#7d8789" stroke-width="16">
+    <ellipse cx="-337" cy="-1815" rx="214" ry="188"/><ellipse cx="459" cy="-1607" rx="142" ry="222"/>
+    <circle cx="-155" cy="-1640" r="58"/><circle cx="25" cy="-1815" r="62"/><circle cx="175" cy="-1745" r="58"/>
+    <circle cx="235" cy="-1615" r="54"/><circle cx="-135" cy="-1495" r="56"/><circle cx="-368" cy="-1390" r="54"/>
+    <circle cx="-212" cy="-1390" r="54"/><circle cx="-455" cy="-1580" r="64"/><circle cx="445" cy="-1740" r="62"/>
+  </g>
+  <!-- South: Tricolor Volcano Island + Kelimutu 3 Lakes -->
+  <path fill="#7a8c4a" transform="translate(0 -261) scale(1.33 1.15)" d="M-470 1620 Q-260 1290 120 1310 Q480 1440 440 1840 Q260 2210 -120 2180 Q-490 2060 -470 1620 Z"/>
+  <circle cx="-245" cy="1525" r="105" fill="#7c7068"/>
+  <circle cx="-105" cy="1785" r="64" fill="#2cc2d4"/><circle cx="98" cy="1775" r="60" fill="#2db884"/><circle cx="0" cy="1935" r="58" fill="#c44a2e"/>
+  <!-- East: Terraced Highlands & Horn-Roof Island -->
+  <path fill="#478b4b" transform="translate(-336 0) scale(1.2 1.54)" d="M1260 -160 Q1480 -440 1940 -360 Q2150 -80 2060 320 Q1760 470 1440 340 Q1240 140 1260 -160 Z"/>
+  <ellipse cx="1630" cy="-15" rx="190" ry="170" fill="#6ab568" stroke="#85d2be" stroke-width="14" stroke-dasharray="20 14"/>
+  <!-- West: Sacred Temple & Pagoda Island + Tanah Lot Rock -->
+  <path fill="#3f8248" transform="translate(210 0) scale(1.15 1.58)" d="M-2140 -140 Q-1920 -440 -1460 -360 Q-1260 -120 -1320 280 Q-1580 460 -1960 320 Q-2180 120 -2140 -140 Z"/>
+  <circle cx="-1225" cy="225" r="52" fill="#6d6662"/>
+  <g font-size="136" font-weight="bold" text-anchor="middle" fill="#fff6e0" stroke="#18363c" stroke-width="6" paint-order="stroke">
+    <text x="-110" y="-260">南洋侨港</text>
+    <text y="-2090">翡翠喀斯特</text>
+    <text y="2320">三色火山岛</text>
+    <text x="1680" y="-490">梯田牛角岛</text>
+    <text x="-1680" y="-490">圣庙佛塔岛</text>
+  </g>
+</svg>`
+
 export const chapters: Record<ChapterId, ChapterSpec> = {
   ch1: {
     id: 'ch1',
     badge: '第一章',
     title: '晨曦山谷',
     subtitle: 'DAWN VALLEY',
+    skyName: '云上仙境',
     radius,
     extent,
     departures,
@@ -353,6 +616,7 @@ export const chapters: Record<ChapterId, ChapterSpec> = {
     badge: '第二章',
     title: '琥珀镜海',
     subtitle: 'AMBER HORIZON',
+    skyName: '星轨云海',
     radius: ch2Radius,
     extent: ch2Extent,
     departures: ch2Departures,
@@ -382,12 +646,49 @@ export const chapters: Record<ChapterId, ChapterSpec> = {
     buildWorld: createChapter2World,
     atlasSvg: ch2AtlasSvg,
   },
+  ch3: {
+    id: 'ch3',
+    badge: '第三章',
+    title: '南洋群岛',
+    subtitle: 'NANYANG ARCHIPELAGO',
+    skyName: '季风云海',
+    radius: ch3Radius,
+    extent: ch3Extent,
+    departures: ch3Departures,
+    scenicWaypoints: [
+      [95, 62, 220],
+      [-95, 68, 25],
+      [215, 76, -165],
+      [-290, 54, -1390],
+      [145, 72, -1560],
+      [340, 62, -1920],
+      [-1440, 64, 20],
+      [-1720, 118, -75],
+      [1620, 84, -15],
+      [1760, 92, 195],
+      [0, 132, 1780],
+      [-210, 254, 340],
+      [270, 258, -240],
+    ],
+    ground: ch3Ground,
+    surfaceHeight: ch3SurfaceHeight,
+    clearance: ch3Clearance,
+    district: ch3District,
+    region: ch3Region,
+    routes: ch3Routes,
+    mails: ch3MailMissions,
+    stamps: ch3Stamps,
+    goldStampId: 'ch3_gold_shot',
+    buildWorld: createChapter3World,
+    atlasSvg: ch3AtlasSvg,
+  },
 }
 
-export const chapterList: ChapterSpec[] = [chapters.ch1, chapters.ch2]
-export const allRoutes: RouteDef[] = [...chapters.ch1.routes, ...chapters.ch2.routes]
-export const allMailMissions: AirMailMission[] = [...chapters.ch1.mails, ...chapters.ch2.mails]
-export const allStamps: StampDef[] = [...chapters.ch1.stamps, ...chapters.ch2.stamps]
+export const chapterList: ChapterSpec[] = [chapters.ch1, chapters.ch2, chapters.ch3]
+export const biplaneRoutes: RouteDef[] = [...chapters.ch1.routes, ...chapters.ch3.routes]
+export const allRoutes: RouteDef[] = [...chapters.ch1.routes, ...chapters.ch2.routes, ...chapters.ch3.routes]
+export const allMailMissions: AirMailMission[] = [...chapters.ch1.mails, ...chapters.ch2.mails, ...chapters.ch3.mails]
+export const allStamps: StampDef[] = [...chapters.ch1.stamps, ...chapters.ch2.stamps, ...chapters.ch3.stamps]
 export const allSubjectIds: string[] = allRoutes.flatMap((r) => r.ids)
 
 export const ch1SubjectIds: string[] = chapters.ch1.routes.flatMap((r) => r.ids)

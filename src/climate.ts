@@ -31,7 +31,7 @@ export function conditions(t: number, period: number, forecast: number) {
   return { hour, phase, daylight, sunset, cloud, rain, mist }
 }
 
-export function climate(scene: T.Scene, worldExtent = extent) {
+export function climate(scene: T.Scene, worldExtent = extent, allowAurora = true) {
   const options = { period: 0, forecast: 0 }
   const light = new T.DirectionalLight()
   light.castShadow = true
@@ -58,6 +58,7 @@ export function climate(scene: T.Scene, worldExtent = extent) {
     fogDensity: {value:fog.density},
     haze: { value: new T.Color() },
     windTime: { value: 0 },
+    auroraOn: { value: allowAurora ? 1 : 0 },
   }
   const sky = new T.Mesh(
     new T.SphereGeometry(Math.max(2900, worldExtent * 1.48), 40, 24),
@@ -69,7 +70,7 @@ export function climate(scene: T.Scene, worldExtent = extent) {
     void main(){v=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
       fragmentShader: `varying vec3 v;
     uniform vec3 sunDir,haze;
-    uniform float daylight,sunset,cloud,windTime;
+    uniform float daylight,sunset,cloud,windTime,auroraOn;
     void main(){
       vec3 dir=normalize(v);float h=max(0.,dir.y);
       vec3 zenith=mix(vec3(.025,.047,.155),vec3(.087,.39,.71),daylight);
@@ -84,7 +85,7 @@ export function climate(scene: T.Scene, worldExtent = extent) {
       float seed=fract(sin(dot(floor(st),vec2(47.6,12.79)))*3456.);
       float star=smoothstep(.968,1.,seed)*(1.-smoothstep(.01,.19,length(fract(st)-.5)));
       col+=star*(1.-daylight)*(1.-cloud)*smoothstep(.02,.23,h);
-      float polar=smoothstep(870.,1330.,-cameraPosition.z)*(1.-cloud)*(1.-daylight);
+      float polar=auroraOn*smoothstep(870.,1330.,-cameraPosition.z)*(1.-cloud)*(1.-daylight);
       float ribbon=h-.33-.082*sin(6.*dir.x+windTime*.18)-.044*cos(11.*dir.x+dir.z*5.);
       float curtain=exp(-abs(ribbon)*9.)*smoothstep(-.036,.015,ribbon);
       col+=polar*curtain*mix(vec3(.05,.84,.66),vec3(.57,.22,.84),smoothstep(.01,.12,ribbon))*(.7+.13*sin(107.*dir.x+windTime));

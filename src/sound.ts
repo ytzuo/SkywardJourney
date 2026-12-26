@@ -138,7 +138,7 @@ export class FlightSound {
     rpmScale: number,
     cloudMist = 0,
     phenomena?: PhenomenaLevels,
-    chapter: 'ch1' | 'ch2' = 'ch1',
+    chapter: 'ch1' | 'ch2' | 'ch3' = 'ch1',
   ) {
     this.mix = flightMix(speed, pos.y, ground, rain, photo, rpmScale)
     this.landscape = ambience(pos, ground, daylight, rain)

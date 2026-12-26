@@ -494,8 +494,8 @@ test('chapter 2 builds sixteen unique wonders, valid building finishes, visible 
   assert.equal(new Set(world.items.map((s) => s.id)).size, 16)
   assert.equal(ch2.routes.length, 4)
   assert.deepEqual(new Set(ch2.routes.flatMap((r) => r.ids)), new Set(world.items.map((s) => s.id)))
-  assert.equal(allRoutes.length, 10)
-  assert.equal(allSubjectIds.length, 40)
+  assert.equal(allRoutes.length, 14)
+  assert.equal(allSubjectIds.length, 56)
 
   // First takeoff view frames the Flamingo flock ahead
   const dep = ch2.departures[0]

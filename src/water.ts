@@ -4,7 +4,7 @@ import { extent } from './frontier'
 
 // PlaneGeometry uses the same triangle diagonal as the terrain. Keep the last
 // shoreline row intact and add a separate outer row for the open ocean.
-function waterGeometry(heights: Float32Array, eastSea: boolean, worldExtent = extent) {
+function waterGeometry(heights: Float32Array, eastSea: boolean, worldExtent = extent, allAroundSea = false) {
   const cells = worldExtent / 5,
     stride = cells + 1
   const lake = new T.PlaneGeometry(2 * worldExtent, 2 * worldExtent + 10, cells, cells + 1)
@@ -17,9 +17,13 @@ function waterGeometry(heights: Float32Array, eastSea: boolean, worldExtent = ex
     vertices.setY(i, -farEdge)
     depth[i] = depth[i - stride]
   }
-  // Chapter two opens east. Its outermost column lies entirely offshore.
-  if (eastSea) {
+  // Chapter two opens east; Chapter three opens to tropical ocean on all four horizons.
+  if (eastSea || allAroundSea) {
     for (let i = cells; i < vertices.count; i += stride) vertices.setX(i, farEdge)
+  }
+  if (allAroundSea) {
+    for (let i = 0; i < vertices.count; i += stride) vertices.setX(i, -farEdge)
+    for (let i = 0; i <= cells; i++) vertices.setY(i, farEdge)
   }
   lake.setAttribute('depthBelow', new T.BufferAttribute(depth, 1))
   const indices = lake.index!.array
@@ -112,6 +116,68 @@ const fragmentShader = `
     vec3 ray=world-cameraPosition;
     float dist=length(ray);
     vec3 view=ray/dist;
+
+    if(saltMode > 1.5){
+      // Chapter 3 water: Maritime Southeast Asian Archipelago
+      // Translucent emerald/turquoise coral shallows fading into rich tropical indigo straits + ship wakes!
+      float lagoon=smoothstep(950.,1320.,-p.y)*(1.-smoothstep(420.,780.,abs(p.x)));
+      float harbor=1.-smoothstep(220.,540.,length(p-vec2(40.,0.)));
+      float wind=(.86+.32*(1.-harbor)-.24*lagoon+.55*rain);
+      vec2 flow=p+vec2(sin(p.y*.13+clock*.31)+sin(p.x*.072),cos(p.x*.18-clock*.27)+sin(p.y*.11));
+      flow+=2.4*vec2(cos(p.y*.037+p.x*.069),sin(p.x*.054-p.y*.061));
+      vec2 slope=wave(flow,vec2(.16,.40),1.22)*.078+
+        wave(flow,vec2(-.51,.29),1.64)*.046+
+        wave(flow,vec2(.72,1.38),-2.15)*.017;
+      float chop=sin(dot(flow,vec2(.38,.27))+clock*1.65)+.5*sin(dot(flow,vec2(-.64,.88))-clock*1.9);
+      slope*=wind*(.80+.18*chop);
+      float drops=0.;
+      if(rain>.01 && dist<145.){
+        drops=rain*(rings(p*.84)+rings(p*1.18+23.))*(1.-smoothstep(36.,145.,dist));
+        slope+=drops*vec2(.08,-.07);
+      }
+      vec3 normal=normalize(vec3(slope.x,1.,slope.y));
+      float facing=clamp(dot(normal,-view),0.,1.);
+      float fresnel=pow(1.-facing,2.8);
+      float shallows=exp(-max(0.,depth)*.32);
+
+      // Authentic Nusantara / Raja Ampat turquoise reef -> deep tropical strait indigo
+      vec3 deepSea=mix(vec3(.018,.24,.48),vec3(.028,.40,.46),lagoon*.72+harbor*.25);
+      vec3 reefShelf=mix(vec3(.12,.86,.78),vec3(.24,.92,.72),lagoon);
+      float banks=sin(p.x*.048+p.y*.031)+.5*sin(p.x*.032-p.y*.068);
+      vec3 col=mix(deepSea,reefShelf,clamp(shallows*.92+.05*banks,0.,1.));
+
+      // Sunlit reef caustics over coral shoals
+      vec2 caustic=p*.78+slope*2.4;
+      float net=sin(caustic.x+sin(caustic.y*1.15+clock*.4))+sin(caustic.y-.35*clock);
+      col+=vec3(.16,.20,.14)*(1.-smoothstep(.0,.18,abs(net)))*shallows*(1.-smoothstep(70.,220.,dist));
+      col+=.014*chop+.26*slope.y;
+      vec3 dayTint=mix(vec3(.14,.25,.44),vec3(1.),daylight);
+      dayTint=mix(dayTint,vec3(1.,.76,.62),sunset*.34);
+      col*=dayTint*(1.-.26*cloud);
+
+      vec2 uv=mirror.xy/mirror.w;
+      vec2 distortion=vec2(slope.x*.16,slope.y*.30)*(1.-.45*facing);
+      vec3 reflected=sRGBTransferEOTF(texture2D(tDiffuse,clamp(uv+distortion,.002,.998))).rgb;
+      float refl=clamp(.22+.52*fresnel+.15*sunset-.18*shallows,0.,.80);
+      col=mix(col,reflected,refl);
+
+      float sun=max(0.,dot(reflect(view,normal),sunDir));
+      vec3 glow=mix(vec3(.52,.78,1.),mix(vec3(1.,.92,.66),vec3(1.,.56,.26),sunset),daylight);
+      col+=glow*(1.-.94*cloud)*(.34*pow(sun,62.)+.95*pow(sun,980.));
+
+      // Tropical shoreline surf foam + dynamic wakes behind Pinisi, Chinese Junk & Strait Ferries!
+      float band=depth-.52-.22*sin(clock*1.7+banks*3.8)-.12*chop;
+      float foam=(1.-smoothstep(.04,.32+fwidth(depth),abs(band)))*(.52+.18*chop);
+      foam+=.30*(1.-smoothstep(.0,.16,abs(band-.68)))*smoothstep(.1,1.25,chop);
+      #if BOAT_COUNT > 0
+      for(int i=0;i<BOAT_COUNT;i++)foam+=foamTrail(p,wakes[i],i<2?17.5:10.5,chop);
+      #endif
+      vec3 white=mix(vec3(.18,.32,.50),vec3(.95,1.,.98),daylight)*(1.-.24*cloud);
+      col=mix(col,white,clamp(foam+.38*drops,0.,.88));
+      float fog=1.-exp(-pow(dist*fogDensity,2.));
+      gl_FragColor=vec4(mix(col,haze,fog),1.);
+      return;
+    }
 
     if(saltMode > 0.5){
       // Chapter 2 water: Central Mirror Salt Flats (Uyuni sky-mirror), Adriatic East Bay,
@@ -269,10 +335,11 @@ export function createWater(
   heights: Float32Array,
   sky: Record<string, T.IUniform>,
   boats: T.Object3D[],
-  saltMode = false,
+  saltMode: boolean | number = false,
   worldExtent = extent,
 ) {
-  const { lake, patches } = waterGeometry(heights, saltMode, worldExtent)
+  const mode = typeof saltMode === 'number' ? saltMode : saltMode ? 1 : 0
+  const { lake, patches } = waterGeometry(heights, mode === 1, worldExtent, mode === 2)
   const surface = new Reflector(lake, {
     textureWidth: 640,
     textureHeight: 400,
@@ -291,7 +358,7 @@ export function createWater(
   Object.assign(shader.uniforms, sky, {
     clock,
     wakes: { value: wakes },
-    saltMode: { value: saltMode ? 1 : 0 },
+    saltMode: { value: mode },
   })
   surface.rotation.x = -Math.PI / 2
   surface.name = 'water'
