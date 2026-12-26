@@ -433,7 +433,7 @@ export function buildTongkangBarge(parent: T.Object3D, arch: T.MeshStandardMater
   finish(box(g, 0x8e5c32, 3.4, 2.05, 0, 1.8, 0.9, 2.2), 'wood')
   finish(box(g, 0xffd066, -4.8, 2.3, 0, 0.45, 0.65, 0.45), 'lit')
   const baked = bake(g, arch)
-  baked.castShadow = true
+  baked.castShadow = baked.receiveShadow = true
   return root
 }
 
@@ -460,7 +460,7 @@ export function buildJukungOutrigger(parent: T.Object3D, arch: T.MeshStandardMat
   claw.closePath()
   extrude(g, sailColor, claw, 0.1, 0, 0.4, 0.9, 0.08)
   const baked = bake(g, arch)
-  baked.castShadow = true
+  baked.castShadow = baked.receiveShadow = true
   return root
 }
 

@@ -990,7 +990,8 @@ export function buildChapter3Landmarks(
       }
     }
     finish(box(body, 0x9c6c3c, 0, -4.1, 0, 3.2, 2.8, 3.2), 'wood')
-    bake(body, arch)
+    const bakedBalloon = bake(body, arch)
+    bakedBalloon.castShadow = bakedBalloon.receiveShadow = true
     // Pulsing warm burner flame visible beneath the balloon throat!
     const burner = new T.Mesh(
       new T.ConeGeometry(0.95, 2.4, 7),
@@ -1023,7 +1024,8 @@ export function buildChapter3Landmarks(
   box(dhStatic, 0x222226, 0, 0.22, -3.6, 20, 0.22, 2.2)
   oval(dhStatic, 0xe8b442, 0, 1.4, -7.2, 2.6, 2.2, 3.6, 8)
   oval(dhStatic, 0xc82c22, 0, 3.2, -6.2, 1.2, 2.1, 1.5, 6)
-  bake(dhStatic)
+  const bakedDragonKite = bake(dhStatic)
+  bakedDragonKite.castShadow = bakedDragonKite.receiveShadow = true
   dragonHead.rotation.x = 0.32
   // 14 undulating segmented cloth tail banners trailing 56m behind the dragon kite!
   const dragonTail: T.Mesh[] = []
@@ -1060,7 +1062,8 @@ export function buildChapter3Landmarks(
     moon.closePath()
     const mm = extrude(ws, cA, moon, 0.24, 0, 0, 0, 5.6)
     mm.rotation.x = PI / 2
-    bake(ws)
+    const bakedWau = bake(ws)
+    bakedWau.castShadow = bakedWau.receiveShadow = true
     wg.rotation.x = 0.42
     wauKites.push({ g: wg, bx: wx, by: wy, bz: wz, phase: idx * 1.4 })
   })

@@ -134,7 +134,8 @@ export function buildWindmill(fixed: T.Group, scene: T.Scene, ground: Height, wa
   }
   tube(blades, tile, 0, 0, 0.1, 1.35, 1.75, 1.8, 12).rotation.x = PI / 2
   oval(blades, brass, 0, 0, 1.15, 0.95, 0.95, 0.95, 10)
-  bake(blades)
+  const bakedBlades = bake(blades)
+  bakedBlades.castShadow = bakedBlades.receiveShadow = true
   return { millY, blades }
 }
 

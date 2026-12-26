@@ -229,7 +229,8 @@ export function createSkyRealm(scene: T.Scene, arch: T.MeshStandardMaterial) {
   }
   oval(skyBlades, brass, 0, 0, 0.45, 1.15, 1.15, 1.15, 10)
   tube(skyBlades, wood, 0, 0, -0.35, 0.55, 0.55, 1.4, 8).rotation.x = PI / 2
-  bake(skyBlades)
+  const bakedSkyBlades = bake(skyBlades)
+  bakedSkyBlades.castShadow = bakedSkyBlades.receiveShadow = true
 
   // Drifting miniature floating rock shards orbiting beneath Sky Windmill Isle
   const windShards = [
@@ -254,7 +255,8 @@ export function createSkyRealm(scene: T.Scene, arch: T.MeshStandardMaterial) {
       6,
     )
     tube(g, grassRim, 0, s * 0.4, 0, s * 0.95, s * 1.05, s * 0.35, 6)
-    bake(g)
+    const bakedShard = bake(g)
+    bakedShard.castShadow = bakedShard.receiveShadow = true
     return { g, baseY: y, ph }
   })
 
@@ -435,7 +437,8 @@ export function createSkyRealm(scene: T.Scene, arch: T.MeshStandardMaterial) {
     const g = group(root, x, y, z)
     box(g, stone, 0, 0, 0, s * 1.4, s * 2.2, s * 1.2)
     box(g, jade, 0, s * 0.2, 0, s * 1.5, s * 0.35, s * 1.3)
-    bake(g)
+    const bakedRune = bake(g)
+    bakedRune.castShadow = bakedRune.receiveShadow = true
     return { g, baseY: y, ph }
   })
 
@@ -474,7 +477,8 @@ export function createSkyRealm(scene: T.Scene, arch: T.MeshStandardMaterial) {
       const a = (k * tau) / beads
       oval(g, k % 2 ? crystal : 0xffe08a, cos(a) * r, sin(a) * r, 0, 0.58, 0.58, 0.58, 8)
     }
-    bake(g)
+    const bakedRing = bake(g)
+    bakedRing.castShadow = bakedRing.receiveShadow = true
     return g
   }
   const astroA = makeAstroRing(7.8, 0.26, 4)
@@ -559,7 +563,8 @@ export function createSkyRealm(scene: T.Scene, arch: T.MeshStandardMaterial) {
       oval(wFront, wGlow, x + s * 0.14, y + 0.06, z, 0.24, 0.2, 0.65, 6).rotation.y = -s * 0.22
     }
   }
-  bake(wFront)
+  const bakedWFront = bake(wFront)
+  bakedWFront.castShadow = bakedWFront.receiveShadow = true
 
   // 3b. Articulated Swept Humpback Pectoral Flippers (gentle rowing animation!)
   const whaleFlippers = [-1, 1].map((s) => {
@@ -581,7 +586,8 @@ export function createSkyRealm(scene: T.Scene, arch: T.MeshStandardMaterial) {
       const u = 0.22 + k * 0.22
       oval(piv, wGlow, s * (11.2 * u), 0.42, -1.4 + 5.1 * u, 0.52, 0.2, 0.42, 6)
     }
-    bake(piv)
+    const bakedPiv = bake(piv)
+    bakedPiv.castShadow = bakedPiv.receiveShadow = true
     return { piv, side: s }
   })
 
@@ -591,13 +597,15 @@ export function createSkyRealm(scene: T.Scene, arch: T.MeshStandardMaterial) {
   taperRod(tailMid, wBelly, 2.95, 1.55, [0, -1.25, -0.4], [0, -0.82, 5.8], 10)
   taperRod(tailMid, wDeep, 1.55, 0.95, [0, 2.15, -0.4], [0, 1.55, 5.8], 8)
   for (const s of [-1, 1]) oval(tailMid, wGlow, s * 2.4, 0.65, 2.8, 0.36, 0.22, 0.95, 6)
-  bake(tailMid)
+  const bakedTM = bake(tailMid)
+  bakedTM.castShadow = bakedTM.receiveShadow = true
 
   const tailEnd = group(tailMid, 0, 0.15, 5.8)
   taperRod(tailEnd, wDeep, 2.2, 1.05, [0, 0, -0.3], [0, 0.1, 5.4], 10)
   taperRod(tailEnd, wBelly, 1.45, 0.62, [0, -0.78, -0.2], [0, -0.35, 5.0], 8)
   oval(tailEnd, wAqua, 0, 1.25, 2.2, 0.52, 0.22, 1.6, 6)
-  bake(tailEnd)
+  const bakedTE = bake(tailEnd)
+  bakedTE.castShadow = bakedTE.receiveShadow = true
 
   const fluke = group(tailEnd, 0, 0.1, 5.1)
   for (const s of [-1, 1]) {
@@ -616,7 +624,8 @@ export function createSkyRealm(scene: T.Scene, arch: T.MeshStandardMaterial) {
     taperRod(fluke, wAqua, 0.22, 0.1, [s * 0.5, 0.24, 0.05], [s * 9.0, 0.16, 4.4], 6)
     oval(fluke, wGlow, s * 7.6, 0.22, 4.4, 0.95, 0.14, 0.65, 6)
   }
-  bake(fluke)
+  const bakedFluke = bake(fluke)
+  bakedFluke.castShadow = bakedFluke.receiveShadow = true
 
   // 3d. Blowhole Cloud-Mist Spout (periodic shimmering sunlit plume rising from the whale's crown!)
   const spoutCount = 12

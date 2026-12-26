@@ -310,6 +310,7 @@ export function createChapter3World(scene: T.Scene) {
     matrices.forEach((mat, i) => m.setMatrixAt(i, mat))
     m.count = matrices.length
     m.castShadow = true
+    m.receiveShadow = true
     scene.add(m)
   }
   addInstanced(palmGeo, palmMatrices)

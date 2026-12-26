@@ -299,14 +299,15 @@ export function buildChapter2Landmarks(
     box(arm, copper, 1.12, 11.8, 0.2, 1.94, 0.78, 0.12).rotation.y = 0.2
   }
   oval(saltBlades, brass, 0, 0, 0.38, 1.05, 1.05, 1.05, 10)
-  bake(saltBlades)
+  const bakedSaltBlades = bake(saltBlades)
+  bakedSaltBlades.castShadow = bakedSaltBlades.receiveShadow = true
   const saltVane = group(root, 0, smY + 33.4, 0)
   for (let k = 0; k < 4; k++) {
     const a = (k * tau) / 4
     rod(saltVane, brass, 0.08, [0, 0, 0], [cos(a) * 2.4, 0, sin(a) * 2.4])
     oval(saltVane, tile, cos(a) * 2.5, 0, sin(a) * 2.5, 0.42, 0.42, 0.42, 6)
   }
-  bake(saltVane)
+  bake(saltVane).castShadow = true
 
   // ==========================================================================
   // 4. Sculpted Coral-Pink Flamingo V-Flock (绯霞火烈鸟)
@@ -732,7 +733,8 @@ export function buildChapter2Landmarks(
     // Fluttering masthead desert pennant trailing cleanly aft (+Z!)
     box(sg, trimCol, 0.15, 14.9, 1.35, 0.08, 0.65, 3.0).rotation.y = 0.12
 
-    bake(sg)
+    const bakedSkiff = bake(sg)
+    bakedSkiff.castShadow = bakedSkiff.receiveShadow = true
     return { g: sg, phase: idx * 0.52 }
   })
   const skiffFwd = new T.Vector3()
@@ -841,7 +843,8 @@ export function buildChapter2Landmarks(
     box(blade, tile, 0, 3.15, 0.03, 0.7, 0.42, 0.09).rotation.y = 0.28
   }
   oval(wineryPump, brass, 0, 0, 0.16, 0.48, 0.48, 0.38, 8)
-  bake(wineryPump)
+  const bakedPump = bake(wineryPump)
+  bakedPump.castShadow = bakedPump.receiveShadow = true
 
   // Terrace overlook gazebo on lower east brow + wooden flower harvest carts along the estate
   const gazX = 1246,
@@ -1125,10 +1128,11 @@ export function buildChapter2Landmarks(
   oval(seaplane, brass, 0, 4.55, -2.3, 0.24, 0.24, 0.32, 8)
   oval(seaplane, tile, 0, 2.48, 4.6, 0.18, 1.7, 1.2, 10)
   box(seaplane, tile, 0, 2.55, 4.5, 3.8, 0.16, 0.98)
-  bake(seaplane)
+  const bakedSeaplane = bake(seaplane)
+  bakedSeaplane.castShadow = bakedSeaplane.receiveShadow = true
   const coveProp = group(seaplane, 0, 4.55, -2.35)
   box(coveProp, woodLight, 0, 0, 0, 0.15, 1.85, 0.06)
-  bake(coveProp)
+  bake(coveProp).castShadow = true
   add(
     'secretcove',
     '红岩秘密海湾',
@@ -1930,7 +1934,8 @@ export function buildChapter2Landmarks(
       box(mooredShip, iron, s * 10.8, -10.5, ez + 0.6, 0.24, 0.24, 2.8)
     }
   }
-  bake(mooredShip)
+  const bakedShip = bake(mooredShip)
+  bakedShip.castShadow = bakedShip.receiveShadow = true
   const airshipProps: T.Group[] = []
   for (const s of [-1, 1]) {
     for (const ez of [-9.5, 3.5]) {
@@ -1940,7 +1945,7 @@ export function buildChapter2Landmarks(
         bl.rotation.z = (b * PI) / 3
       }
       oval(pr, brass, 0, 0, -0.1, 0.42, 0.42, 0.32, 8)
-      bake(pr)
+      bake(pr).castShadow = true
       airshipProps.push(pr)
     }
   }
@@ -1978,7 +1983,8 @@ export function buildChapter2Landmarks(
       box(arm, tile, 11.7, 0, 0.46, 0.9, 8.2, 0.18).rotation.y = 0.28
     }
     oval(rotor, brass, 0, 0, 0, 1.5, 1.5, 1.5, 9)
-    bake(rotor)
+    const bakedRotor = bake(rotor)
+    bakedRotor.castShadow = bakedRotor.receiveShadow = true
     sailRotors.push(rotor)
   }
   const kites = Array.from({ length: 9 }, (_, i) => {
@@ -2104,7 +2110,8 @@ export function buildChapter2Landmarks(
       const a = (k * tau) / teeth
       box(g, hex, cos(a) * (r + 1.55), sin(a) * (r + 1.55), 0, 2.2, 1.45, 1.45).rotation.z = a
     }
-    bake(g)
+    const bakedGear = bake(g)
+    bakedGear.castShadow = bakedGear.receiveShadow = true
     return g
   }
   const gearMain = makeGear(18.5, 16, brass)
@@ -2125,7 +2132,8 @@ export function buildChapter2Landmarks(
     const g = group(root, x, y, z)
     box(g, stone, 0, 0, 0, s * 1.4, s * 2.2, s * 1.2)
     ring(g, brass, 0, 0, 0, s * 1.6, 0.22, 6, 14)
-    bake(g)
+    const bakedShard = bake(g)
+    bakedShard.castShadow = bakedShard.receiveShadow = true
     return { g, baseY: y, ph }
   })
   add(
@@ -2161,7 +2169,8 @@ export function buildChapter2Landmarks(
     oval(dragonHead, 0x1b1d24, s * 2.22, 0.78, -2.7, 0.19, 0.25, 0.25, 6)
     oval(dragonHead, dCrimson, s * 1.85, 1.25, 1.8, 1.35, 1.55, 2.1, 8)
   }
-  bake(dragonHead)
+  const bakedDragonHead = bake(dragonHead)
+  bakedDragonHead.castShadow = bakedDragonHead.receiveShadow = true
 
   const dragonSegs: T.Group[] = []
   const segCount = 10
@@ -2186,7 +2195,8 @@ export function buildChapter2Landmarks(
       oval(sg, dGold, 1.5, 0.3, 4.9, 1.3, 0.36, 4.2, 7)
       oval(sg, dGlow, 0, 0.48, 5.8, 1.45, 0.34, 3.9, 7)
     }
-    bake(sg)
+    const bakedSeg = bake(sg)
+    bakedSeg.castShadow = bakedSeg.receiveShadow = true
     dragonSegs.push(sg)
   }
   const dragonMoteCount = 16

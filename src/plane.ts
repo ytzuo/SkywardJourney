@@ -320,6 +320,8 @@ function bakeAircraft(g: T.Group, defaultFinish: AircraftFinish = 'lacquer') {
   const merged = mergeGeometries(parts)
   for (const p of parts) p.dispose()
   const result = new T.Mesh(merged, aircraftSurfaceMat)
+  result.castShadow = true
+  result.receiveShadow = true
   g.clear().add(result)
   return result
 }

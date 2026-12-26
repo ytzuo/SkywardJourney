@@ -51,8 +51,7 @@ if (!ctx) {
 const renderer = new T.WebGLRenderer({ canvas, context: ctx, antialias: true })
 renderer.shadowMap.enabled = true
 renderer.shadowMap.type = T.PCFShadowMap
-renderer.shadowMap.autoUpdate = false
-renderer.shadowMap.needsUpdate = true
+renderer.shadowMap.autoUpdate = true
 
 const cam = new T.PerspectiveCamera(54, 1, 0.18, 4800)
 const hangar: Record<AircraftId, AircraftCraft> = {
@@ -421,10 +420,7 @@ function draw() {
   const step = world.animate(time, cam, mode === 'home' ? undefined : flight.pos)
   const mist = mode === 'flight' ? world.cloudMist(cam.position) : 0
   el('cloudVeil').style.opacity = (mist * 0.68).toFixed(3)
-  if (step !== lastShadow) {
-    renderer.shadowMap.needsUpdate = true
-    lastShadow = step
-  }
+  lastShadow = step
   renderer.render(scene, cam)
   if (mode !== 'home') sound.locate(cam, world.flocks)
 }

@@ -50,7 +50,8 @@ export function buildRailway(root: T.Group, arch: T.MeshStandardMaterial, height
         }
       }
     }
-    bake(section, arch).castShadow = true
+    const bakedSec = bake(section, arch)
+    bakedSec.castShadow = bakedSec.receiveShadow = true
   }
   const yards = group(root)
   for (const sign of [-1, 1]) {
@@ -142,7 +143,8 @@ export function buildRailway(root: T.Group, arch: T.MeshStandardMaterial, height
     for (let i = 0; i < 6; i++) tube(stop, wood, -28 + s * 2.8, -5, -47 - i * 7, 0.37, 0.46, 8, 6)
     tube(stop, wood, -28 + s * 13, -5, -83, 0.4, 0.5, 8, 6)
   }
-  bake(yards, arch).castShadow = true
+  const bakedYards = bake(yards, arch)
+  bakedYards.castShadow = bakedYards.receiveShadow = true
 }
 
 // The cab at the opposite end controls the return leg. Longitudinal offsets
@@ -213,12 +215,14 @@ export function saltFreight(root: T.Group) {
       }
       for (let k=0; k<5; k++) box(car, steel, 0, 1.8+k*0.52, 5.83, 1.15, 0.1, 0.1)
     }
-    bake(car).castShadow = true
+    const bakedCar = bake(car)
+    bakedCar.castShadow = bakedCar.receiveShadow = true
     if (i > 0 && i < 5) {
       const load = group(car, 0, 2.04, 0)
       box(load, 0xfffaf2, 0, 1.1, 0, 3.35, 2.2, 10.8)
       for (const z of [-2.6, 2.6]) tube(load, cream, 0, 2.7, z, 0.5, 1.8, 1.1, 6).scale.z = 1.4
-      bake(load)
+      const bakedLoad = bake(load)
+      bakedLoad.castShadow = bakedLoad.receiveShadow = true
       loads.push(load)
     }
     return car

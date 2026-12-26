@@ -368,6 +368,7 @@ export function valley(scene: T.Scene) {
       if (!valleyRoads.near(x, z, 9)) pines.setMatrixAt(pines.count++, temp.matrix)
     }
     pines.castShadow = true
+    pines.receiveShadow = true
     scene.add(pines)
   }
   const oldSeed = state
@@ -392,6 +393,7 @@ export function valley(scene: T.Scene) {
       grove = new T.InstancedMesh(models[1].geometry, foliage, 850)
       grove.count = 0
       grove.castShadow = true
+      grove.receiveShadow = true
       stands.set(key, grove)
       scene.add(grove)
     }
@@ -411,7 +413,8 @@ export function valley(scene: T.Scene) {
         z = cz + cos(a) * r * 0.68
       addPalmTree(palms, x, ground(x, z) - 1, z, 0.72 + random() * 0.75, a + i * 0.9)
     }
-  bake(palms).castShadow = true
+  const bakedPalms = bake(palms)
+  bakedPalms.castShadow = bakedPalms.receiveShadow = true
   const snowPineGeo = snowPineModel().geometry
   const snowPines = new T.InstancedMesh(snowPineGeo, foliage, 1020)
   snowPines.count = 0
@@ -427,6 +430,7 @@ export function valley(scene: T.Scene) {
     snowPines.setMatrixAt(snowPines.count++, tree.matrix)
   }
   snowPines.castShadow = true
+  snowPines.receiveShadow = true
   scene.add(snowPines)
   const flocks = { gulls: [] as T.Vector3[], woodland: [new T.Vector3(119, surfaceHeight(119, 105) + 12, 105)] }
   const frontierAnchors = { tramway: new V(-18, 125, -939), dolphins: new V(-10, 4, 911) }

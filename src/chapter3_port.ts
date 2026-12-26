@@ -963,6 +963,7 @@ export function buildChapter3Port(
   }
   const bakedPalms = bake(palmRoot)
   bakedPalms.castShadow = true
+  bakedPalms.receiveShadow = true
 
   return {
     lighthouse,

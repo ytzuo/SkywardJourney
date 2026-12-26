@@ -120,7 +120,8 @@ export function locomotive(shell: Group) {
     disc(shell, gold, 2.05*s, 3.16, 4.49, 0.38, 0.1)
     for (let i=0; i<3; i++) box(shell, steel, x, 0.88+i*0.55, 6.02, 0.69, 0.13, 0.76)
   }
-  bake(shell).castShadow = true
+  const bakedShell = bake(shell)
+  bakedShell.castShadow = bakedShell.receiveShadow = true
   return drivers(shell)
 }
 
@@ -141,7 +142,8 @@ export function tender(car: Group) {
       disc(car, steel, s*1.77, 0.77, z, 0.42, 0.1)
     }
   }
-  bake(car).castShadow = true
+  const bakedTender = bake(car)
+  bakedTender.castShadow = bakedTender.receiveShadow = true
 }
 
 export function coach(car: Group, observation: boolean) {
@@ -186,5 +188,6 @@ export function coach(car: Group, observation: boolean) {
     box(car, gold, 0, 3.57, 7.95, 3.5, 0.14, 0.14)
     addPerson(car, 0, 2.2, 7, { coat: 0x244c6b, hat: 0xf4c862, scale: 1.35 })
   }
-  bake(car).castShadow = true
+  const bakedCoach = bake(car)
+  bakedCoach.castShadow = bakedCoach.receiveShadow = true
 }

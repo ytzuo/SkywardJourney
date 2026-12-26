@@ -485,6 +485,7 @@ export function createChapter2World(scene: T.Scene) {
     }
     mesh.count = list.length
     mesh.castShadow = true
+    mesh.receiveShadow = true
     scene.add(mesh)
   })
 
@@ -511,6 +512,7 @@ export function createChapter2World(scene: T.Scene) {
     cypressMesh.setMatrixAt(cypressMesh.count++, dummy.matrix)
   }
   cypressMesh.castShadow = true
+  cypressMesh.receiveShadow = true
   scene.add(cypressMesh)
 
   // 3. North Golden Dune Sea: 115 genuinely unique wind-carved red-sandstone hoodoos, spires & yardangs (1 baked draw call!)
@@ -911,6 +913,8 @@ export function createChapter2World(scene: T.Scene) {
     dummy.updateMatrix()
     crystalMesh.setMatrixAt(crystalMesh.count++, dummy.matrix)
   }
+  crystalMesh.castShadow = true
+  crystalMesh.receiveShadow = true
   scene.add(crystalMesh)
 
   // ==========================================================================
@@ -981,6 +985,7 @@ export function createChapter2World(scene: T.Scene) {
     highlandPineMesh.setMatrixAt(highlandPineMesh.count++, dummy.matrix)
   }
   highlandPineMesh.castShadow = true
+  highlandPineMesh.receiveShadow = true
   scene.add(highlandPineMesh)
 
   // 6b. Highland Heather, Golden Tussock Grass & Wildflower Scrub (2,400 lush ground tufts across West, Center & East!)
@@ -1040,6 +1045,7 @@ export function createChapter2World(scene: T.Scene) {
     oliveMesh.setMatrixAt(oliveMesh.count++, dummy.matrix)
   }
   oliveMesh.castShadow = true
+  oliveMesh.receiveShadow = true
   scene.add(oliveMesh)
 
   // 6d. Desert Sage Scrub & Sandstone Boulder Clusters (1,400 ground formations across North Golden Dune Sea!)

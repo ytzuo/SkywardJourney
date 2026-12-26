@@ -35,17 +35,21 @@ export function climate(scene: T.Scene, worldExtent = extent, allowAurora = true
   const options = { period: 0, forecast: 0 }
   const light = new T.DirectionalLight()
   light.castShadow = true
-  light.shadow.mapSize.set(2048, 2048)
+  const shadowSize = 2048
+  const shadowRange = 460
+  light.shadow.mapSize.set(shadowSize, shadowSize)
   Object.assign(light.shadow.camera, {
-    left: -worldExtent,
-    right: worldExtent,
-    top: worldExtent,
-    bottom: -worldExtent,
-    far: Math.max(4500, worldExtent * 2.4),
+    left: -shadowRange,
+    right: shadowRange,
+    top: shadowRange,
+    bottom: -shadowRange,
+    near: 50,
+    far: 2600,
   })
   light.shadow.camera.updateProjectionMatrix()
-  light.shadow.bias = -0.00035
-  light.shadow.normalBias = 0.74
+  light.shadow.bias = -0.0002
+  light.shadow.normalBias = 0.18
+  light.shadow.radius = 2.0
   const hemi = new T.HemisphereLight()
   const fog = new T.FogExp2(0xffebd0)
   scene.fog = fog
@@ -97,7 +101,7 @@ export function climate(scene: T.Scene, worldExtent = extent, allowAurora = true
     }`,
     }),
   )
-  scene.add(light, hemi, sky)
+  scene.add(light, light.target, hemi, sky)
   const cloudMaterial = matte.clone()
   const foliage = matte.clone()
   foliage.onBeforeCompile = (shader) => {
@@ -147,7 +151,13 @@ export function climate(scene: T.Scene, worldExtent = extent, allowAurora = true
   const tint = new T.Color(),
     mistTint = new T.Color(0xc1d1df)
   const moonDirection = new T.Vector3(0.39, 0.29, -1).normalize()
-  let shadowStep = -1
+  const lightDir = new T.Vector3()
+  const lightX = new T.Vector3()
+  const lightY = new T.Vector3()
+  const worldUp = new T.Vector3(0, 1, 0)
+  const camFwd = new T.Vector3()
+  const focus = new T.Vector3()
+  const texelWorld = (shadowRange * 2) / shadowSize
   function update(t: number, camera: T.Camera) {
     const {
       phase,
@@ -168,21 +178,45 @@ export function climate(scene: T.Scene, worldExtent = extent, allowAurora = true
     const moon = smoothstep(-sin(phase), 0.015, 0.19)
     sun.lerp(moonDirection, moon).normalize()
     const step = moon === 1 ? -2 : Math.floor(hour * 60)
-    if (shadowStep !== step) {
-      light.position.copy(sun)
-      light.position.y = max(0.32, light.position.y)
-      light.position.normalize().multiplyScalar(Math.max(2250, worldExtent * 1.16))
-      shadowStep = step
-      light.shadow.needsUpdate = true
-    }
-    light.intensity = (0.38 + d * 2.47) * (1 - 0.85 * c)
+
+    // Follow camera with a focused shadow frustum snapped to light-space texels
+    // so mid/small buildings cast crisp, swim-free shadows across the whole map.
+    lightDir.copy(sun)
+    lightDir.y = max(0.32, lightDir.y)
+    lightDir.normalize()
+    camera.updateMatrixWorld()
+    camera.getWorldDirection(camFwd)
+    camFwd.y = 0
+    if (camFwd.lengthSq() > 1e-4) camFwd.normalize()
+    else camFwd.set(0, 0, -1)
+    focus.set(
+      camera.position.x + camFwd.x * 180,
+      T.MathUtils.clamp(camera.position.y * 0.35, 0, 140),
+      camera.position.z + camFwd.z * 180,
+    )
+    if (Math.abs(lightDir.y) > 0.999) lightX.set(1, 0, 0)
+    else lightX.crossVectors(worldUp, lightDir).normalize()
+    lightY.crossVectors(lightDir, lightX).normalize()
+    const sx = Math.floor(focus.dot(lightX) / texelWorld) * texelWorld
+    const sy = Math.floor(focus.dot(lightY) / texelWorld) * texelWorld
+    const sz = focus.dot(lightDir)
+    light.target.position
+      .set(0, 0, 0)
+      .addScaledVector(lightX, sx)
+      .addScaledVector(lightY, sy)
+      .addScaledVector(lightDir, sz)
+    light.position.copy(light.target.position).addScaledVector(lightDir, 1100)
+    light.target.updateMatrixWorld()
+    light.updateMatrixWorld()
+
+    light.intensity = (0.42 + d * 2.78) * (1 - 0.68 * c)
     light.color.setHex(0x9fc4ff).lerp(tint.setHex(0xfff5db), d).lerp(tint.setHex(0xffad68), s)
-    hemi.intensity = 0.56 + d * 1.19
+    hemi.intensity = 0.44 + d * 0.78 + c * 0.2 * d
     hemi.color
       .setHex(0x799ee6)
       .lerp(tint.setHex(0xfff8f1), d)
       .lerp(tint.setHex(0xffbac5), s * 0.48)
-    hemi.groundColor.setHex(0x49538a).lerp(tint.setHex(0xc7bbce), d)
+    hemi.groundColor.setHex(0x3c4678).lerp(tint.setHex(0xa39aad), d)
     fog.color.setHex(0x284178).lerp(tint.setHex(0xffebd0), d).lerp(tint.setHex(0xff9766), s)
     fog.color.lerp(tint.setHex(0x354565).lerp(mistTint, d), Math.min(1, c * 0.85 + mist))
     const baseFog = worldExtent > extent ? 0.00068 : 0.00088

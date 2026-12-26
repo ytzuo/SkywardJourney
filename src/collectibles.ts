@@ -115,7 +115,8 @@ export function createManta(scene: T.Scene) {
   dFin.closePath()
   const df = extrude(body, deep, dFin, 0.32, 0.08, 0, 1.05, 8.4)
   df.rotation.y = -PI / 2
-  bake(body)
+  const bakedManta = bake(body)
+  bakedManta.castShadow = bakedManta.receiveShadow = true
 
   // Two-stage articulated undulating wings (inner + outer per side)
   const innerWings: T.Group[] = []
@@ -141,7 +142,8 @@ export function createManta(scene: T.Scene) {
     oval(inner, aqua, s * 4.8, 0.56, -2.1, 1.85, 0.18, 0.95, 7).rotation.y = -s * 0.35
     oval(inner, glow, s * 7.8, 0.52, -0.6, 1.35, 0.16, 0.72, 6).rotation.y = -s * 0.32
     oval(inner, glow, s * 5.6, 0.52, 2.1, 0.95, 0.15, 0.65, 6)
-    bake(inner)
+    const bakedInner = bake(inner)
+    bakedInner.castShadow = bakedInner.receiveShadow = true
 
     // Outer swept wingtip mounted at outer edge of inner wing
     const outer = group(inner, s * 10.9, 0.04, 1.2)
@@ -160,7 +162,8 @@ export function createManta(scene: T.Scene) {
     taperRod(outer, glow, 0.22, 0.1, [s * 0.1, 0.28, -2.55], [s * 12.1, 0.18, 3.45], 6)
     oval(outer, aqua, s * 5.4, 0.3, 1.1, 3.2, 0.14, 1.25, 7).rotation.y = -s * 0.38
     oval(outer, glow, s * 8.6, 0.26, 2.7, 2.0, 0.12, 0.72, 6).rotation.y = -s * 0.42
-    bake(outer)
+    const bakedOuter = bake(outer)
+    bakedOuter.castShadow = bakedOuter.receiveShadow = true
 
     innerWings.push(inner)
     outerWings.push(outer)
@@ -190,7 +193,7 @@ export function createManta(scene: T.Scene) {
         rf.rotation.x = PI / 2
       }
     }
-    bake(seg)
+    bake(seg).castShadow = true
     tailSegs.push(seg)
     tailParent = seg
   }
@@ -709,7 +712,7 @@ export function createZeppelin(scene: T.Scene, arch: T.MeshStandardMaterial, wav
       oval(blade, wood, 0, 2.05, 0, 0.34, 2.05, 0.12, 8)
       oval(blade, ivory, 0, 3.85, 0, 0.24, 0.35, 0.1, 6)
     }
-    bake(p)
+    bake(p).castShadow = true
     const blur = new T.Mesh(
       new T.CircleGeometry(4.15, 28),
       new T.MeshBasicMaterial({
@@ -999,7 +1002,8 @@ export function createStag(scene: T.Scene, x: number, y: number, z: number, scal
     taperRod(body, coatDark, 0.17, 0.11, [-1.62, 1.18, k * 0.53], [-1.42, 0.18, k * 0.55], 7)
     tube(body, hoof, -1.4, 0.08, k * 0.55, 0.12, 0.16, 0.24, 6)
   }
-  bake(body)
+  const bakedStag = bake(body)
+  bakedStag.castShadow = bakedStag.receiveShadow = true
 
   // Head & neck group pivoted at (1.15, 2.45, 0)
   const head = group(g)
@@ -1050,7 +1054,9 @@ export function createStag(scene: T.Scene, x: number, y: number, z: number, scal
       taperRod(head, goldTip, 0.055, 0.025, p1, [1.32, 6.38, k * 0.95], 5)
     }
   }
-  bake(head).geometry.translate(-1.15, -2.45, 0)
+  const bakedHead = bake(head)
+  bakedHead.castShadow = bakedHead.receiveShadow = true
+  bakedHead.geometry.translate(-1.15, -2.45, 0)
   head.position.set(1.15, 2.45, 0)
   return head
 }
@@ -1085,7 +1091,7 @@ export function createGull(scene: T.Scene) {
   tail.closePath()
   const tf = extrude(body, white, tail, 0.06, 0.015, 0, 0.02, 0.82)
   tf.rotation.x = PI / 2
-  bake(body)
+  bake(body).castShadow = true
 
   // Cranked gull wings (silver inner mantle, crisp white trailing trim, dark slate primary tips)
   const wings = [-1, 1].map((k) => {
@@ -1111,7 +1117,7 @@ export function createGull(scene: T.Scene) {
     const ow = extrude(pivot, slate, outer, 0.07, 0.015, k * 1.44, 0.08, 0.02)
     ow.rotation.x = PI / 2
     ow.rotation.z = -k * 0.14
-    bake(pivot)
+    bake(pivot).castShadow = true
     return pivot
   })
   g.scale.setScalar(1.2)
@@ -1155,7 +1161,7 @@ export function createEagle(scene: T.Scene) {
   const tf = extrude(body, darkWing, tail, 0.08, 0.02, 0, 0.02, 0.98)
   tf.rotation.x = PI / 2
   box(body, tailBand, 0, 0.05, 1.72, 0.92, 0.085, 0.22)
-  bake(body)
+  bake(body).castShadow = true
 
   // Broad cambered soaring wings with golden carpal patch & 5 splayed primary feathers!
   const wings = [-1, 1].map((k) => {
@@ -1189,7 +1195,7 @@ export function createEagle(scene: T.Scene) {
       feather.rotation.y = -k * angle
       feather.rotation.z = k * (0.14 - f * 0.03)
     }
-    bake(pivot)
+    bake(pivot).castShadow = true
     return pivot
   })
   g.scale.setScalar(2.6)

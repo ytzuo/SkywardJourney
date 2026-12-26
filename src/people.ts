@@ -163,13 +163,14 @@ export function addWaver(
     box(body, 0x875632, 0, hipY + 0.58, -0.44, 0.56, 0.72, 0.32)
     box(body, 0xe8cf99, 0, hipY + 0.96, -0.44, 0.52, 0.22, 0.26)
   }
-  bake(body)
+  const bakedBody = bake(body)
+  bakedBody.castShadow = bakedBody.receiveShadow = true
 
   // Pivoted waving right arm mounted at right shoulder
   const arm = group(p, 0.36, hipY + 0.9, 0)
   taperRod(arm, coat, 0.13, 0.1, [0, 0, 0], [0.46, 0.68, 0.14], 6)
   oval(arm, skin, 0.5, 0.76, 0.16, 0.11, 0.11, 0.11, 6)
-  bake(arm)
+  bake(arm).castShadow = true
 
   registry.push({ root: p, arm, baseYaw: yaw, worldPos: new T.Vector3(), trackYaw })
   return p
@@ -215,7 +216,12 @@ export function createWalker(
   for (const s of [-1, 1]) {
     taperRod(body, coat, 0.12, 0.09, [0, 1.66, s * 0.38], [0.12 * s, 1.14, s * 0.48], 5)
   }
-  bake(body)
-  const feet = [-1, 1].map((side) => box(person, 0x493324, 0, 0.42, 0.19 * side, 0.25, 0.86, 0.24))
+  const bakedBody = bake(body)
+  bakedBody.castShadow = bakedBody.receiveShadow = true
+  const feet = [-1, 1].map((side) => {
+    const f = box(person, 0x493324, 0, 0.42, 0.19 * side, 0.25, 0.86, 0.24)
+    f.castShadow = true
+    return f
+  })
   return { person, feet }
 }

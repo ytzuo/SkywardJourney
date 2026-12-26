@@ -153,7 +153,8 @@ function tramway(
       scale: 1.85,
       yaw: 0.1,
     })
-    bake(shell)
+    const bakedShell = bake(shell)
+    bakedShell.castShadow = bakedShell.receiveShadow = true
     // Translucent panoramic glass wrap around the open window band
     const glass = new T.Mesh(new T.BoxGeometry(12.05, 4.65, 8.6), gondolaGlass)
     glass.position.set(0, -8.15, 0)
@@ -271,12 +272,12 @@ function flock(
     const body = group(parent)
     oval(body, shade, 0, 0, 0, 0.5, 0.47, 1.92, 6)
     oval(body, 0xf8ad3a, 0, 0.1, -1.84, 0.27, 0.21, 0.55, 5)
-    bake(body)
+    bake(body).castShadow = true
     const wings = [-1, 1].map((s) => {
       const wing = group(body)
       oval(wing, shade, s * 2.35, 0.1, 0, 2.61, 0.17, 0.82, 6)
       oval(wing, iron, s * 5, -0.12, 0.54, 1.5, 0.14, 0.58, 5).rotation.y = -s * 0.32
-      bake(wing)
+      bake(wing).castShadow = true
       return wing
     })
     body.scale.setScalar(0.75 + 0.21 * (i % 3))
@@ -324,7 +325,7 @@ function pod(parent: T.Group, x: number, z: number, anchor?: T.Vector3) {
       oval(g, 0x396e8a, side * 1.2, -0.25, -0.35, 1.52, 0.2, 0.71, 6).rotation.z = -side * 0.4
     }
     for (const side of [-1, 1]) oval(g, iron, side * 0.88, 0.28, -2.8, 0.14, 0.14, 0.14, 6)
-    bake(g)
+    bake(g).castShadow = true
     g.name = 'dolphin'
     return g
   })
@@ -453,7 +454,8 @@ function sailboat(parent: T.Group, x: number, z: number, r: number, color: numbe
     yaw: Math.PI / 2,
   })
   boat.name = 'outrigger'
-  bake(boat)
+  const bakedBoat = bake(boat)
+  bakedBoat.castShadow = bakedBoat.receiveShadow = true
   return (t: number) => {
     const a = t * 0.17 + x
     boat.position.set(x + r * cos(a), 0.12 * sin(t * 1.8), z - r * sin(a))

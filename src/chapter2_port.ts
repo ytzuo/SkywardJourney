@@ -454,7 +454,8 @@ function ship(root: Parent, x: number, z: number, color: number, size: number) {
       rod(boat, wood, 0.6, [9, 10, 0], [20, 22, s * 11])
       rod(boat, iron, 0.3, [9, 33, 0], [20, 22, s * 11])
     }
-    bake(boat).castShadow = true
+    const bakedBoat = bake(boat)
+    bakedBoat.castShadow = bakedBoat.receiveShadow = true
     boat.scale.setScalar(size)
     return boat
   }
@@ -477,7 +478,8 @@ function ship(root: Parent, x: number, z: number, color: number, size: number) {
   tube(boat, gold, 32, 13, 0, 0.26, 0.52, 16, 7)
   rod(boat, iron, 0.12, [32, 20, 0], [6, 7.5, 0])
   box(boat, tile, 29, 20, 0, 6, 2.8, 0.25)
-  bake(boat).castShadow = true
+  const bakedShip = bake(boat)
+  bakedShip.castShadow = bakedShip.receiveShadow = true
   boat.scale.setScalar(size)
   return boat
 }
@@ -497,9 +499,11 @@ function crane(root: Parent, x: number) {
   }
   for (let k = 0; k < 7; k++) box(g, gold, 0, 10 + k * 2.55, 3 + k * 3, 2.8, 0.36, 0.42)
   box(g, gold, 0, 26, 22, 2.8, 0.6, 0.6)
-  bake(g).castShadow = true
+  const bakedCrane = bake(g)
+  bakedCrane.castShadow = bakedCrane.receiveShadow = true
   const cable = tube(g, iron, 0, 0, 22, 0.13, 0.13, 1, 5)
   const grab = box(g, wood, 0, 0, 22, 3.1, 2.4, 3.1)
+  grab.castShadow = grab.receiveShadow = true
   return (turn: number, lift: number) => {
     g.rotation.y = turn
     const y = 4.1 + lift * 13 + 2.7 * Math.max(0, -Math.cos(turn))
@@ -813,7 +817,8 @@ function buildVehicleGeometry(g: T.Group, kind: VehicleKind, bodyCol: number) {
 function makeMovingVehicle(root: Parent, kind: VehicleKind, bodyCol: number) {
   const g = group(root)
   buildVehicleGeometry(g, kind, bodyCol)
-  bake(g).castShadow = true
+  const bakedCar = bake(g)
+  bakedCar.castShadow = bakedCar.receiveShadow = true
   return g
 }
 
@@ -1215,7 +1220,8 @@ export function buildPort(root: T.Group, arch: T.MeshStandardMaterial, height?: 
     tube(p, s > 0 ? teal : tile, x, 0.8, z, 0.6, 1.85, 2.5, 7)
     finish(tube(p, 0xffd472, x, 2.4, z, 0.5, 0.6, 1, 6), 'lit')
   }
-  bake(p, arch).castShadow = true
+  const bakedPort = bake(p, arch)
+  bakedPort.castShadow = bakedPort.receiveShadow = true
 
   // ============================================================================
   // LIVELY ANIMATED TOWN TRAFFIC (16 vintage cars, cargo trucks, omnibuses & postal vans!)
