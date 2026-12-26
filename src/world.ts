@@ -1,3 +1,4 @@
+import { valleyRoads } from './roads'
 import { createWater } from './water'
 import { outposts } from './outposts'
 import { climate } from './climate'
@@ -20,6 +21,7 @@ import { addPerson, addWaver, animateWavers, createWalker, type Waver } from './
 import { createThermals } from './effects'
 import { createPhenomena } from './phenomena'
 import { createSkyRealm } from './skyrealm'
+import { addTerrainTrail } from './trails'
 
 export type Subject = {
   id: string
@@ -36,7 +38,7 @@ export function ground(x: number, z: number) {
   const river = abs(x - 48 * sin(z * 0.012)) - 106 - 24 * cos(z * 0.023)
   const rise = max(river, abs(z) - 685)
   const hills = 26 + 13 * sin(x * 0.032 + z * 0.023) + 9 * cos(z * 0.049) + 13 * sin(x * 0.012 - z * 0.025)
-  return outerHeight(
+  const natural = outerHeight(
     x,
     z,
     -6 +
@@ -49,6 +51,7 @@ export function ground(x: number, z: number) {
       17 * bump(x + 155, z - 100, 58) +
       14 * bump(x - 75, z - 402, 45),
   )
+  return valleyRoads.grade(x, z, natural)
 }
 
 // Barycentric height on the rendered grid, including steep canyon walls.
@@ -362,7 +365,7 @@ export function valley(scene: T.Scene) {
       temp.rotation.y = random() * tau
       temp.scale.setScalar(0.72 + random() * 2.24)
       temp.updateMatrix()
-      pines.setMatrixAt(pines.count++, temp.matrix)
+      if (!valleyRoads.near(x, z, 9)) pines.setMatrixAt(pines.count++, temp.matrix)
     }
     pines.castShadow = true
     scene.add(pines)
@@ -681,6 +684,54 @@ export function valley(scene: T.Scene) {
   )
   beam.position.set(-70, towerY + 35, -285)
   scene.add(smoke, beam)
+  // Countryside dirt roads connecting Chapter 1's valley landmarks & lakeside villages (zero PRNG effect!)
+  addTerrainTrail(
+    fixed,
+    surfaceHeight,
+    [
+      [62, 105],
+      [112, 108],
+      [158, 118],
+      [204, 152],
+      [182, 212],
+      [126, 244],
+    ],
+    { width: 5.4, style: 'country', propEvery: 6 },
+  )
+  addTerrainTrail(
+    fixed,
+    surfaceHeight,
+    [
+      [188, 92],
+      [165, 30],
+      [126, -42],
+      [58, -90],
+    ],
+    { width: 5.4, style: 'country', propEvery: 6 },
+  )
+  addTerrainTrail(
+    fixed,
+    surfaceHeight,
+    [
+      [-196, 175],
+      [-192, 92],
+      [-168, 12],
+      [-132, -55],
+      [-94, -90],
+    ],
+    { width: 5.4, style: 'country', propEvery: 6 },
+  )
+  addTerrainTrail(
+    fixed,
+    surfaceHeight,
+    [
+      [-68, -285],
+      [-40, -285],
+    ],
+    { width: 4.4, style: 'country', props: false },
+  )
+  for (const road of valleyRoads.roads) addTerrainTrail(fixed, surfaceHeight, road)
+
   const scenery = bake(fixed, arch)
   scenery.castShadow = scenery.receiveShadow = true
 
