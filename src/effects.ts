@@ -165,6 +165,7 @@ export function createFlightTrails(scene: T.Scene) {
     groundH: number,
     smokeOn: boolean,
     active: boolean,
+    onWater = false,
   ) {
     if (!active) {
       for (const r of ribbons) r.mesh.visible = false
@@ -235,31 +236,50 @@ export function createFlightTrails(scene: T.Scene) {
       r.geo.attributes.position.needsUpdate = true
     })
 
-    // Fine delicate water-skimming spray droplets when flying low over open lake/sea
+    // Fine delicate water-skimming spray droplets when flying low over open lake/sea or taxiing on water
     sprayMesh.visible = true
-    const skimming = groundH < -0.2 && plane.position.y < 17.5
+    const skimming = onWater || (groundH < -0.2 && plane.position.y < 17.5)
     if (skimming) {
       sprayTimer += dt
-      if (sprayTimer >= 0.018) {
+      const cadence = onWater ? 0.01 : 0.018
+      if (sprayTimer >= cadence) {
         sprayTimer = 0
-        for (let burst = 0; burst < 2; burst++) {
-          const side = (sprayCursor + burst) % 2 ? 1 : -1
+        const burstCount = onWater ? 3 : 2
+        const speedBoost = onWater ? T.MathUtils.clamp(speed / 14, 0.35, 1.55) : 1
+        for (let burst = 0; burst < burstCount; burst++) {
           const sp = sprayData[sprayCursor]
           sprayCursor = (sprayCursor + 1) % sprayCount
           const jitter = ((sprayCursor * 17) % 11) / 11 - 0.5
-          sp.pos.set(
-            plane.position.x + rightAxis.x * (side * 1.55 + jitter * 1.4),
-            0.22,
-            plane.position.z + rightAxis.z * (side * 1.55 + jitter * 1.4),
-          )
-          sp.vel.set(
-            rightAxis.x * (side * (2.8 + abs(jitter) * 4.5)),
-            2.4 + (17.5 - plane.position.y) * 0.2 + abs(jitter) * 2.4,
-            rightAxis.z * (side * (2.8 + abs(jitter) * 4.5)),
-          )
+          if (onWater && burst === 2) {
+            // Aft step hull wake plume directly behind the boat keel
+            sp.pos.set(
+              plane.position.x + jitter * 0.9,
+              0.24,
+              plane.position.z + jitter * 0.9,
+            )
+            sp.vel.set(
+              rightAxis.x * jitter * 3.6 * speedBoost,
+              (1.6 + abs(jitter) * 1.8) * speedBoost,
+              rightAxis.z * jitter * 3.6 * speedBoost,
+            )
+            sp.maxAge = 0.65 + ((sprayCursor * 7) % 5) * 0.09
+            sp.size = 0.65 + ((sprayCursor * 13) % 7) * 0.16
+          } else {
+            const side = burst % 2 ? 1 : -1
+            sp.pos.set(
+              plane.position.x + rightAxis.x * (side * (onWater ? 0.95 : 1.55) + jitter * 1.0),
+              0.22,
+              plane.position.z + rightAxis.z * (side * (onWater ? 0.95 : 1.55) + jitter * 1.0),
+            )
+            sp.vel.set(
+              rightAxis.x * (side * ((onWater ? 3.8 : 2.8) + abs(jitter) * 4.5) * speedBoost),
+              (onWater ? 2.1 : 2.4 + (17.5 - plane.position.y) * 0.2) * speedBoost + abs(jitter) * 2.2,
+              rightAxis.z * (side * ((onWater ? 3.8 : 2.8) + abs(jitter) * 4.5) * speedBoost),
+            )
+            sp.maxAge = (onWater ? 0.58 : 0.45) + ((sprayCursor * 7) % 5) * 0.08
+            sp.size = (onWater ? 0.55 : 0.45) + ((sprayCursor * 13) % 7) * 0.14
+          }
           sp.age = 0
-          sp.maxAge = 0.45 + ((sprayCursor * 7) % 5) * 0.08
-          sp.size = 0.45 + ((sprayCursor * 13) % 7) * 0.14
         }
       }
     }

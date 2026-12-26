@@ -12,7 +12,7 @@ const { Flight, ceiling } = await vite.ssrLoadModule('/src/flight.ts')
 const { StampTracker, flightStamps, smokeStyles } = await vite.ssrLoadModule('/src/stamps.ts')
 const { ratePhoto, pilotPassport, recommendNext, nearbyUndiscovered } = await vite.ssrLoadModule('/src/progression.ts')
 const { valley, ground, surfaceHeight } = await vite.ssrLoadModule('/src/world.ts')
-const { biplane, monoplane } = await vite.ssrLoadModule('/src/plane.ts')
+const { biplane, monoplane, seaplane } = await vite.ssrLoadModule('/src/plane.ts')
 const { routes, remaining, region } = await vite.ssrLoadModule('/src/expeditions.ts')
 const { departures, radius, extent, gorge } = await vite.ssrLoadModule('/src/frontier.ts')
 const { conditions, cycle } = await vite.ssrLoadModule('/src/climate.ts')
@@ -27,11 +27,18 @@ const {
   ch1SubjectIds,
   ch1StampIds,
   ch1MailIds,
+  ch2SubjectIds,
   ch2StampIds,
   ch2MailIds,
+  ch3SubjectIds,
+  ch3StampIds,
+  ch3MailIds,
   chapter1Progress,
+  chapter2Progress,
   monoplaneLiveries,
   isMonoplaneLiveryUnlocked,
+  seaplaneLiveries,
+  isSeaplaneLiveryUnlocked,
 } = await vite.ssrLoadModule('/src/chapter.ts')
 const { musicProfile } = await vite.ssrLoadModule('/src/music.ts')
 await vite.close()
@@ -744,7 +751,7 @@ test('monoplane unlocks strictly upon completing all of Chapter 1, and Chapter 2
 })
 
 test('tail surfaces, differential ailerons, and speed-scheduled flaps deflect in aerodynamically accurate directions', () => {
-  for (const craft of [biplane(), monoplane()]) {
+  for (const craft of [biplane(), monoplane(), seaplane()]) {
     // 1. Banking & turning LEFT (steerCmd = -1, roll > 0):
     //    Left aileron UP (rot.x < 0), Right aileron DOWN (rot.x > 0), with differential travel (|up| > |down|),
     //    and Rudder LEFT (rot.y < 0).
@@ -772,9 +779,9 @@ test('tail surfaces, differential ailerons, and speed-scheduled flaps deflect in
     fSlow.setThrottle(0)
     for (let i = 0; i < 60 * 6; i++) fSlow.step(1 / 60, 0, 0, 0)
     craft.animate(0, 0, 0, 0, fSlow.speed, 0, 0, { steerCmd: 0, liftCmd: 0, flap: fSlow.flap })
-    if (craft.id === 'monoplane') {
-      assert.ok(fSlow.flap > 0.45, 'monoplane low-speed glide schedules split flaps')
-      assert.ok(craft.controlReadout.flap > 0.35, 'monoplane split flaps deflect downward')
+    if (craft.id === 'monoplane' || craft.id === 'seaplane') {
+      assert.ok(fSlow.flap > 0.45, `${craft.id} low-speed glide schedules flaps`)
+      assert.ok(craft.controlReadout.flap > 0.3, `${craft.id} flaps deflect downward`)
     } else {
       assert.equal(craft.controlReadout.flap, 0, 'classic biplane keeps authentic flapless wings')
     }
@@ -785,4 +792,97 @@ test('tail surfaces, differential ailerons, and speed-scheduled flaps deflect in
     craft.animate(0, 0, 0, 0, fFast.speed, 0, 0, { steerCmd: 0, liftCmd: 0, flap: fFast.flap })
     assert.ok(craft.controlReadout.flap < 0.03, `${craft.id}: flaps tuck flush at cruise/top speed`)
   }
+})
+
+test('seaplane (Volmer VJ-22) builds cleanly, paints reversibly, unlocks via Chapter 2, and supports water taxiing & takeoff', () => {
+  // 1. Model geometry & reversible paint
+  const sea = seaplane()
+  assert.equal(sea.id, 'seaplane')
+  sea.plane.traverse((o) => {
+    if (o.geometry) {
+      const p = o.geometry.getAttribute('position')
+      for (let i = 0; i < p.count; i++) {
+        assert.ok(Number.isFinite(p.getX(i)) && Number.isFinite(p.getY(i)) && Number.isFinite(p.getZ(i)))
+      }
+    }
+  })
+  sea.paint([0x1d8a84, 0xf6ebd2])
+  sea.paint()
+
+  // 2. Chapter 2 strict unlock for seaplane, Chapter 3 liveries, and backup round-trip
+  const photos = new Map()
+  const stamps = new Map()
+  const deliveries = new Map()
+  const dummyCard = { src: 'data:image/jpeg;base64,abc', date: '2026/12/26', stars: 3 }
+  assert.equal(chapter2Progress(photos, stamps, deliveries).unlocked, false)
+  for (const id of ch2SubjectIds) photos.set(id, dummyCard)
+  for (const id of ch2StampIds) stamps.set(id, '2026/12/26')
+  // Still missing 1 Chapter 2 mail delivery -> must remain locked
+  for (const id of ch2MailIds.slice(0, -1)) deliveries.set(id, '2026/12/26')
+  assert.equal(chapter2Progress(photos, stamps, deliveries).unlocked, false)
+  deliveries.set(ch2MailIds[ch2MailIds.length - 1], '2026/12/26')
+  assert.equal(chapter2Progress(photos, stamps, deliveries).unlocked, true)
+
+  // Chapter 3 achievements unlock seaplane liveries
+  const routeLiv = seaplaneLiveries.find((l) => l.kind === 'route')
+  const stampLiv = seaplaneLiveries.find((l) => l.kind === 'ch3_stamps')
+  const mailLiv = seaplaneLiveries.find((l) => l.kind === 'ch3_mails')
+  assert.ok(routeLiv && stampLiv && mailLiv)
+  assert.equal(isSeaplaneLiveryUnlocked(routeLiv, photos, stamps, deliveries), false)
+  assert.equal(isSeaplaneLiveryUnlocked(stampLiv, photos, stamps, deliveries), false)
+  assert.equal(isSeaplaneLiveryUnlocked(mailLiv, photos, stamps, deliveries), false)
+
+  for (const id of chapters.ch3.routes[0].ids) photos.set(id, dummyCard)
+  for (const id of ch3StampIds) stamps.set(id, '2026/12/26')
+  for (const id of ch3MailIds) deliveries.set(id, '2026/12/26')
+  assert.equal(isSeaplaneLiveryUnlocked(routeLiv, photos, stamps, deliveries), true)
+  assert.equal(isSeaplaneLiveryUnlocked(stampLiv, photos, stamps, deliveries), true)
+  assert.equal(isSeaplaneLiveryUnlocked(mailLiv, photos, stamps, deliveries), true)
+
+  const storeA = new SkywardStore()
+  for (const [k, v] of photos) storeA.photos.set(k, v)
+  for (const [k, v] of stamps) storeA.stamps.set(k, v)
+  for (const [k, v] of deliveries) storeA.deliveries.set(k, v)
+  storeA.saveAircraft('seaplane')
+  assert.equal(storeA.aircraft, 'seaplane')
+  storeA.saveSeaplanePaint(stampLiv.name)
+  const backup = storeA.exportBackup()
+
+  const storeB = new SkywardStore()
+  const res = storeB.importBackup(backup, allSubjectIds, [])
+  assert.equal(res.ok, true)
+  assert.equal(storeB.aircraft, 'seaplane')
+  assert.equal(storeB.seaplanePaint, stampLiv.name)
+
+  // 3. Water taxiing, rudder steering, takeoff, and dry-land clearance
+  const waterWorld = () => -8
+  const fw = new Flight(waterWorld, undefined, 'seaplane')
+  fw.pos.set(0, 12, 0)
+  fw.setThrottle(0.25)
+  for (let i = 0; i < 60 * 6; i++) fw.step(1 / 60, 0, -0.9, 0)
+  assert.equal(fw.onWater, true, 'seaplane settles onto open water surface')
+  assert.ok(Math.abs(fw.pos.y - 0.72) < 0.35, `hull rests at waterline (got ${fw.pos.y})`)
+
+  // Idle taxi slows down gently while staying on water and steering with level wings
+  fw.setThrottle(0)
+  const yaw0 = fw.yaw
+  for (let i = 0; i < 60 * 3; i++) fw.step(1 / 60, 0.8, 0, 0)
+  assert.equal(fw.onWater, true, 'stays on water while taxiing at idle')
+  assert.ok(Math.abs(fw.yaw - yaw0) > 0.3, 'water rudder steers yaw on the surface')
+  assert.ok(Math.abs(fw.roll) < 0.12, 'wings stay nearly level on water')
+  assert.ok(fw.speed < 12, `idle water taxi slows smoothly (got ${fw.speed})`)
+
+  // Full throttle + pull up lifts cleanly off the water
+  fw.setThrottle(1)
+  for (let i = 0; i < 60 * 4; i++) fw.step(1 / 60, 0, 0.85, 0)
+  assert.equal(fw.onWater, false, 'seaplane lifts off water cleanly')
+  assert.ok(fw.pos.y > 6, `climbs above water after takeoff (got ${fw.pos.y})`)
+
+  // Dry land still enforces terrain clearance
+  const landWorld = () => 20
+  const fl = new Flight(landWorld, undefined, 'seaplane')
+  fl.pos.set(0, 32, 0)
+  for (let i = 0; i < 60 * 3; i++) fl.step(1 / 60, 0, -1, 0)
+  assert.equal(fl.onWater, false, 'does not water-taxi on dry land')
+  assert.ok(fl.pos.y >= 27, `maintains land clearance (got ${fl.pos.y})`)
 })

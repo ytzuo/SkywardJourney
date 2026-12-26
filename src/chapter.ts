@@ -685,7 +685,7 @@ export const chapters: Record<ChapterId, ChapterSpec> = {
 }
 
 export const chapterList: ChapterSpec[] = [chapters.ch1, chapters.ch2, chapters.ch3]
-export const biplaneRoutes: RouteDef[] = [...chapters.ch1.routes, ...chapters.ch3.routes]
+export const biplaneRoutes: RouteDef[] = [...chapters.ch1.routes]
 export const allRoutes: RouteDef[] = [...chapters.ch1.routes, ...chapters.ch2.routes, ...chapters.ch3.routes]
 export const allMailMissions: AirMailMission[] = [...chapters.ch1.mails, ...chapters.ch2.mails, ...chapters.ch3.mails]
 export const allStamps: StampDef[] = [...chapters.ch1.stamps, ...chapters.ch2.stamps, ...chapters.ch3.stamps]
@@ -694,8 +694,12 @@ export const allSubjectIds: string[] = allRoutes.flatMap((r) => r.ids)
 export const ch1SubjectIds: string[] = chapters.ch1.routes.flatMap((r) => r.ids)
 export const ch1StampIds: string[] = chapters.ch1.stamps.map((s) => s.id)
 export const ch1MailIds: string[] = chapters.ch1.mails.map((m) => m.id)
+export const ch2SubjectIds: string[] = chapters.ch2.routes.flatMap((r) => r.ids)
 export const ch2StampIds: string[] = chapters.ch2.stamps.map((s) => s.id)
 export const ch2MailIds: string[] = chapters.ch2.mails.map((m) => m.id)
+export const ch3SubjectIds: string[] = chapters.ch3.routes.flatMap((r) => r.ids)
+export const ch3StampIds: string[] = chapters.ch3.stamps.map((s) => s.id)
+export const ch3MailIds: string[] = chapters.ch3.mails.map((m) => m.id)
 
 export type Chapter1Progress = {
   unlocked: boolean
@@ -784,5 +788,85 @@ export function isMonoplaneLiveryUnlocked(
   }
   if (livery.kind === 'ch2_stamps') return ch2StampIds.every((id) => stamps.has(id))
   if (livery.kind === 'ch2_mails') return ch2MailIds.every((id) => deliveries.has(id))
+  return false
+}
+
+// Completing ALL of Chapter 2 (16 photos + 6 flight stamps + 6 airmail deliveries) unlocks the seaplane for Chapter 3.
+export function chapter2Progress(
+  photos: ReadonlyMap<string, unknown>,
+  stamps: ReadonlyMap<string, unknown>,
+  deliveries: ReadonlyMap<string, unknown>,
+): Chapter1Progress {
+  let p = 0
+  for (const id of ch2SubjectIds) if (photos.has(id)) p++
+  let s = 0
+  for (const id of ch2StampIds) if (stamps.has(id)) s++
+  let d = 0
+  for (const id of ch2MailIds) if (deliveries.has(id)) d++
+  return {
+    unlocked: p >= ch2SubjectIds.length && s >= ch2StampIds.length && d >= ch2MailIds.length,
+    photos: p,
+    photosTotal: ch2SubjectIds.length,
+    stamps: s,
+    stampsTotal: ch2StampIds.length,
+    deliveries: d,
+    deliveriesTotal: ch2MailIds.length,
+  }
+}
+
+export type SeaplaneLivery = {
+  id: string
+  name: string
+  colors: [number, number]
+  unlockHint: string
+  kind: 'default' | 'route' | 'ch3_stamps' | 'ch3_mails'
+  routeName?: string
+}
+
+export const seaplaneLiveries: readonly SeaplaneLivery[] = [
+  {
+    id: 'ivory_crimson',
+    name: '象牙绯红',
+    colors: [0xc63226, 0xf3ecd8],
+    unlockHint: '随水上飞机自带',
+    kind: 'default',
+  },
+  ...ch3Routes.map((r, i) => ({
+    id: `ch3_route_${i}`,
+    name: r.paint,
+    colors: r.colors,
+    unlockHint: `集齐第三章「${r.name}」4 处图鉴解锁`,
+    kind: 'route' as const,
+    routeName: r.name,
+  })),
+  {
+    id: 'ch3_stamps',
+    name: '季风碧翠',
+    colors: [0x1d8a84, 0xf6ebd2],
+    unlockHint: '集齐第三章全部 6 枚飞行邮票解锁',
+    kind: 'ch3_stamps',
+  },
+  {
+    id: 'ch3_mails',
+    name: '南洋鎏金',
+    colors: [0x1f3548, 0xe8b44c],
+    unlockHint: '完成第三章全部 6 封空投来信解锁',
+    kind: 'ch3_mails',
+  },
+]
+
+export function isSeaplaneLiveryUnlocked(
+  livery: SeaplaneLivery,
+  photos: ReadonlyMap<string, unknown>,
+  stamps: ReadonlyMap<string, unknown>,
+  deliveries: ReadonlyMap<string, unknown>,
+): boolean {
+  if (livery.kind === 'default') return true
+  if (livery.kind === 'route') {
+    const route = ch3Routes.find((r) => r.name === livery.routeName)
+    return !!route && route.ids.every((id) => photos.has(id))
+  }
+  if (livery.kind === 'ch3_stamps') return ch3StampIds.every((id) => stamps.has(id))
+  if (livery.kind === 'ch3_mails') return ch3MailIds.every((id) => deliveries.has(id))
   return false
 }

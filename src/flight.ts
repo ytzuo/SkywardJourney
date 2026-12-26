@@ -21,6 +21,8 @@ export type FlightProfile = {
   minSpeed: number
   maxSpeed: number
   speedDamp: number
+  canWaterTaxi?: boolean
+  minWaterSpeed?: number
 }
 
 export const flightProfiles: Record<AircraftId, FlightProfile> = {
@@ -55,6 +57,24 @@ export const flightProfiles: Record<AircraftId, FlightProfile> = {
     maxSpeed: 54,
     speedDamp: 2.35,
   },
+  // 「海燕号」复古水上飞机（Volmer VJ-22）：灵巧轻盈，可在开阔水面降落、滑行、转向与滑跑起飞
+  seaplane: {
+    engineDamp: 8.2,
+    propSpinRate: 40,
+    rollSpinTime: 0.96,
+    maxRoll: 0.74,
+    rollDamp: 4.8,
+    turnRate: 1.08,
+    maxPitch: 0.58,
+    pitchDamp: 4.0,
+    baseSpeed: 9.5,
+    throttleSpeed: 26.5,
+    minSpeed: 9.5,
+    maxSpeed: 45,
+    speedDamp: 1.85,
+    canWaterTaxi: true,
+    minWaterSpeed: 3.5,
+  },
 }
 
 const scenicWaypoints: [number, number, number][] = [
@@ -75,6 +95,7 @@ export class Flight {
   roll = 0
   speed = 23
   turnBack = false
+  onWater = false
   throttle = cruise
   engine = cruise
   propeller = 0
@@ -104,6 +125,7 @@ export class Flight {
 
   setProfile(aircraft: AircraftId) {
     this.profile = flightProfiles[aircraft]
+    this.onWater = false
   }
 
   setThrottle(value: number) {
@@ -181,12 +203,43 @@ export class Flight {
     this.steerCmd = damp(this.steerCmd, clamp(effectiveSteer, -1, 1), 13, dt)
     this.liftCmd = damp(this.liftCmd, clamp(lift, -1, 1), 13, dt)
 
+    // Amphibian / seaplane water-surface taxiing, water-rudder steering & step takeoff
+    const groundH = this.clearanceAt(this.pos.x, this.pos.z)
+    const overWater = Boolean(p.canWaterTaxi) && groundH < -0.35
+    const waterY = 0.72
+    const wantsTakeoff = lift > 0.18 && this.speed >= 14.5
+    if (overWater && this.pos.y <= waterY + 0.45 && !wantsTakeoff && !this.isRolling) {
+      this.onWater = true
+      this.roll = damp(this.roll, -steer * 0.06, 8.5, dt)
+      this.yaw += -steer * 0.95 * dt
+      const planingPitch = 0.03 + clamp((this.speed - 4) / 18, 0, 1) * 0.08 + Math.max(0, lift) * 0.16
+      this.pitch = damp(this.pitch, planingPitch, 5.5, dt)
+      const minW = p.minWaterSpeed ?? 3.5
+      const waterTarget = minW + (p.baseSpeed + p.throttleSpeed * 0.72 - minW) * this.engine
+      this.speed = damp(this.speed, clamp(waterTarget, minW, p.maxSpeed * 0.68), 2.4, dt)
+      this.pos.x -= Math.sin(this.yaw) * this.speed * dt
+      this.pos.z -= Math.cos(this.yaw) * this.speed * dt
+      this.pos.y = damp(this.pos.y, waterY, 9, dt)
+      const nextGroundH = this.clearanceAt(this.pos.x, this.pos.z)
+      if (nextGroundH >= -0.35) {
+        this.onWater = false
+        this.pos.y = Math.max(this.pos.y, Math.max(5, nextGroundH + 7))
+        this.pitch = Math.max(0.18, this.pitch)
+      }
+      this.flap = damp(this.flap, 0.35, 3.2, dt)
+      return
+    }
+    this.onWater = false
+
     this.roll = damp(this.roll, -steer * p.maxRoll, p.rollDamp, dt)
     this.yaw += this.roll * p.turnRate * dt
     // Ease out of dives and climbs before the hard clearance limits.
-    const minY = Math.max(5, this.clearanceAt(this.pos.x, this.pos.z) + 7)
+    const minY = overWater ? waterY : Math.max(5, groundH + 7)
     const margin = lift < 0 ? this.pos.y - minY : ceiling - this.pos.y
-    const authority = clamp(margin / (0.45 * this.speed), 0, 1)
+    const authority =
+      overWater && lift > 0 && this.pos.y < waterY + 2
+        ? 1
+        : clamp(margin / (0.45 * this.speed), 0, 1)
     const climb = lift > 0 ? 0.45 + Math.min(this.engine, cruise) * 1.1 : 1
     this.pitch = damp(this.pitch, lift * p.maxPitch * authority * climb, p.pitchDamp, dt)
     // Retain a safe gliding speed at idle. Banking costs a little airspeed.
@@ -204,7 +257,8 @@ export class Flight {
     this.pos.x -= Math.sin(this.yaw) * flat
     this.pos.z -= Math.cos(this.yaw) * flat
     this.pos.y += (Math.sin(this.pitch) * this.speed + updraft * 4.8) * dt
-    const floor = Math.max(5, this.clearanceAt(this.pos.x, this.pos.z) + 7)
+    const floorGround = this.clearanceAt(this.pos.x, this.pos.z)
+    const floor = Boolean(p.canWaterTaxi) && floorGround < -0.35 ? waterY : Math.max(5, floorGround + 7)
     if (this.pos.y <= floor) this.pitch = Math.max(0, this.pitch)
     if (this.pos.y >= ceiling) this.pitch = Math.min(0, this.pitch)
     this.pos.y = clamp(this.pos.y, floor, ceiling)

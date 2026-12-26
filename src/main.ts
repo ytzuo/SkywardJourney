@@ -3,7 +3,15 @@ import { FlightSound } from './sound'
 import { conditions, times, skies } from './climate'
 import { remaining } from './expeditions'
 import { icon } from './icons'
-import { biplane, monoplane, MONOPLANE_DEFAULT_PALETTE, type AircraftCraft, type AircraftId } from './plane'
+import {
+  biplane,
+  monoplane,
+  seaplane,
+  MONOPLANE_DEFAULT_PALETTE,
+  SEAPLANE_DEFAULT_PALETTE,
+  type AircraftCraft,
+  type AircraftId,
+} from './plane'
 import { clamp, type Subject } from './world'
 import { Flight, cruise } from './flight'
 import { createFlightTrails } from './effects'
@@ -27,15 +35,19 @@ import {
   allSubjectIds,
   biplaneRoutes,
   chapter1Progress,
+  chapter2Progress,
   Ch2StampTracker,
   Ch3StampTracker,
   chapters,
   isMonoplaneLiveryUnlocked,
+  isSeaplaneLiveryUnlocked,
   monoplaneLiveries,
+  seaplaneLiveries,
   type ChapterId,
   type ChapterSpec,
   type MonoplaneLivery,
   type RouteDef,
+  type SeaplaneLivery,
   type WorldInstance,
 } from './chapter'
 
@@ -57,6 +69,7 @@ const cam = new T.PerspectiveCamera(54, 1, 0.18, 4800)
 const hangar: Record<AircraftId, AircraftCraft> = {
   biplane: biplane(),
   monoplane: monoplane(),
+  seaplane: seaplane(),
 }
 const stampTracker = new StampTracker()
 const ch2StampTracker = new Ch2StampTracker()
@@ -110,13 +123,14 @@ function toast(msg: string) {
 }
 
 function disposeScene(oldScene: T.Scene) {
-  oldScene.remove(cam, hangar.biplane.plane, hangar.monoplane.plane)
+  oldScene.remove(cam, hangar.biplane.plane, hangar.monoplane.plane, hangar.seaplane.plane)
   oldScene.traverse((obj) => {
     const m = obj as T.Mesh
     if (
       m.geometry &&
       !hangar.biplane.plane.getObjectById(obj.id) &&
-      !hangar.monoplane.plane.getObjectById(obj.id)
+      !hangar.monoplane.plane.getObjectById(obj.id) &&
+      !hangar.seaplane.plane.getObjectById(obj.id)
     ) {
       m.geometry.dispose()
     }
@@ -135,6 +149,15 @@ function applyStoredVisuals() {
     const cols = liv?.colors ?? MONOPLANE_DEFAULT_PALETTE
     craft.paint(cols)
     trails.setColor(cols[0])
+  } else if (craft.id === 'seaplane') {
+    const liv = seaplaneLiveries.find(
+      (l) =>
+        l.name === store.seaplanePaint &&
+        isSeaplaneLiveryUnlocked(l, store.photos, store.stamps, store.deliveries),
+    )
+    const cols = liv?.colors ?? SEAPLANE_DEFAULT_PALETTE
+    craft.paint(cols)
+    trails.setColor(cols[0])
   } else {
     const route = biplaneRoutes.find((r) => r.paint === store.paint && !remaining(r, store.photos).length)
     if (route) {
@@ -150,8 +173,8 @@ function applyStoredVisuals() {
 }
 
 function mountCraftObject(id: AircraftId) {
-  cam.remove(hangar.biplane.plane, hangar.monoplane.plane)
-  scene.remove(hangar.biplane.plane, hangar.monoplane.plane)
+  cam.remove(hangar.biplane.plane, hangar.monoplane.plane, hangar.seaplane.plane)
+  scene.remove(hangar.biplane.plane, hangar.monoplane.plane, hangar.seaplane.plane)
   craft = hangar[id]
   if (mode === 'home') {
     cam.add(craft.plane)
@@ -164,6 +187,7 @@ function mountCraftObject(id: AircraftId) {
 
 function syncHomeHangarUI() {
   const prog = chapter1Progress(store.photos, store.stamps, store.deliveries)
+  const prog2 = chapter2Progress(store.photos, store.stamps, store.deliveries)
   const nameEl = document.getElementById('homeCraftName')
   const metaEl = document.getElementById('homeCraftMeta')
   const hintEl = document.getElementById('homeCraftHint')
@@ -179,11 +203,23 @@ function syncHomeHangarUI() {
         ? '✦ 极速 158+ km/h · 加速迅捷 · 高速宽弧回转'
         : `第一章进度：图鉴 ${prog.photos}/${prog.photosTotal} · 邮票 ${prog.stamps}/${prog.stampsTotal} · 投递 ${prog.deliveries}/${prog.deliveriesTotal}`
     }
+  } else if (craft.id === 'seaplane') {
+    if (nameEl) nameEl.textContent = prog2.unlocked ? '海燕号 · 复古水上飞机' : '🔒 海燕号 · 复古水上飞机'
+    if (metaEl) {
+      metaEl.textContent = prog2.unlocked
+        ? `支持水面滑行起降 · 涂装：${store.seaplanePaint}`
+        : `预览中 · 完成第二章解锁驾驶`
+    }
+    if (hintEl) {
+      hintEl.textContent = prog2.unlocked
+        ? '✦ Volmer VJ-22 木布船身 · 开阔水面可降落滑行与滑跑起飞'
+        : `第二章进度：图鉴 ${prog2.photos}/${prog2.photosTotal} · 邮票 ${prog2.stamps}/${prog2.stampsTotal} · 投递 ${prog2.deliveries}/${prog2.deliveriesTotal}`
+    }
   } else {
     if (nameEl) nameEl.textContent = '晨曦号 · 复古双翼机'
     if (metaEl) metaEl.textContent = `经典巡航 · 涂装：${store.paint}`
     if (hintEl) {
-      hintEl.textContent = prog.unlocked ? '左右箭头切换机型 · 点击机库更换涂装' : ''
+      hintEl.textContent = prog.unlocked || prog2.unlocked ? '左右箭头切换机型 · 点击机库更换涂装' : ''
     }
   }
 }
@@ -204,13 +240,28 @@ function switchAircraft(id: AircraftId) {
     toast('需先完成第一章全部图鉴、邮票与邮递以解锁「琥珀雨燕」')
     return
   }
+  if (id === 'seaplane' && !store.isSeaplaneUnlocked()) {
+    if (mode === 'home') {
+      previewAircraftOnHome('seaplane')
+      toast('预览「海燕号」· 完成第二章全部内容即可解锁驾驶')
+      return
+    }
+    toast('需先完成第二章全部图鉴、常规邮票与邮递以解锁「海燕号」')
+    return
+  }
   store.saveAircraft(id)
   flight.setProfile(id)
   mountCraftObject(id)
   trails.reset()
   syncHomeHangarUI()
   draw()
-  toast(id === 'monoplane' ? '已换乘 · 琥珀雨燕（单翼活塞机）' : '已换乘 · 晨曦号（复古双翼机）')
+  toast(
+    id === 'monoplane'
+      ? '已换乘 · 琥珀雨燕（单翼活塞机）'
+      : id === 'seaplane'
+        ? '已换乘 · 海燕号（复古水上飞机）'
+        : '已换乘 · 晨曦号（复古双翼机）',
+  )
 }
 
 function syncHomeChapterUI() {
@@ -289,9 +340,38 @@ function equipMonoPaint(livery: MonoplaneLivery) {
   toast(`已为「琥珀雨燕」换装 · ${livery.name}`)
 }
 
-function checkSpecialUnlocks(wasMonoUnlocked: boolean, prevCh2StampsDone: boolean, prevCh2MailsDone: boolean) {
+function equipSeaplanePaint(livery: SeaplaneLivery) {
+  if (!store.isSeaplaneUnlocked()) {
+    toast('请先完成第二章全部内容解锁「海燕号」')
+    return
+  }
+  if (!isSeaplaneLiveryUnlocked(livery, store.photos, store.stamps, store.deliveries)) {
+    toast(livery.unlockHint)
+    return
+  }
+  if (craft.id !== 'seaplane') switchAircraft('seaplane')
+  craft.paint(livery.colors)
+  trails.setColor(livery.colors[0])
+  if (!store.saveSeaplanePaint(livery.name)) toast('涂装仅在本次飞行生效')
+  syncHomeHangarUI()
+  draw()
+  toast(`已为「海燕号」换装 · ${livery.name}`)
+}
+
+function checkSpecialUnlocks(
+  wasMonoUnlocked: boolean,
+  prevCh2StampsDone: boolean,
+  prevCh2MailsDone: boolean,
+  wasSeaplaneUnlocked = store.isSeaplaneUnlocked(),
+  prevCh3StampsDone = true,
+  prevCh3MailsDone = true,
+) {
   if (!wasMonoUnlocked && store.isMonoplaneUnlocked()) {
     toast('✦ 第一章全部完成！已解锁新型单翼活塞机「琥珀雨燕」（可在机库换乘）')
+    return true
+  }
+  if (!wasSeaplaneUnlocked && store.isSeaplaneUnlocked()) {
+    toast('✦ 第二章全部完成！已解锁复古水上飞机「海燕号」（可在机库换乘并在水面滑行）')
     return true
   }
   const stampsLiv = monoplaneLiveries.find((l) => l.kind === 'ch2_stamps')
@@ -300,7 +380,7 @@ function checkSpecialUnlocks(wasMonoUnlocked: boolean, prevCh2StampsDone: boolea
     stampsLiv &&
     isMonoplaneLiveryUnlocked(stampsLiv, store.photos, store.stamps, store.deliveries)
   ) {
-    toast(`✦ 第二章全邮票达成！解锁琥珀雨燕专属涂装 · ${stampsLiv.name}`)
+    toast(`✦ 第二章常规邮票集齐！解锁琥珀雨燕专属涂装 · ${stampsLiv.name}`)
     return true
   }
   const mailsLiv = monoplaneLiveries.find((l) => l.kind === 'ch2_mails')
@@ -310,6 +390,24 @@ function checkSpecialUnlocks(wasMonoUnlocked: boolean, prevCh2StampsDone: boolea
     isMonoplaneLiveryUnlocked(mailsLiv, store.photos, store.stamps, store.deliveries)
   ) {
     toast(`✦ 第二章全邮递达成！解锁琥珀雨燕专属涂装 · ${mailsLiv.name}`)
+    return true
+  }
+  const ch3StampsLiv = seaplaneLiveries.find((l) => l.kind === 'ch3_stamps')
+  if (
+    !prevCh3StampsDone &&
+    ch3StampsLiv &&
+    isSeaplaneLiveryUnlocked(ch3StampsLiv, store.photos, store.stamps, store.deliveries)
+  ) {
+    toast(`✦ 第三章全邮票达成！解锁海燕号专属涂装 · ${ch3StampsLiv.name}`)
+    return true
+  }
+  const ch3MailsLiv = seaplaneLiveries.find((l) => l.kind === 'ch3_mails')
+  if (
+    !prevCh3MailsDone &&
+    ch3MailsLiv &&
+    isSeaplaneLiveryUnlocked(ch3MailsLiv, store.photos, store.stamps, store.deliveries)
+  ) {
+    toast(`✦ 第三章全邮递达成！解锁海燕号专属涂装 · ${ch3MailsLiv.name}`)
     return true
   }
   return false
@@ -352,14 +450,17 @@ function awardStamp(id: string) {
   if (!def) return false
   const before = store.stamps.size
   const wasMono = store.isMonoplaneUnlocked()
+  const wasSea = store.isSeaplaneUnlocked()
   const ch2StampLiv = monoplaneLiveries.find((l) => l.kind === 'ch2_stamps')!
+  const ch3StampLiv = seaplaneLiveries.find((l) => l.kind === 'ch3_stamps')!
   const hadCh2Stamps = isMonoplaneLiveryUnlocked(ch2StampLiv, store.photos, store.stamps, store.deliveries)
+  const hadCh3Stamps = isSeaplaneLiveryUnlocked(ch3StampLiv, store.photos, store.stamps, store.deliveries)
   store.saveStamp(id, new Date().toLocaleDateString('zh-CN'))
   const newlyUnlockedSmoke = smokeStyles.find(
     (s) => s.needStamps > before && s.needStamps <= store.stamps.size,
   )
   counts()
-  if (!checkSpecialUnlocks(wasMono, hadCh2Stamps, true)) {
+  if (!checkSpecialUnlocks(wasMono, hadCh2Stamps, true, wasSea, hadCh3Stamps, true)) {
     toast(
       '✦ 解锁飞行邮票 · ' +
         def.name +
@@ -539,6 +640,11 @@ function start(index = 0) {
     syncHomeHangarUI()
     toast('「琥珀雨燕」需完成第一章解锁，已驾驶「晨曦号」起飞')
   }
+  if (craft.id === 'seaplane' && !store.isSeaplaneUnlocked()) {
+    mountCraftObject('biplane')
+    syncHomeHangarUI()
+    toast('「海燕号」需完成第二章解锁，已驾驶「晨曦号」起飞')
+  }
   const dep = chapterSpec.departures[index] ?? chapterSpec.departures[0]
   sound.restart(dep.x, dep.z)
   trails.reset()
@@ -606,11 +712,13 @@ function hud() {
 
   el('thermal').textContent = dropZone?.inRange
     ? `✉ 已进入「${dropZone.mission.to}」空投区 · 按 B 投放「${dropZone.mission.title}」`
-    : inThermal > 0.15
-      ? '↑ 乘着上升气流'
-      : autopilot
-        ? '✦ 自动观光巡航中（随时按键接管）'
-        : ''
+    : flight.onWater
+      ? '≈ 水面滑行中 · A/D 水舵转向 · 加油门并拉升（S）起飞'
+      : inThermal > 0.15
+        ? '↑ 乘着上升气流'
+        : autopilot
+          ? '✦ 自动观光巡航中（随时按键接管）'
+          : ''
 
   syncFlightButtons()
 
@@ -726,13 +834,16 @@ function tick(now: number) {
     )
     for (const delivered of mailStep.completed) {
       const wasMono = store.isMonoplaneUnlocked()
+      const wasSea = store.isSeaplaneUnlocked()
       const ch2MailLiv = monoplaneLiveries.find((l) => l.kind === 'ch2_mails')!
+      const ch3MailLiv = seaplaneLiveries.find((l) => l.kind === 'ch3_mails')!
       const hadCh2Mails = isMonoplaneLiveryUnlocked(ch2MailLiv, store.photos, store.stamps, store.deliveries)
+      const hadCh3Mails = isSeaplaneLiveryUnlocked(ch3MailLiv, store.photos, store.stamps, store.deliveries)
       store.saveDelivery(delivered.id, new Date().toLocaleDateString('zh-CN'))
       if (goal?.kind === 'mail' && goal.mail.id === delivered.id) goal = undefined
       counts()
       sound.playChime('deliver')
-      if (!checkSpecialUnlocks(wasMono, true, hadCh2Mails)) {
+      if (!checkSpecialUnlocks(wasMono, true, hadCh2Mails, wasSea, true, hadCh3Mails)) {
         toast(`✉ 「${delivered.title}」已送达${delivered.to}！手记已收到回信`)
       }
     }
@@ -762,6 +873,7 @@ function tick(now: number) {
       chapterSpec.surfaceHeight(flight.pos.x, flight.pos.z),
       smokeOn,
       true,
+      flight.onWater,
     )
   }
   frame = requestAnimationFrame(tick)
@@ -834,6 +946,7 @@ function savePhoto() {
     const update = !!prevCard
     const upgraded = update && rating.stars > (prevCard.stars ?? 1)
     const wasMono = store.isMonoplaneUnlocked()
+    const wasSea = store.isSeaplaneUnlocked()
     const persisted = store.savePhoto(subject.id, card)
     let message =
       `${subject.name} · ${'★'.repeat(rating.stars)} ${rating.label}` +
@@ -845,7 +958,9 @@ function savePhoto() {
       message =
         chapterSpec.id === 'ch2'
           ? `${completed.name}完成 · 解锁琥珀雨燕「${completed.paint}」涂装`
-          : `${completed.name}完成 · 解锁${completed.paint}涂装`
+          : chapterSpec.id === 'ch3'
+            ? `${completed.name}完成 · 解锁海燕号「${completed.paint}」涂装`
+            : `${completed.name}完成 · 解锁${completed.paint}涂装`
     }
     if (!persisted) message = '本次飞行已收录，浏览器无法永久保存'
     if (goal?.kind === 'subject' && goal.subject === subject) goal = undefined
@@ -853,7 +968,7 @@ function savePhoto() {
     sound.snap()
     el('flash').className = 'on'
     setTimeout(() => (el('flash').className = ''), 350)
-    if (!checkSpecialUnlocks(wasMono, true, true)) toast(message)
+    if (!checkSpecialUnlocks(wasMono, true, true, wasSea, true, true)) toast(message)
     if (rating.stars === 3) awardStamp(chapterSpec.goldStampId)
     checkPhenomenaStamp()
     focus()
@@ -1041,6 +1156,7 @@ const journal = createJournalUI({
   onCounts: counts,
   onEquipPaint: equipPaint,
   onEquipMonoPaint: equipMonoPaint,
+  onEquipSeaplanePaint: equipSeaplanePaint,
   onSwitchAircraft: switchAircraft,
   onPreviewAircraft: previewAircraftOnHome,
   onEquipSmoke: equipSmokeStyle,
@@ -1063,9 +1179,14 @@ document.querySelectorAll<HTMLButtonElement>('[data-home-ch]').forEach((b) => {
   }
 })
 
-const toggleHomeCraft = () => switchAircraft(craft.id === 'biplane' ? 'monoplane' : 'biplane')
-on('prevAircraft', toggleHomeCraft)
-on('nextAircraft', toggleHomeCraft)
+const craftOrder: AircraftId[] = ['biplane', 'monoplane', 'seaplane']
+const cycleHomeCraft = (step: -1 | 1) => {
+  const idx = craftOrder.indexOf(craft.id)
+  const next = craftOrder[(idx + step + craftOrder.length) % craftOrder.length]
+  switchAircraft(next)
+}
+on('prevAircraft', () => cycleHomeCraft(-1))
+on('nextAircraft', () => cycleHomeCraft(1))
 
 on('start', () => start())
 on('hangarBtn', () => journal.openHangar())

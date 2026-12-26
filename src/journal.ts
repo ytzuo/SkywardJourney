@@ -16,14 +16,18 @@ import {
   allSubjectIds,
   biplaneRoutes,
   chapter1Progress,
+  chapter2Progress,
   chapterList,
   chapters,
   isMonoplaneLiveryUnlocked,
+  isSeaplaneLiveryUnlocked,
   monoplaneLiveries,
+  seaplaneLiveries,
   type ChapterId,
   type ChapterSpec,
   type MonoplaneLivery,
   type RouteDef,
+  type SeaplaneLivery,
   type WorldInstance,
 } from './chapter'
 
@@ -57,6 +61,7 @@ export type JournalDeps = {
   onCounts: () => void
   onEquipPaint: (route?: RouteDef) => void
   onEquipMonoPaint: (livery: MonoplaneLivery) => void
+  onEquipSeaplanePaint: (livery: SeaplaneLivery) => void
   onSwitchAircraft: (id: AircraftId) => void
   onPreviewAircraft: (id: AircraftId) => void
   onEquipSmoke: (id: SmokeStyleId) => void
@@ -175,6 +180,7 @@ export function createJournalUI(deps: JournalDeps) {
     const { period, forecast } = world.options
     const mode = deps.getMode()
     const ch1Prog = chapter1Progress(deps.store.photos, deps.store.stamps, deps.store.deliveries)
+    const ch2Prog = chapter2Progress(deps.store.photos, deps.store.stamps, deps.store.deliveries)
     dialog(
       'environment',
       '飞行环境',
@@ -190,6 +196,7 @@ export function createJournalUI(deps: JournalDeps) {
       <div class="choices">
         <button data-env-craft="biplane" class="${deps.store.aircraft === 'biplane' ? 'chosen' : ''}">晨曦号 · 双翼机</button>
         <button data-env-craft="monoplane" class="${deps.store.aircraft === 'monoplane' ? 'chosen' : ''} ${ch1Prog.unlocked ? '' : 'locked'}" ${ch1Prog.unlocked ? '' : 'disabled'}>琥珀雨燕 · 单翼活塞机${ch1Prog.unlocked ? '' : '（完成第一章解锁）'}</button>
+        <button data-env-craft="seaplane" class="${deps.store.aircraft === 'seaplane' ? 'chosen' : ''} ${ch2Prog.unlocked ? '' : 'locked'}" ${ch2Prog.unlocked ? '' : 'disabled'}>海燕号 · 水上飞机${ch2Prog.unlocked ? '' : '（完成第二章解锁）'}</button>
       </div>
       <strong>时段</strong>${choices(times, 'period', period)}
       <strong>天气</strong>${choices(skies, 'forecast', forecast)}
@@ -309,9 +316,10 @@ export function createJournalUI(deps: JournalDeps) {
     })
   }
 
-  function paintButton(route?: RouteDef, isCh2 = false) {
+  function paintButton(route?: RouteDef, chapterId: ChapterId = 'ch1') {
     const ch1Done = deps.store.isMonoplaneUnlocked()
-    if (isCh2 && route) {
+    const seaplaneDone = deps.store.isSeaplaneUnlocked()
+    if (chapterId === 'ch2' && route) {
       const liv = monoplaneLiveries.find((l) => l.name === route.paint)
       const hex = route.colors[1].toString(16).padStart(6, '0')
       const active = deps.store.aircraft === 'monoplane' && deps.store.monoPaint === route.paint
@@ -319,6 +327,15 @@ export function createJournalUI(deps: JournalDeps) {
         return `<small class="unlockedNote">✦ 已解锁琥珀雨燕「${route.paint}」涂装（完成第一章解锁单翼机后可换装）</small>`
       }
       return `<button data-mono-paint="${liv?.id ?? ''}" class="${active ? 'chosen' : ''}"><i style="background:#${hex}"></i>${active ? '使用中' : '单翼换装'} · ${route.paint}</button>`
+    }
+    if (chapterId === 'ch3' && route) {
+      const liv = seaplaneLiveries.find((l) => l.name === route.paint)
+      const hex = route.colors[1].toString(16).padStart(6, '0')
+      const active = deps.store.aircraft === 'seaplane' && deps.store.seaplanePaint === route.paint
+      if (!seaplaneDone) {
+        return `<small class="unlockedNote">✦ 已解锁海燕号「${route.paint}」涂装（完成第二章解锁水上飞机后可换装）</small>`
+      }
+      return `<button data-seaplane-paint="${liv?.id ?? ''}" class="${active ? 'chosen' : ''}"><i style="background:#${hex}"></i>${active ? '使用中' : '水上机换装'} · ${route.paint}</button>`
     }
     const name = route?.paint ?? '晨曦红'
     const hex = (route?.colors[1] ?? 0xe73824).toString(16).padStart(6, '0')
@@ -330,6 +347,7 @@ export function createJournalUI(deps: JournalDeps) {
   function renderHangar(grid: Element, refresh: () => void = book) {
     const { store } = deps
     const prog = chapter1Progress(store.photos, store.stamps, store.deliveries)
+    const prog2 = chapter2Progress(store.photos, store.stamps, store.deliveries)
     const shownCraft = deps.getShownAircraft()
     const inHome = deps.getMode() === 'home'
     const biplaneList = [
@@ -338,13 +356,6 @@ export function createJournalUI(deps: JournalDeps) {
         name: r.paint,
         colors: r.colors,
         hint: `集齐第一章「${r.name}」4 处图鉴解锁`,
-        unlocked: !remaining(r, store.photos).length,
-        route: r as RouteDef | undefined,
-      })),
-      ...chapters.ch3.routes.map((r) => ({
-        name: r.paint,
-        colors: r.colors,
-        hint: `集齐第三章「${r.name}」4 处图鉴解锁`,
         unlocked: !remaining(r, store.photos).length,
         route: r as RouteDef | undefined,
       })),
@@ -385,9 +396,28 @@ export function createJournalUI(deps: JournalDeps) {
               : `<small class="unlockReq">完成第一章全部内容解锁驾驶：图鉴 <b>${prog.photos}/${prog.photosTotal}</b> · 邮票 <b>${prog.stamps}/${prog.stampsTotal}</b> · 投递 <b>${prog.deliveries}/${prog.deliveriesTotal}</b></small>`
           }
         </div>
+        <div class="planeCard ${shownCraft === 'seaplane' ? 'active' : ''} ${prog2.unlocked ? '' : 'locked'}">
+          <div class="planeHead">
+            <div>
+              <strong>海燕号 · 复古水上飞机 ${prog2.unlocked ? '✦' : '🔒'}</strong>
+              <small>Volmer VJ-22 木布高单翼船身 · 顶置拉桨 · 专属第三章涂装</small>
+            </div>
+            <button data-hangar-craft="seaplane" class="${shownCraft === 'seaplane' ? 'chosen' : ''}" ${prog2.unlocked || inHome ? '' : 'disabled'}>${store.aircraft === 'seaplane' ? '驾驶中' : prog2.unlocked ? '换乘此机' : shownCraft === 'seaplane' ? '预览中' : '预览机身'}</button>
+          </div>
+          <div class="planeStats">
+            <span>极速 <b>135 km/h</b></span>
+            <span>水面滑行 <b>✦ 支持</b></span>
+            <span>操控 <b>灵巧稳健</b></span>
+          </div>
+          ${
+            prog2.unlocked
+              ? '<small class="unlockDone">✓ 第二章全部完成 · 已永久解锁，可在任意章节水上滑行起降</small>'
+              : `<small class="unlockReq">完成第二章全部内容解锁驾驶：图鉴 <b>${prog2.photos}/${prog2.photosTotal}</b> · 常规邮票 <b>${prog2.stamps}/${prog2.stampsTotal}</b> · 投递 <b>${prog2.deliveries}/${prog2.deliveriesTotal}</b></small>`
+          }
+        </div>
       </div>
       <div class="liverySection">
-        <strong>${shownCraft === 'monoplane' ? '琥珀雨燕 · 第二章成就涂装' : '晨曦号 · 航线涂装（第一 / 三章）'}</strong>
+        <strong>${shownCraft === 'monoplane' ? '琥珀雨燕 · 第二章成就涂装' : shownCraft === 'seaplane' ? '海燕号 · 第三章成就涂装' : '晨曦号 · 第一章航线涂装'}</strong>
         <div class="liveryGrid">
           ${
             shownCraft === 'monoplane'
@@ -404,18 +434,32 @@ export function createJournalUI(deps: JournalDeps) {
                     </button>`
                   })
                   .join('')
-              : biplaneList
-                  .map((item) => {
-                    const chosen = store.paint === item.name
-                    const c0 = item.colors[0].toString(16).padStart(6, '0')
-                    const c1 = item.colors[1].toString(16).padStart(6, '0')
-                    const key = item.route ? item.route.paint : '__default__'
-                    return `<button data-paint="${key}" class="liveryBtn ${chosen ? 'chosen' : ''} ${item.unlocked ? '' : 'locked'}" ${item.unlocked ? '' : 'disabled'}>
-                      <span class="swatchPair"><i style="background:#${c1}"></i><i style="background:#${c0}"></i></span>
-                      <div><b>${item.name} ${chosen ? '· 使用中' : ''}</b><small>${item.unlocked ? (chosen ? '当前涂装' : '点击换装') : item.hint}</small></div>
-                    </button>`
-                  })
-                  .join('')
+              : shownCraft === 'seaplane'
+                ? seaplaneLiveries
+                    .map((liv) => {
+                      const unlocked = isSeaplaneLiveryUnlocked(liv, store.photos, store.stamps, store.deliveries)
+                      const canEquip = prog2.unlocked && unlocked
+                      const chosen = store.seaplanePaint === liv.name
+                      const c0 = liv.colors[0].toString(16).padStart(6, '0')
+                      const c1 = liv.colors[1].toString(16).padStart(6, '0')
+                      return `<button data-seaplane-paint="${liv.id}" class="liveryBtn ${chosen ? 'chosen' : ''} ${canEquip ? '' : 'locked'}" ${canEquip ? '' : 'disabled'}>
+                        <span class="swatchPair"><i style="background:#${c1}"></i><i style="background:#${c0}"></i></span>
+                        <div><b>${liv.name} ${chosen ? '· 当前' : ''}</b><small>${!unlocked ? liv.unlockHint : !prog2.unlocked ? '已达成 · 解锁水上飞机后可换装' : chosen ? '当前涂装' : '点击换装'}</small></div>
+                      </button>`
+                    })
+                    .join('')
+                : biplaneList
+                    .map((item) => {
+                      const chosen = store.paint === item.name
+                      const c0 = item.colors[0].toString(16).padStart(6, '0')
+                      const c1 = item.colors[1].toString(16).padStart(6, '0')
+                      const key = item.route ? item.route.paint : '__default__'
+                      return `<button data-paint="${key}" class="liveryBtn ${chosen ? 'chosen' : ''} ${item.unlocked ? '' : 'locked'}" ${item.unlocked ? '' : 'disabled'}>
+                        <span class="swatchPair"><i style="background:#${c1}"></i><i style="background:#${c0}"></i></span>
+                        <div><b>${item.name} ${chosen ? '· 使用中' : ''}</b><small>${item.unlocked ? (chosen ? '当前涂装' : '点击换装') : item.hint}</small></div>
+                      </button>`
+                    })
+                    .join('')
           }
         </div>
       </div>`
@@ -425,6 +469,8 @@ export function createJournalUI(deps: JournalDeps) {
         const nextCraft = b.dataset.hangarCraft as AircraftId
         if (nextCraft === 'monoplane' && !prog.unlocked) {
           deps.onPreviewAircraft('monoplane')
+        } else if (nextCraft === 'seaplane' && !prog2.unlocked) {
+          deps.onPreviewAircraft('seaplane')
         } else {
           deps.onSwitchAircraft(nextCraft)
         }
@@ -444,6 +490,14 @@ export function createJournalUI(deps: JournalDeps) {
         const liv = monoplaneLiveries.find((l) => l.id === b.dataset.monoPaint)
         if (!liv) return
         deps.onEquipMonoPaint(liv)
+        refresh()
+      }
+    })
+    grid.querySelectorAll<HTMLButtonElement>('[data-seaplane-paint]').forEach((b) => {
+      b.onclick = () => {
+        const liv = seaplaneLiveries.find((l) => l.id === b.dataset.seaplanePaint)
+        if (!liv) return
+        deps.onEquipSeaplanePaint(liv)
         refresh()
       }
     })
@@ -477,10 +531,10 @@ export function createJournalUI(deps: JournalDeps) {
             return `<button data-point="${id}" class="${deps.store.photos.has(id) ? 'done' : ''}">${deps.store.photos.has(id) ? '✓' : n + 1} ${world.items[n].name}</button>`
           })
           .join('')}</div>
-        ${left.length ? `<small>集齐解锁 · ${ch.id === 'ch2' ? '琥珀雨燕「' + route.paint + '」' : route.paint}涂装</small>` : paintButton(route, ch.id === 'ch2')}</div>`
+        ${left.length ? `<small>集齐解锁 · ${ch.id === 'ch2' ? '琥珀雨燕「' + route.paint + '」' : ch.id === 'ch3' ? '海燕号「' + route.paint + '」' : route.paint}涂装</small>` : paintButton(route, ch.id)}</div>`
         })
         .join('')}
-      <div class="paintRow">${ch.id === 'ch2' ? `<button id="openHangarFromRoutes">前往机库切换机型与成就涂装 →</button>` : paintButton(undefined, false)}</div></div>`
+      <div class="paintRow">${ch.id === 'ch2' || ch.id === 'ch3' ? `<button id="openHangarFromRoutes">前往机库切换机型与成就涂装 →</button>` : paintButton(undefined, 'ch1')}</div></div>`
 
     const atlas = grid.querySelector<HTMLElement>('.atlas')!
     const pins = atlas.querySelectorAll('button')
@@ -524,6 +578,14 @@ export function createJournalUI(deps: JournalDeps) {
         const liv = monoplaneLiveries.find((l) => l.id === b.dataset.monoPaint)
         if (!liv) return
         deps.onEquipMonoPaint(liv)
+        book()
+      }
+    })
+    grid.querySelectorAll<HTMLButtonElement>('[data-seaplane-paint]').forEach((b) => {
+      b.onclick = () => {
+        const liv = seaplaneLiveries.find((l) => l.id === b.dataset.seaplanePaint)
+        if (!liv) return
+        deps.onEquipSeaplanePaint(liv)
         book()
       }
     })

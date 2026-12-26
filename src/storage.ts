@@ -8,9 +8,12 @@ import {
   allStamps,
   allSubjectIds,
   chapter1Progress,
+  chapter2Progress,
   chapters,
   isMonoplaneLiveryUnlocked,
+  isSeaplaneLiveryUnlocked,
   monoplaneLiveries,
+  seaplaneLiveries,
   type ChapterId,
 } from './chapter'
 
@@ -39,6 +42,7 @@ export type PassportBackup = {
   aircraft?: AircraftId
   paint: string
   monoPaint?: string
+  seaplanePaint?: string
   smokeStyle: SmokeStyleId
   stamps: Record<string, string>
   deliveries: Record<string, string>
@@ -51,11 +55,16 @@ const STAMP_KEY = 'skyward.v1.stamps'
 const SMOKE_KEY = 'skyward.v1.smokeStyle'
 const PAINT_KEY = 'skyward.v1.paint'
 const MONO_PAINT_KEY = 'skyward.v1.monoPaint'
+const SEAPLANE_PAINT_KEY = 'skyward.v1.seaplanePaint'
 const AIRCRAFT_KEY = 'skyward.v1.aircraft'
 const MAIL_KEY = 'skyward.v1.mail'
 const VIEW_KEY = 'skyward.v1.view'
 const CHAPTER_KEY = 'skyward.v1.chapter'
 const storageKey = (id: string) => 'skyward.v1.' + id
+
+function currentMonoPaint(name: string | null) {
+  return name === '绯樱粉白' ? '赤陶青釉' : name
+}
 
 export class SkywardStore {
   photos = new Map<string, RecordCard>()
@@ -66,6 +75,7 @@ export class SkywardStore {
   aircraft: AircraftId = 'biplane'
   paint = '晨曦红'
   monoPaint = '琥珀原色'
+  seaplanePaint = '象牙绯红'
   flightView: FlightView = 'third'
   chapter: ChapterId = 'ch1'
 
@@ -154,11 +164,22 @@ export class SkywardStore {
 
     this.monoPaint = '琥珀原色'
     try {
-      const savedMono = localStorage.getItem(MONO_PAINT_KEY)
+      const savedMono = currentMonoPaint(localStorage.getItem(MONO_PAINT_KEY))
       const liv = monoplaneLiveries.find(
         (l) => l.name === savedMono && isMonoplaneLiveryUnlocked(l, this.photos, this.stamps, this.deliveries),
       )
       if (liv) this.monoPaint = liv.name
+    } catch {
+      /* storage unavailable */
+    }
+
+    this.seaplanePaint = '象牙绯红'
+    try {
+      const savedSea = localStorage.getItem(SEAPLANE_PAINT_KEY)
+      const liv = seaplaneLiveries.find(
+        (l) => l.name === savedSea && isSeaplaneLiveryUnlocked(l, this.photos, this.stamps, this.deliveries),
+      )
+      if (liv) this.seaplanePaint = liv.name
     } catch {
       /* storage unavailable */
     }
@@ -168,6 +189,8 @@ export class SkywardStore {
       const savedCraft = localStorage.getItem(AIRCRAFT_KEY)
       if (savedCraft === 'monoplane' && this.isMonoplaneUnlocked()) {
         this.aircraft = 'monoplane'
+      } else if (savedCraft === 'seaplane' && this.isSeaplaneUnlocked()) {
+        this.aircraft = 'seaplane'
       }
     } catch {
       /* storage unavailable */
@@ -249,8 +272,13 @@ export class SkywardStore {
     return chapter1Progress(this.photos, this.stamps, this.deliveries).unlocked
   }
 
+  isSeaplaneUnlocked() {
+    return chapter2Progress(this.photos, this.stamps, this.deliveries).unlocked
+  }
+
   saveAircraft(id: AircraftId) {
     if (id === 'monoplane' && !this.isMonoplaneUnlocked()) return false
+    if (id === 'seaplane' && !this.isSeaplaneUnlocked()) return false
     this.aircraft = id
     try {
       localStorage.setItem(AIRCRAFT_KEY, id)
@@ -274,6 +302,16 @@ export class SkywardStore {
     this.monoPaint = name
     try {
       localStorage.setItem(MONO_PAINT_KEY, name)
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  saveSeaplanePaint(name: string) {
+    this.seaplanePaint = name
+    try {
+      localStorage.setItem(SEAPLANE_PAINT_KEY, name)
       return true
     } catch {
       return false
@@ -322,6 +360,7 @@ export class SkywardStore {
       aircraft: this.aircraft,
       paint: this.paint,
       monoPaint: this.monoPaint,
+      seaplanePaint: this.seaplanePaint,
       smokeStyle: this.smokeStyle,
       stamps: Object.fromEntries(this.stamps),
       deliveries: Object.fromEntries(this.deliveries),
@@ -391,14 +430,24 @@ export class SkywardStore {
     }
 
     if (typeof data.monoPaint === 'string') {
+      const paint = currentMonoPaint(data.monoPaint)
       const liv = monoplaneLiveries.find(
-        (l) => l.name === data.monoPaint && isMonoplaneLiveryUnlocked(l, this.photos, this.stamps, this.deliveries),
+        (l) => l.name === paint && isMonoplaneLiveryUnlocked(l, this.photos, this.stamps, this.deliveries),
       )
       if (liv) this.saveMonoPaint(liv.name)
     }
 
+    if (typeof data.seaplanePaint === 'string') {
+      const liv = seaplaneLiveries.find(
+        (l) => l.name === data.seaplanePaint && isSeaplaneLiveryUnlocked(l, this.photos, this.stamps, this.deliveries),
+      )
+      if (liv) this.saveSeaplanePaint(liv.name)
+    }
+
     if (data.aircraft === 'monoplane' && this.isMonoplaneUnlocked()) {
       this.saveAircraft('monoplane')
+    } else if (data.aircraft === 'seaplane' && this.isSeaplaneUnlocked()) {
+      this.saveAircraft('seaplane')
     } else if (data.aircraft === 'biplane') {
       this.saveAircraft('biplane')
     }
