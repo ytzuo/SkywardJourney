@@ -9,14 +9,19 @@ import type { AppMode } from './camera'
 import type { Postcard, SkywardStore } from './storage'
 import type { FlightSound } from './sound'
 import type { Subject } from './world'
+import type { AircraftId } from './plane'
 import {
   allMailMissions,
-  allRoutes,
   allStamps,
   allSubjectIds,
+  chapter1Progress,
   chapterList,
+  chapters,
+  isMonoplaneLiveryUnlocked,
+  monoplaneLiveries,
   type ChapterId,
   type ChapterSpec,
+  type MonoplaneLivery,
   type RouteDef,
   type WorldInstance,
 } from './chapter'
@@ -34,6 +39,7 @@ export type JournalDeps = {
   getChapter: () => ChapterSpec
   getWorld: () => WorldInstance
   getMode: () => AppMode
+  getShownAircraft: () => AircraftId
   getOrigin: () => number
   getPos: () => T.Vector3
   getYaw: () => number
@@ -49,6 +55,9 @@ export type JournalDeps = {
   onToast: (msg: string) => void
   onCounts: () => void
   onEquipPaint: (route?: RouteDef) => void
+  onEquipMonoPaint: (livery: MonoplaneLivery) => void
+  onSwitchAircraft: (id: AircraftId) => void
+  onPreviewAircraft: (id: AircraftId) => void
   onEquipSmoke: (id: SmokeStyleId) => void
   onBackupImported: () => void
 }
@@ -70,9 +79,10 @@ export function createJournalUI(deps: JournalDeps) {
   function dialog(type: string, title: string, content: string, wide = false) {
     deps.onResetInput()
     modal = type
+    deps.panel.classList.toggle('hangarMode', type === 'hangar' && deps.getMode() === 'home')
     deps.onLoop()
     deps.panel.hidden = false
-    deps.article.className = wide ? 'wide' : ''
+    deps.article.className = type === 'hangar' && deps.getMode() === 'home' ? 'hangarPanel' : wide ? 'wide' : ''
     deps.article.innerHTML =
       `<header><h2>${title}</h2><button id="close" aria-label="关闭">${icon('close')}</button></header>` + content
     deps.article.scrollTop = 0
@@ -81,6 +91,7 @@ export function createJournalUI(deps: JournalDeps) {
 
   function dismiss() {
     deps.panel.hidden = true
+    deps.panel.classList.remove('hangarMode')
     modal = ''
     deps.onLoop()
   }
@@ -125,8 +136,9 @@ export function createJournalUI(deps: JournalDeps) {
       'help',
       '飞行操作',
       [
-        ['左右转弯', 'A / D　或　← / →'],
-        ['俯冲 / 拉升', 'W / S　或　↑ / ↓'],
+        ['左右转弯', 'A / D　（非座舱亦可用 ← / →）'],
+        ['俯冲 / 拉升', 'W / S　（非座舱亦可用 ↑ / ↓）'],
+        ['座舱视角转头', '↑ / ↓ / ← / →（松开自动回正）'],
         ['加油门 / 收油门', 'Shift / 空格'],
         ['恢复巡航油门', 'C · 50%'],
         ['切换飞行视角', 'V（追尾 / 座舱 / 翼尖）'],
@@ -161,6 +173,7 @@ export function createJournalUI(deps: JournalDeps) {
         .join('')}</div>`
     const { period, forecast } = world.options
     const mode = deps.getMode()
+    const ch1Prog = chapter1Progress(deps.store.photos, deps.store.stamps, deps.store.deliveries)
     dialog(
       'environment',
       '飞行环境',
@@ -172,6 +185,11 @@ export function createJournalUI(deps: JournalDeps) {
             `<button data-env-ch="${c.id}" class="${c.id === ch.id ? 'chosen' : ''}">${c.badge} · ${c.title}</button>`,
         )
         .join('')}</div>
+      <strong>出航机型</strong>
+      <div class="choices">
+        <button data-env-craft="biplane" class="${deps.store.aircraft === 'biplane' ? 'chosen' : ''}">晨曦号 · 双翼机</button>
+        <button data-env-craft="monoplane" class="${deps.store.aircraft === 'monoplane' ? 'chosen' : ''} ${ch1Prog.unlocked ? '' : 'locked'}" ${ch1Prog.unlocked ? '' : 'disabled'}>琥珀雨燕 · 单翼活塞机${ch1Prog.unlocked ? '' : '（完成第一章解锁）'}</button>
+      </div>
       <strong>时段</strong>${choices(times, 'period', period)}
       <strong>天气</strong>${choices(skies, 'forecast', forecast)}
       ${soundSettings()}
@@ -191,6 +209,14 @@ export function createJournalUI(deps: JournalDeps) {
         const wasFlight = deps.getMode() !== 'home'
         dismiss()
         deps.onSwitchChapter(nextId, wasFlight)
+      }
+    })
+    deps.article.querySelectorAll<HTMLButtonElement>('[data-env-craft]').forEach((b) => {
+      b.onclick = () => {
+        const nextCraft = b.dataset.envCraft as AircraftId
+        if (nextCraft === deps.store.aircraft) return
+        deps.onSwitchAircraft(nextCraft)
+        environment()
       }
     })
     for (const k of ['period', 'forecast'] as const) {
@@ -282,11 +308,142 @@ export function createJournalUI(deps: JournalDeps) {
     })
   }
 
-  function paintButton(route?: RouteDef) {
+  function paintButton(route?: RouteDef, isCh2 = false) {
+    const ch1Done = deps.store.isMonoplaneUnlocked()
+    if (isCh2 && route) {
+      const liv = monoplaneLiveries.find((l) => l.name === route.paint)
+      const hex = route.colors[1].toString(16).padStart(6, '0')
+      const active = deps.store.aircraft === 'monoplane' && deps.store.monoPaint === route.paint
+      if (!ch1Done) {
+        return `<small class="unlockedNote">✦ 已解锁琥珀雨燕「${route.paint}」涂装（完成第一章解锁单翼机后可换装）</small>`
+      }
+      return `<button data-mono-paint="${liv?.id ?? ''}" class="${active ? 'chosen' : ''}"><i style="background:#${hex}"></i>${active ? '使用中' : '单翼换装'} · ${route.paint}</button>`
+    }
     const name = route?.paint ?? '晨曦红'
     const hex = (route?.colors[1] ?? 0xe73824).toString(16).padStart(6, '0')
     const key = route ? route.paint : '__default__'
-    return `<button data-paint="${key}" class="${deps.store.paint === name ? 'chosen' : ''}"><i style="background:#${hex}"></i>${deps.store.paint === name ? '使用中' : '换装'} · ${name}</button>`
+    const active = deps.store.aircraft === 'biplane' && deps.store.paint === name
+    return `<button data-paint="${key}" class="${active ? 'chosen' : ''}"><i style="background:#${hex}"></i>${active ? '使用中' : '双翼换装'} · ${name}</button>`
+  }
+
+  function renderHangar(grid: Element, refresh: () => void = book) {
+    const { store } = deps
+    const prog = chapter1Progress(store.photos, store.stamps, store.deliveries)
+    const shownCraft = deps.getShownAircraft()
+    const inHome = deps.getMode() === 'home'
+    const biplaneList = [
+      { name: '晨曦红', colors: [0xc32621, 0xe73824] as [number, number], hint: '晨曦号出厂原色', unlocked: true, route: undefined as RouteDef | undefined },
+      ...chapters.ch1.routes.map((r) => ({
+        name: r.paint,
+        colors: r.colors,
+        hint: `集齐第一章「${r.name}」4 处图鉴解锁`,
+        unlocked: !remaining(r, store.photos).length,
+        route: r as RouteDef | undefined,
+      })),
+    ]
+    grid.className = 'hangarWrap'
+    grid.innerHTML = `
+      <div class="hangarPlanes">
+        <div class="planeCard ${shownCraft === 'biplane' ? 'active' : ''}">
+          <div class="planeHead">
+            <div>
+              <strong>晨曦号 · 复古双翼机</strong>
+              <small>木布双翼 · 经典柔和巡航 · 专属第一章涂装</small>
+            </div>
+            <button data-hangar-craft="biplane" class="${store.aircraft === 'biplane' && shownCraft === 'biplane' ? 'chosen' : ''}">${store.aircraft === 'biplane' && shownCraft === 'biplane' ? '驾驶中' : '换乘此机'}</button>
+          </div>
+          <div class="planeStats">
+            <span>极速 <b>126 km/h</b></span>
+            <span>加速 <b>柔和</b></span>
+            <span>回转 <b>稳健</b></span>
+          </div>
+        </div>
+        <div class="planeCard ${shownCraft === 'monoplane' ? 'active' : ''} ${prog.unlocked ? '' : 'locked'}">
+          <div class="planeHead">
+            <div>
+              <strong>琥珀雨燕 · 单翼活塞机 ${prog.unlocked ? '✦' : '🔒'}</strong>
+              <small>低单翼流线轮裤 · 三叶金属桨 · 专属第二章成就涂装</small>
+            </div>
+            <button data-hangar-craft="monoplane" class="${shownCraft === 'monoplane' ? 'chosen' : ''}" ${prog.unlocked || inHome ? '' : 'disabled'}>${store.aircraft === 'monoplane' ? '驾驶中' : prog.unlocked ? '换乘此机' : shownCraft === 'monoplane' ? '预览中' : '预览机身'}</button>
+          </div>
+          <div class="planeStats">
+            <span>极速 <b>158+ km/h ↑</b></span>
+            <span>加速 <b>迅捷 ↑</b></span>
+            <span>回转 <b>宽弧高速</b></span>
+          </div>
+          ${
+            prog.unlocked
+              ? '<small class="unlockDone">✓ 第一章全部完成 · 已永久解锁，可在任意章节驾驶</small>'
+              : `<small class="unlockReq">完成第一章全部内容解锁驾驶：图鉴 <b>${prog.photos}/${prog.photosTotal}</b> · 邮票 <b>${prog.stamps}/${prog.stampsTotal}</b> · 投递 <b>${prog.deliveries}/${prog.deliveriesTotal}</b></small>`
+          }
+        </div>
+      </div>
+      <div class="liverySection">
+        <strong>${shownCraft === 'monoplane' ? '琥珀雨燕 · 第二章成就涂装' : '晨曦号 · 第一章航线涂装'}</strong>
+        <div class="liveryGrid">
+          ${
+            shownCraft === 'monoplane'
+              ? monoplaneLiveries
+                  .map((liv) => {
+                    const unlocked = isMonoplaneLiveryUnlocked(liv, store.photos, store.stamps, store.deliveries)
+                    const canEquip = prog.unlocked && unlocked
+                    const chosen = store.monoPaint === liv.name
+                    const c0 = liv.colors[0].toString(16).padStart(6, '0')
+                    const c1 = liv.colors[1].toString(16).padStart(6, '0')
+                    return `<button data-mono-paint="${liv.id}" class="liveryBtn ${chosen ? 'chosen' : ''} ${canEquip ? '' : 'locked'}" ${canEquip ? '' : 'disabled'}>
+                      <span class="swatchPair"><i style="background:#${c1}"></i><i style="background:#${c0}"></i></span>
+                      <div><b>${liv.name} ${chosen ? '· 当前' : ''}</b><small>${!unlocked ? liv.unlockHint : !prog.unlocked ? '已达成 · 解锁单翼机后可换装' : chosen ? '当前涂装' : '点击换装'}</small></div>
+                    </button>`
+                  })
+                  .join('')
+              : biplaneList
+                  .map((item) => {
+                    const chosen = store.paint === item.name
+                    const c0 = item.colors[0].toString(16).padStart(6, '0')
+                    const c1 = item.colors[1].toString(16).padStart(6, '0')
+                    const key = item.route ? item.route.paint : '__default__'
+                    return `<button data-paint="${key}" class="liveryBtn ${chosen ? 'chosen' : ''} ${item.unlocked ? '' : 'locked'}" ${item.unlocked ? '' : 'disabled'}>
+                      <span class="swatchPair"><i style="background:#${c1}"></i><i style="background:#${c0}"></i></span>
+                      <div><b>${item.name} ${chosen ? '· 使用中' : ''}</b><small>${item.unlocked ? (chosen ? '当前涂装' : '点击换装') : item.hint}</small></div>
+                    </button>`
+                  })
+                  .join('')
+          }
+        </div>
+      </div>`
+
+    grid.querySelectorAll<HTMLButtonElement>('[data-hangar-craft]').forEach((b) => {
+      b.onclick = () => {
+        const nextCraft = b.dataset.hangarCraft as AircraftId
+        if (nextCraft === 'monoplane' && !prog.unlocked) {
+          deps.onPreviewAircraft('monoplane')
+        } else {
+          deps.onSwitchAircraft(nextCraft)
+        }
+        refresh()
+      }
+    })
+    grid.querySelectorAll<HTMLButtonElement>('[data-paint]').forEach((b) => {
+      b.onclick = () => {
+        const name = b.dataset.paint!
+        const route = name === '__default__' ? undefined : chapters.ch1.routes.find((r) => r.paint === name)
+        deps.onEquipPaint(route)
+        refresh()
+      }
+    })
+    grid.querySelectorAll<HTMLButtonElement>('[data-mono-paint]').forEach((b) => {
+      b.onclick = () => {
+        const liv = monoplaneLiveries.find((l) => l.id === b.dataset.monoPaint)
+        if (!liv) return
+        deps.onEquipMonoPaint(liv)
+        refresh()
+      }
+    })
+  }
+
+  function openHangar() {
+    dialog('hangar', '云端机库 · 机型与涂装', '<div class="grid"></div>', true)
+    renderHangar(deps.article.querySelector('.grid')!, openHangar)
   }
 
   function missions() {
@@ -312,10 +469,10 @@ export function createJournalUI(deps: JournalDeps) {
             return `<button data-point="${id}" class="${deps.store.photos.has(id) ? 'done' : ''}">${deps.store.photos.has(id) ? '✓' : n + 1} ${world.items[n].name}</button>`
           })
           .join('')}</div>
-        ${left.length ? `<small>集齐解锁 · ${route.paint}涂装</small>` : paintButton(route)}</div>`
+        ${left.length ? `<small>集齐解锁 · ${ch.id === 'ch2' ? '琥珀雨燕「' + route.paint + '」' : route.paint}涂装</small>` : paintButton(route, ch.id === 'ch2')}</div>`
         })
         .join('')}
-      <div class="paintRow">${paintButton(undefined)}</div></div>`
+      <div class="paintRow">${ch.id === 'ch1' ? paintButton(undefined, false) : `<button id="openHangarFromRoutes">前往机库切换机型与成就涂装 →</button>`}</div></div>`
 
     const atlas = grid.querySelector<HTMLElement>('.atlas')!
     const pins = atlas.querySelectorAll('button')
@@ -349,10 +506,22 @@ export function createJournalUI(deps: JournalDeps) {
     grid.querySelectorAll<HTMLButtonElement>('[data-paint]').forEach((b) => {
       b.onclick = () => {
         const name = b.dataset.paint!
-        const route = name === '__default__' ? undefined : allRoutes.find((r) => r.paint === name)
+        const route = name === '__default__' ? undefined : chapters.ch1.routes.find((r) => r.paint === name)
         deps.onEquipPaint(route)
         book()
       }
+    })
+    grid.querySelectorAll<HTMLButtonElement>('[data-mono-paint]').forEach((b) => {
+      b.onclick = () => {
+        const liv = monoplaneLiveries.find((l) => l.id === b.dataset.monoPaint)
+        if (!liv) return
+        deps.onEquipMonoPaint(liv)
+        book()
+      }
+    })
+    bind('openHangarFromRoutes', () => {
+      filter = '机库'
+      book()
     })
   }
 
@@ -461,7 +630,7 @@ export function createJournalUI(deps: JournalDeps) {
       }
     </div>`
 
-    const tabs = ['全部', '山河志', '万物志', '已收录', '明信片', '云端邮差', '飞行邮票', '航图与任务']
+    const tabs = ['全部', '山河志', '万物志', '已收录', '明信片', '云端邮差', '飞行邮票', '航图与任务', '机库']
     dialog(
       'journal',
       `旅行手记 · ${ch.title}　<small>${chCollected} / ${world.items.length}</small>`,
@@ -519,6 +688,7 @@ export function createJournalUI(deps: JournalDeps) {
 
     if (filter === '航图与任务') return missions()
     const grid = deps.article.querySelector('.grid')!
+    if (filter === '机库') return renderHangar(grid)
     if (filter === '云端邮差') return renderAirMail(grid)
 
     if (filter === '飞行邮票') {
@@ -675,6 +845,7 @@ export function createJournalUI(deps: JournalDeps) {
     getModal: () => modal,
     getFilter: () => filter,
     openJournal: book,
+    openHangar,
     openHelp: help,
     openEnvironment: environment,
     openPause: pause,

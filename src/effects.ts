@@ -152,6 +152,11 @@ export function createFlightTrails(scene: T.Scene) {
     smokeStyleIndex = index
   }
 
+  function setWingTips(left: [number, number, number], right: [number, number, number]) {
+    localTips[0].set(left[0], left[1], left[2])
+    localTips[1].set(right[0], right[1], right[2])
+  }
+
   function update(
     dt: number,
     plane: T.Object3D,
@@ -279,7 +284,7 @@ export function createFlightTrails(scene: T.Scene) {
     sprayMesh.instanceMatrix.needsUpdate = true
   }
 
-  return { update, reset, setColor, setSmokeStyle }
+  return { update, reset, setColor, setSmokeStyle, setWingTips }
 }
 
 // ============================================================================

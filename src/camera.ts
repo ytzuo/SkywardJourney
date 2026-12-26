@@ -30,7 +30,9 @@ const offset = new T.Vector3()
 const lookTarget = new T.Vector3()
 const axisY = new T.Vector3(0, 1, 0)
 const localQuat = new T.Quaternion()
+const headQuat = new T.Quaternion()
 const euler = new T.Euler(0, 0, 0, 'YXZ')
+const headEuler = new T.Euler(0, 0, 0, 'YXZ')
 
 export type CameraPoseArgs = {
   cam: T.PerspectiveCamera
@@ -44,11 +46,33 @@ export type CameraPoseArgs = {
   zoom: number
   time: number
   clearanceAt: (x: number, z: number) => number
+  cockpitEye?: [number, number, number]
+  cockpitLookY?: number
+  wingCamOffset?: [number, number, number]
+  headYaw?: number
+  headPitch?: number
 }
 
 // Pure camera & aircraft placement helper for Home, 3 Flight Views, and 2 Photo Views.
 export function applyCameraPose(args: CameraPoseArgs) {
-  const { cam, plane, flight, mode, flightView, orbitPhoto, lookX, lookY, zoom, time, clearanceAt } = args
+  const {
+    cam,
+    plane,
+    flight,
+    mode,
+    flightView,
+    orbitPhoto,
+    lookX,
+    lookY,
+    zoom,
+    time,
+    clearanceAt,
+    cockpitEye = [0, 1.14, 0.5],
+    cockpitLookY = 0.34,
+    wingCamOffset = [6.45, 2.28, 1.28],
+    headYaw = 0,
+    headPitch = 0,
+  } = args
 
   if (mode === 'home') {
     cam.position.set(0, 87, 310)
@@ -70,21 +94,20 @@ export function applyCameraPose(args: CameraPoseArgs) {
 
   if (mode === 'flight') {
     if (flightView === 'cockpit') {
-      // Open-cockpit pilot eye: sits neatly behind the low aero windscreen & mahogany dash,
-      // with the upper wing cutout hugging the top canopy edge and an unobstructed horizon.
+      // Pilot eye: sits cleanly behind the mahogany 3-gauge dashboard with smooth arrow-key head look.
       euler.set(flight.pitch, flight.yaw, flight.visualRoll, 'YXZ')
       localQuat.setFromEuler(euler)
-      offset.set(0, 1.14, 0.5).applyQuaternion(localQuat)
+      offset.set(cockpitEye[0], cockpitEye[1], cockpitEye[2]).applyQuaternion(localQuat)
       cam.position.copy(flight.pos).add(offset)
-      lookTarget.set(0, 0.34, -26).applyQuaternion(localQuat).add(flight.pos)
-      cam.up.set(0, 1, 0).applyQuaternion(localQuat)
-      cam.lookAt(lookTarget)
-      cam.up.set(0, 1, 0)
+      const basePitch = Math.atan2(cockpitLookY - cockpitEye[1], 26)
+      headEuler.set(basePitch + headPitch, headYaw, 0, 'YXZ')
+      headQuat.setFromEuler(headEuler)
+      cam.quaternion.copy(localQuat).multiply(headQuat)
     } else if (flightView === 'wing') {
-      // Cinematic right-wingtip mount framing struts, fuselage, propeller & sweeping scenery.
+      // Cinematic right-wingtip mount framing wing, fuselage, propeller & sweeping scenery.
       euler.set(flight.pitch, flight.yaw, flight.visualRoll, 'YXZ')
       localQuat.setFromEuler(euler)
-      offset.set(6.45, 2.28, 1.28).applyQuaternion(localQuat)
+      offset.set(wingCamOffset[0], wingCamOffset[1], wingCamOffset[2]).applyQuaternion(localQuat)
       cam.position.copy(flight.pos).add(offset)
       cam.position.y = Math.max(cam.position.y, clearanceAt(cam.position.x, cam.position.z) + 2.2, 2.2)
       lookTarget.set(-1.3, 0.45, -14.5).applyQuaternion(localQuat).add(flight.pos)
@@ -121,7 +144,7 @@ export function applyCameraPose(args: CameraPoseArgs) {
 }
 
 export function targetFlightFov(speed: number, flightView: FlightView) {
-  if (flightView === 'cockpit') return 66 + T.MathUtils.smoothstep(speed, 11, 43) * 6
-  if (flightView === 'wing') return 58 + T.MathUtils.smoothstep(speed, 11, 43) * 8
-  return 53.5 + T.MathUtils.smoothstep(speed, 11, 43) * 9.5
+  if (flightView === 'cockpit') return 66 + T.MathUtils.smoothstep(speed, 11, 54) * 7.5
+  if (flightView === 'wing') return 58 + T.MathUtils.smoothstep(speed, 11, 54) * 9.5
+  return 53.5 + T.MathUtils.smoothstep(speed, 11, 54) * 11.5
 }

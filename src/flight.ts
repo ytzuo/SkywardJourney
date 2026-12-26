@@ -1,10 +1,61 @@
 import { radius } from './frontier'
 import { Vector3, MathUtils } from 'three'
 import { clearance } from './world'
+import type { AircraftId } from './plane'
 const { clamp, damp } = MathUtils
 
 export const cruise = 0.5
 export const ceiling = 285
+
+export type FlightProfile = {
+  engineDamp: number
+  propSpinRate: number
+  rollSpinTime: number
+  maxRoll: number
+  rollDamp: number
+  turnRate: number
+  maxPitch: number
+  pitchDamp: number
+  baseSpeed: number
+  throttleSpeed: number
+  minSpeed: number
+  maxSpeed: number
+  speedDamp: number
+}
+
+export const flightProfiles: Record<AircraftId, FlightProfile> = {
+  biplane: {
+    engineDamp: 7,
+    propSpinRate: 37,
+    rollSpinTime: 0.92,
+    maxRoll: 0.79,
+    rollDamp: 4.4,
+    turnRate: 1.18,
+    maxPitch: 0.61,
+    pitchDamp: 3.7,
+    baseSpeed: 11,
+    throttleSpeed: 24,
+    minSpeed: 10,
+    maxSpeed: 43,
+    speedDamp: 1.55,
+  },
+  // 「琥珀雨燕」单翼活塞机：更高极速、更快加速与滚转响应，高速下具有更宽广优雅的回转半径
+  monoplane: {
+    engineDamp: 10.5,
+    propSpinRate: 46,
+    rollSpinTime: 0.68,
+    maxRoll: 0.88,
+    rollDamp: 5.8,
+    turnRate: 0.84,
+    maxPitch: 0.65,
+    pitchDamp: 4.5,
+    baseSpeed: 12.5,
+    throttleSpeed: 31.5,
+    minSpeed: 11,
+    maxSpeed: 54,
+    speedDamp: 2.35,
+  },
+}
 
 const scenicWaypoints: [number, number, number][] = [
   [-24, 62, -90], // Seven-arch bridge
@@ -32,13 +83,24 @@ export class Flight {
   private scenicIdx = 0
   private clearanceAt: (x: number, z: number) => number
   private waypoints: readonly [number, number, number][]
+  private profile: FlightProfile
+  private turnRadius: number
 
   constructor(
     clearanceAt: (x: number, z: number) => number = clearance,
     waypoints: readonly [number, number, number][] = scenicWaypoints,
+    aircraft: AircraftId = 'biplane',
+    turnRadius = radius,
   ) {
     this.clearanceAt = clearanceAt
     this.waypoints = waypoints
+    this.profile = flightProfiles[aircraft]
+    this.turnRadius = turnRadius
+    this.speed = this.profile.baseSpeed + this.profile.throttleSpeed * cruise
+  }
+
+  setProfile(aircraft: AircraftId) {
+    this.profile = flightProfiles[aircraft]
   }
 
   setThrottle(value: number) {
@@ -91,33 +153,34 @@ export class Flight {
   }
 
   step(dt: number, steer: number, lift: number, throttleInput: number, updraft = 0) {
+    const p = this.profile
     if (throttleInput) this.setThrottle(this.throttle + throttleInput * dt * 0.8)
-    this.engine = damp(this.engine, this.throttle, 7, dt)
-    this.propeller = (this.propeller + 37 * this.rpmScale * dt) % (Math.PI * 2)
+    this.engine = damp(this.engine, this.throttle, p.engineDamp, dt)
+    this.propeller = (this.propeller + p.propSpinRate * this.rpmScale * dt) % (Math.PI * 2)
     if (this.isRolling) {
-      this.rollSpin += dt / 0.92
+      this.rollSpin += dt / p.rollSpinTime
       if (this.rollSpin >= 1) this.rollSpin = 0
     }
     const r = Math.hypot(this.pos.x, this.pos.z)
-    if (r > radius) this.turnBack = true
-    if (r < radius - 75) this.turnBack = false
+    if (r > this.turnRadius) this.turnBack = true
+    if (r < this.turnRadius - 75) this.turnBack = false
     if (this.turnBack) {
       const delta = Math.atan2(this.pos.x, this.pos.z) - this.yaw
       steer = -clamp(Math.atan2(Math.sin(delta), Math.cos(delta)) * 2, -1, 1)
       lift = clamp((105 - this.pos.y) / 24, -0.5, 0.55)
     }
-    this.roll = damp(this.roll, -steer * 0.79, 4.4, dt)
-    this.yaw += this.roll * 1.18 * dt
+    this.roll = damp(this.roll, -steer * p.maxRoll, p.rollDamp, dt)
+    this.yaw += this.roll * p.turnRate * dt
     // Ease out of dives and climbs before the hard clearance limits.
     const minY = Math.max(5, this.clearanceAt(this.pos.x, this.pos.z) + 7)
     const margin = lift < 0 ? this.pos.y - minY : ceiling - this.pos.y
     const authority = clamp(margin / (0.45 * this.speed), 0, 1)
     const climb = lift > 0 ? 0.45 + Math.min(this.engine, cruise) * 1.1 : 1
-    this.pitch = damp(this.pitch, lift * 0.61 * authority * climb, 3.7, dt)
+    this.pitch = damp(this.pitch, lift * p.maxPitch * authority * climb, p.pitchDamp, dt)
     // Retain a safe gliding speed at idle. Banking costs a little airspeed.
     const target =
-      11 + 24 * this.engine - this.pitch * (this.pitch > 0 ? 10 : 14) - this.roll ** 2 * 2 + updraft * 4.5
-    this.speed = damp(this.speed, clamp(target, 10, 43), 1.55, dt)
+      p.baseSpeed + p.throttleSpeed * this.engine - this.pitch * (this.pitch > 0 ? 10 : 14) - this.roll ** 2 * 2 + updraft * 4.5
+    this.speed = damp(this.speed, clamp(target, p.minSpeed, p.maxSpeed), p.speedDamp, dt)
     const flat = Math.cos(this.pitch) * dt * this.speed
     this.pos.x -= Math.sin(this.yaw) * flat
     this.pos.z -= Math.cos(this.yaw) * flat

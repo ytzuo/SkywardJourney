@@ -45,12 +45,23 @@ export class FlightInput {
     this.drag = undefined
   }
 
-  readControls() {
+  readControls(inCockpit = false) {
     const down = (...k: string[]) => Number(k.some((x) => this.keys.has(x)))
+    if (inCockpit) {
+      return {
+        x: down('KeyD') - down('KeyA') + this.stick.x,
+        y: down('KeyS') - down('KeyW') + this.stick.y,
+        th: down('ShiftLeft', 'ShiftRight') - down('Space'),
+        headX: down('ArrowRight') - down('ArrowLeft'),
+        headY: down('ArrowUp') - down('ArrowDown'),
+      }
+    }
     return {
       x: down('KeyD', 'ArrowRight') - down('KeyA', 'ArrowLeft') + this.stick.x,
       y: down('KeyS', 'ArrowDown') - down('KeyW', 'ArrowUp') + this.stick.y,
       th: down('ShiftLeft', 'ShiftRight') - down('Space'),
+      headX: 0,
+      headY: 0,
     }
   }
 

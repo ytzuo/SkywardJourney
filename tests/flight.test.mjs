@@ -12,14 +12,27 @@ const { Flight, ceiling } = await vite.ssrLoadModule('/src/flight.ts')
 const { StampTracker, flightStamps, smokeStyles } = await vite.ssrLoadModule('/src/stamps.ts')
 const { ratePhoto, pilotPassport, recommendNext, nearbyUndiscovered } = await vite.ssrLoadModule('/src/progression.ts')
 const { valley, ground, surfaceHeight } = await vite.ssrLoadModule('/src/world.ts')
-const { biplane } = await vite.ssrLoadModule('/src/plane.ts')
+const { biplane, monoplane } = await vite.ssrLoadModule('/src/plane.ts')
 const { routes, remaining, region } = await vite.ssrLoadModule('/src/expeditions.ts')
 const { departures, radius, extent, gorge } = await vite.ssrLoadModule('/src/frontier.ts')
 const { conditions, cycle } = await vite.ssrLoadModule('/src/climate.ts')
 const { airMailMissions, createAirMailSystem, findDropTarget } = await vite.ssrLoadModule('/src/mail.ts')
 const { applyCameraPose, nextFlightView, targetFlightFov } = await vite.ssrLoadModule('/src/camera.ts')
 const { SkywardStore } = await vite.ssrLoadModule('/src/storage.ts')
-const { chapters, Ch2StampTracker, allRoutes, allSubjectIds } = await vite.ssrLoadModule('/src/chapter.ts')
+const {
+  chapters,
+  Ch2StampTracker,
+  allRoutes,
+  allSubjectIds,
+  ch1SubjectIds,
+  ch1StampIds,
+  ch1MailIds,
+  ch2StampIds,
+  ch2MailIds,
+  chapter1Progress,
+  monoplaneLiveries,
+  isMonoplaneLiveryUnlocked,
+} = await vite.ssrLoadModule('/src/chapter.ts')
 const { musicProfile } = await vite.ssrLoadModule('/src/music.ts')
 await vite.close()
 
@@ -510,10 +523,11 @@ test('chapter 2 builds sixteen unique wonders, valid building finishes, visible 
 
 test('chapter 2 departures clear terrain, turn back safely, and support dynamic train airmail, stamps, and music', () => {
   const ch2 = chapters.ch2
+  assert.ok(ch2.radius > radius + 500, 'chapter 2 map is significantly expanded for faster aircraft')
   for (const { name, x, y, z, yaw } of ch2.departures) {
     assert.equal(ch2.region(x, z), name)
     assert.ok(y >= ch2.surfaceHeight(x, z) + 7, name)
-    const f = new Flight(ch2.clearance, ch2.scenicWaypoints)
+    const f = new Flight(ch2.clearance, ch2.scenicWaypoints, 'monoplane', ch2.radius)
     f.pos.set(x, y, z)
     f.yaw = yaw
     let turned = false
@@ -553,8 +567,8 @@ test('chapter 2 departures clear terrain, turn back safely, and support dynamic 
   const feed = (dt, p, g, tp) => {
     for (const id of tracker.step(dt, p, g, tp)) got.add(id)
   }
-  feed(0.1, new T.Vector3(0, 60, -1035), 25, trainPt)
-  feed(0.1, new T.Vector3(0, 60, -1045), 25, trainPt)
+  feed(0.1, new T.Vector3(0, 60, -1415), 25, trainPt)
+  feed(0.1, new T.Vector3(0, 60, -1425), 25, trainPt)
   feed(0.1, new T.Vector3(1385, 22, 198), -2, trainPt)
   feed(0.1, new T.Vector3(1385, 22, 208), -2, trainPt)
   for (let i = 0; i < 32; i++) feed(0.1, new T.Vector3(trainPt.x + 12, 12, trainPt.z), -2, trainPt)
@@ -564,4 +578,167 @@ test('chapter 2 departures clear terrain, turn back safely, and support dynamic 
   }
   assert.equal(musicProfile('valley', 1, false, 0, 'ch2').timbre, 'chime')
   assert.equal(musicProfile('canyon', 1, false, 0, 'ch2').timbre, 'piano')
+})
+
+test('monoplane builds cleanly, paints reversibly, and outperforms biplane in top speed, acceleration, and turning', () => {
+  const mono = monoplane()
+  const body = mono.plane.children[0].children[0]
+  const color = body.geometry.getAttribute('color')
+  const before = Float32Array.from(color.array)
+  const count = body.geometry.getAttribute('position').count
+  mono.paint([0xc42822, 0xf6cf68])
+  assert.equal(body.geometry.getAttribute('position').count, count)
+  assert.notDeepEqual(Float32Array.from(color.array), before)
+  mono.paint()
+  assert.deepEqual(Float32Array.from(color.array), before)
+
+  // Verify cockpit view, animation & camera poses stay finite
+  mono.setCockpitView(true)
+  mono.animate(1.5, 12, 0.4, 0.15, 42, 0.8, 0.4)
+  assert.ok(Math.abs(mono.horizonUniforms.uRoll.value - 0.4) < 1e-6)
+  const cam = new T.PerspectiveCamera(54, 1.6, 0.18, 3000)
+  const fMono = new Flight(undefined, undefined, 'monoplane')
+  for (const view of ['third', 'cockpit', 'wing']) {
+    applyCameraPose({
+      cam,
+      plane: mono.plane,
+      flight: fMono,
+      mode: 'flight',
+      flightView: view,
+      orbitPhoto: false,
+      lookX: 0,
+      lookY: 0,
+      zoom: 1,
+      time: 2,
+      clearanceAt: surfaceHeight,
+      cockpitEye: mono.cockpitEye,
+      cockpitLookY: mono.cockpitLookY,
+      wingCamOffset: mono.wingCamOffset,
+    })
+    assert.ok(cam.position.toArray().every(Number.isFinite), view)
+  }
+
+  // Verify cockpit head-look turns left/right/up/down and returns cleanly to forward view
+  const fwd = new T.Vector3()
+  const lookDir = (headYaw, headPitch) => {
+    applyCameraPose({
+      cam,
+      plane: mono.plane,
+      flight: fMono,
+      mode: 'flight',
+      flightView: 'cockpit',
+      orbitPhoto: false,
+      lookX: 0,
+      lookY: 0,
+      zoom: 1,
+      time: 2,
+      clearanceAt: surfaceHeight,
+      cockpitEye: mono.cockpitEye,
+      cockpitLookY: mono.cockpitLookY,
+      headYaw,
+      headPitch,
+    })
+    return cam.getWorldDirection(fwd.clone())
+  }
+  const center = lookDir(0, 0)
+  const left = lookDir(1.2, 0)
+  const right = lookDir(-1.2, 0)
+  const up = lookDir(0, 0.5)
+  const down = lookDir(0, -0.35)
+  assert.ok(left.x < -0.7 && right.x > 0.7, 'cockpit head turns left and right')
+  assert.ok(up.y > center.y + 0.3 && down.y < center.y - 0.25, 'cockpit head tilts up and down')
+  assert.ok(lookDir(0, 0).distanceTo(center) < 1e-6, 'cockpit head returns to straight ahead')
+
+  // Compare acceleration (from idle to full throttle), top speed, and turning rate vs biplane
+  const biAcc = new Flight(undefined, undefined, 'biplane')
+  const monoAcc = new Flight(undefined, undefined, 'monoplane')
+  biAcc.setThrottle(0)
+  monoAcc.setThrottle(0)
+  for (let i = 0; i < 60 * 5; i++) {
+    biAcc.step(1 / 60, 0, 0, 0)
+    monoAcc.step(1 / 60, 0, 0, 0)
+  }
+  const biStart = biAcc.speed
+  const monoStart = monoAcc.speed
+  biAcc.setThrottle(1)
+  monoAcc.setThrottle(1)
+  for (let i = 0; i < 90; i++) {
+    biAcc.step(1 / 60, 0, 0, 0)
+    monoAcc.step(1 / 60, 0, 0, 0)
+  }
+  assert.ok(monoAcc.speed - monoStart > biAcc.speed - biStart, 'monoplane accelerates faster')
+
+  for (let i = 0; i < 60 * 8; i++) {
+    biAcc.step(1 / 60, 0, 0, 0)
+    monoAcc.step(1 / 60, 0, 0, 0)
+  }
+  assert.ok(monoAcc.speed > biAcc.speed + 6, 'monoplane reaches higher top speed')
+
+  const biTurn = new Flight(undefined, undefined, 'biplane')
+  const monoTurn = new Flight(undefined, undefined, 'monoplane')
+  biTurn.setThrottle(1)
+  monoTurn.setThrottle(1)
+  for (let i = 0; i < 60 * 5; i++) {
+    biTurn.step(1 / 60, 0, 0, 0)
+    monoTurn.step(1 / 60, 0, 0, 0)
+  }
+  const biYaw0 = biTurn.yaw
+  const monoYaw0 = monoTurn.yaw
+  for (let i = 0; i < 120; i++) {
+    biTurn.step(1 / 60, 1, 0, 0)
+    monoTurn.step(1 / 60, 1, 0, 0)
+  }
+  const biTurnRadius = (biTurn.speed * 2) / Math.abs(biTurn.yaw - biYaw0)
+  const monoTurnRadius = (monoTurn.speed * 2) / Math.abs(monoTurn.yaw - monoYaw0)
+  assert.ok(monoTurnRadius > biTurnRadius * 1.35, 'faster monoplane carves a wider turning radius')
+})
+
+test('monoplane unlocks strictly upon completing all of Chapter 1, and Chapter 2 achievements unlock its liveries', () => {
+  const photos = new Map()
+  const stamps = new Map()
+  const deliveries = new Map()
+  const dummyCard = { src: 'data:image/jpeg;base64,abc', date: '2026/12/25', stars: 2 }
+
+  assert.equal(chapter1Progress(photos, stamps, deliveries).unlocked, false)
+  for (const id of ch1SubjectIds) photos.set(id, dummyCard)
+  for (const id of ch1StampIds) stamps.set(id, '2026/12/25')
+  // Still missing 1 Chapter 1 mail delivery -> must remain locked
+  for (const id of ch1MailIds.slice(0, -1)) deliveries.set(id, '2026/12/25')
+  assert.equal(chapter1Progress(photos, stamps, deliveries).unlocked, false)
+
+  // Complete final Chapter 1 mail -> unlocked!
+  deliveries.set(ch1MailIds[ch1MailIds.length - 1], '2026/12/25')
+  assert.equal(chapter1Progress(photos, stamps, deliveries).unlocked, true)
+
+  // Chapter 2 achievement liveries for the monoplane
+  const routeLiv = monoplaneLiveries.find((l) => l.kind === 'route')
+  const stampLiv = monoplaneLiveries.find((l) => l.kind === 'ch2_stamps')
+  const mailLiv = monoplaneLiveries.find((l) => l.kind === 'ch2_mails')
+  assert.ok(routeLiv && stampLiv && mailLiv)
+  assert.equal(isMonoplaneLiveryUnlocked(routeLiv, photos, stamps, deliveries), false)
+  assert.equal(isMonoplaneLiveryUnlocked(stampLiv, photos, stamps, deliveries), false)
+  assert.equal(isMonoplaneLiveryUnlocked(mailLiv, photos, stamps, deliveries), false)
+
+  for (const id of chapters.ch2.routes[0].ids) photos.set(id, dummyCard)
+  for (const id of ch2StampIds) stamps.set(id, '2026/12/25')
+  for (const id of ch2MailIds) deliveries.set(id, '2026/12/25')
+  assert.equal(isMonoplaneLiveryUnlocked(routeLiv, photos, stamps, deliveries), true)
+  assert.equal(isMonoplaneLiveryUnlocked(stampLiv, photos, stamps, deliveries), true)
+  assert.equal(isMonoplaneLiveryUnlocked(mailLiv, photos, stamps, deliveries), true)
+
+  // Backup export & import preserves unlocked monoplane and its Chapter 2 livery
+  const storeA = new SkywardStore()
+  for (const [k, v] of photos) storeA.photos.set(k, v)
+  for (const [k, v] of stamps) storeA.stamps.set(k, v)
+  for (const [k, v] of deliveries) storeA.deliveries.set(k, v)
+  storeA.saveAircraft('monoplane')
+  assert.equal(storeA.aircraft, 'monoplane')
+  storeA.saveMonoPaint(stampLiv.name)
+  const backup = storeA.exportBackup()
+
+  const storeB = new SkywardStore()
+  const res = storeB.importBackup(backup, allSubjectIds, [])
+  assert.equal(res.ok, true)
+  assert.equal(storeB.aircraft, 'monoplane')
+  assert.equal(storeB.monoPaint, stampLiv.name)
 })

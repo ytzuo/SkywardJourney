@@ -111,8 +111,8 @@ export const ch2MailMissions: AirMailMission[] = [
     from: '盐晶风向塔守望员',
     to: '绿洲圆顶商队驿站',
     regionName: '鎏金沙海',
-    target: new T.Vector3(110, 18, -1360),
-    dropRadius: 145,
+    target: new T.Vector3(150, 20, -1965),
+    dropRadius: 155,
     brief: '装满清凉盐晶薄荷茶的铜壶，越过北境风蚀巨拱空投到绿洲圆顶驿站。',
     reply: '午后沙海正热得发烫，天上飘来的薄荷盐茶救了整支沙舟商队！等你下次飞过沙丘时，我们会扬起最高那面金帆向你打招呼。',
     replySign: '—— 鎏金沙海 · 绿洲驿站长',
@@ -137,9 +137,9 @@ export const ch2MailMissions: AirMailMission[] = [
     from: '绯崖紫金农舍',
     to: '绯樱温泉旅馆女将',
     regionName: '绯樱火口湖',
-    target: new T.Vector3(-195, 42, 1250),
-    dropRadius: 145,
-    brief: '刚烤好的薰衣草蜂蜜樱花点心礼盒，向南飞入火山口碧玉湖，空投给西岸樱林中的温泉旅馆。',
+    target: new T.Vector3(-234, 42, 1780),
+    dropRadius: 165,
+    brief: '刚烤好的薰衣草蜂蜜樱花点心礼盒，向南飞入火山口碧玉湖，空投给临水而建、红桥连岛的绯樱温泉大旅馆。',
     reply: '点心盒子带着樱花瓣一起落进了旅馆庭院！泡完温泉的客人们分着吃得格外开心，下次天黑前飞来，我们为你点亮整排暖橘障子灯。',
     replySign: '—— 绯樱温泉旅馆 · 女将',
     color: '#d46a88',
@@ -150,8 +150,8 @@ export const ch2MailMissions: AirMailMission[] = [
     from: '镜海盐原测绘局',
     to: '玄武飞艇系留港船长',
     regionName: '玄武风原',
-    target: new T.Vector3(-1265, 136, -45),
-    dropRadius: 150,
+    target: new T.Vector3(-1760, 136, -65),
+    dropRadius: 160,
     brief: '精密校准过的黄铜气压仪，向西爬升至百米玄武岩台地，投向双塔系留港上的银金气象飞艇。',
     reply: '西风强劲，你的邮包却像长了眼睛一样落在栈桥正中！有了新气压仪，明天我们的巨型气象飞艇就能升入星轨云海观测云龙了。',
     replySign: '—— 玄武系留港 · 气象船长',
@@ -163,8 +163,8 @@ export const ch2MailMissions: AirMailMission[] = [
     from: '镜海钟楼水站',
     to: '星象钟楼浮城司辰官',
     regionName: '星轨云海',
-    target: new T.Vector3(-225, 256, -215),
-    dropRadius: 160,
+    target: new T.Vector3(-320, 258, -310),
+    dropRadius: 165,
     isSkyTarget: true,
     brief: '一把刻着星轨纹样的黄铜发条钥匙，借热气流爬升至 240 米以上西北云海，空投到巨型齿轮环绕的星象浮城。',
     reply: '钥匙落进钟楼广场的那一刻，三座黄铜巨轮同时发出了清脆的共鸣！云龙也在钟声里盘旋了一整圈，祝你航程常伴顺风与星光。',
@@ -242,8 +242,8 @@ export class Ch2StampTracker {
     const unlocked: string[] = []
     const p = this.prev
     if (p) {
-      // 1. Fly under Golden Dune Arch (z = -1040, |x| < 38, y < 86)
-      if (crossed(p.z, pos.z, -1040) && Math.abs(pos.x) < 38 && pos.y < 92) {
+      // 1. Fly under Golden Dune Arch (z = -1420, |x| < 38, y < 92)
+      if (crossed(p.z, pos.z, -1420) && Math.abs(pos.x) < 38 && pos.y < 92) {
         unlocked.push('ch2_dune_arch')
       }
       // 2. Fly through Crimson Secret Cove Sea Arch (x around 1385, z = 203, y < 44)
@@ -291,29 +291,29 @@ const ch1AtlasSvg = `<svg viewBox="-${extent} -${extent} ${2 * extent} ${2 * ext
 </svg>`
 
 const ch2AtlasSvg = `<svg viewBox="-${ch2Extent} -${ch2Extent} ${2 * ch2Extent} ${2 * ch2Extent}" aria-hidden="true">
-  <circle r="${ch2Radius}" fill="#dfd2b0" stroke="#957645" stroke-width="6" stroke-dasharray="14 12"/>
-  <path fill="#7ecce2" stroke="#f4ebd2" stroke-width="38" d="M-592 -168Q-450 -695 60 -630T612 -120Q704 320 297 552T-590 232Z"/>
-  <circle cx="0" cy="0" r="76" fill="#f5efe0"/>
-  <ellipse cx="205" cy="150" rx="115" ry="58" fill="#efe2be"/>
-  <path fill="#e8ba6a" d="M-640 -760 Q-200 -1450 0 -1640 Q280 -1450 640 -760 Z"/>
-  <ellipse cx="40" cy="-1340" rx="115" ry="95" fill="#4f9b8c"/>
-  <circle cx="0" cy="1265" r="415" fill="#e9a9bc" stroke="#9b7b86" stroke-width="32"/>
-  <circle cx="0" cy="1265" r="215" fill="#52b2b6"/>
-  <path fill="#6d7885" d="M-1620 -380 L-860 -420 L-860 390 L-1620 350 Z"/>
-  <path fill="#c9744d" d="M800 -430L1430 -440L1590 280L1360 460L850 370Z"/>
-  <path fill="#509fbd" d="M1435 -1080 A1800 1800 0 0 1 1435 1080 Q1260 580 1460 250L1430 130L1410 276L1350 269L1340 133L978 137L978 -65L1270 -65L1450 -140Q1310 -600 1435 -1080Z"/>
-  <path stroke="#fbecd2" stroke-width="18" fill="none" d="M1210 -90H1330L1390 -26 M1190 176L1320 89 M980 -65H1250"/>
-  <rect x="-832" y="-32" width="260" height="144" fill="#83cdbf" stroke="#fbecd2" stroke-width="16"/>
-  <g stroke="#a84029" stroke-width="10" fill="none">
+  <circle r="${ch2Radius}" fill="#dfd2b0" stroke="#957645" stroke-width="8" stroke-dasharray="18 14"/>
+  <path fill="#7ecce2" stroke="#f4ebd2" stroke-width="40" d="M-592 -168Q-450 -695 60 -630T612 -120Q704 320 297 552T-590 232Z"/>
+  <circle cx="0" cy="0" r="78" fill="#f5efe0"/>
+  <ellipse cx="205" cy="150" rx="118" ry="60" fill="#efe2be"/>
+  <path fill="#e8ba6a" d="M-920 -820 Q-260 -1980 0 -2260 Q380 -1980 920 -820 Z"/>
+  <ellipse cx="60" cy="-1940" rx="150" ry="125" fill="#4f9b8c"/>
+  <circle cx="0" cy="1780" r="545" fill="#e9a9bc" stroke="#9b7b86" stroke-width="38"/>
+  <circle cx="0" cy="1780" r="295" fill="#52b2b6"/>
+  <path fill="#6d7885" d="M-2260 -520 L-860 -520 L-860 520 L-2260 520 Z"/>
+  <path fill="#c9744d" d="M800 -540L1440 -540L1600 320L1360 560L850 480Z"/>
+  <path fill="#509fbd" d="M1440 -1980 A2450 2450 0 0 1 1440 1980 Q1260 660 1460 250L1430 130L1410 276L1350 269L1340 133L978 137L978 -65L1270 -65L1450 -140Q1310 -780 1440 -1980Z"/>
+  <path stroke="#fbecd2" stroke-width="20" fill="none" d="M1210 -90H1330L1390 -26 M1190 176L1320 89 M980 -65H1250"/>
+  <rect x="-832" y="-32" width="260" height="144" fill="#83cdbf" stroke="#fbecd2" stroke-width="18"/>
+  <g stroke="#a84029" stroke-width="12" fill="none">
     <path d="${linePath(false)}"/><path d="${linePath(true)}"/>
   </g>
-  <path d="${linePath(false)}" stroke="#ffebbc" stroke-width="4" stroke-dasharray="18 15" fill="none"/>
-  <g font-size="78" font-weight="bold" text-anchor="middle" fill="#213e42">
-    <text x="-706" y="202">西岸盐场</text><text x="195" y="305">钟楼水站</text>
+  <path d="${linePath(false)}" stroke="#ffebbc" stroke-width="5" stroke-dasharray="22 18" fill="none"/>
+  <g font-size="90" font-weight="bold" text-anchor="middle" fill="#213e42">
+    <text x="-706" y="218">西岸盐场</text><text x="195" y="320">钟楼水站</text>
   </g>
-  <g font-size="120" font-weight="bold" text-anchor="middle" fill="#213e42">
-    <text y="-1540">鎏金沙海</text><text y="1560">绯樱火口湖</text>
-    <text x="-1290" y="-490">玄武风原</text><text x="1290" y="-490">绯崖海港</text>
+  <g font-size="148" font-weight="bold" text-anchor="middle" fill="#213e42">
+    <text y="-2120">鎏金沙海</text><text y="2200">绯樱火口湖</text>
+    <text x="-1660" y="-620">玄武风原</text><text x="1660" y="-620">绯崖海港</text>
   </g>
 </svg>`
 
@@ -363,11 +363,12 @@ export const chapters: Record<ChapterId, ChapterSpec> = {
       [junction, 72, islandZ],
       [1160, 88, -60],
       [1370, 76, 42],
-      [0, 92, -1040],
-      [0, 118, 1260],
-      [-1265, 168, -45],
-      [-225, 262, -215],
-      [210, 265, 180],
+      [0, 92, -1420],
+      [150, 96, -1965],
+      [0, 128, 1780],
+      [-1760, 172, -65],
+      [-320, 264, -310],
+      [340, 266, 280],
     ],
     ground: ch2Ground,
     surfaceHeight: ch2SurfaceHeight,
@@ -388,3 +389,99 @@ export const allRoutes: RouteDef[] = [...chapters.ch1.routes, ...chapters.ch2.ro
 export const allMailMissions: AirMailMission[] = [...chapters.ch1.mails, ...chapters.ch2.mails]
 export const allStamps: StampDef[] = [...chapters.ch1.stamps, ...chapters.ch2.stamps]
 export const allSubjectIds: string[] = allRoutes.flatMap((r) => r.ids)
+
+export const ch1SubjectIds: string[] = chapters.ch1.routes.flatMap((r) => r.ids)
+export const ch1StampIds: string[] = chapters.ch1.stamps.map((s) => s.id)
+export const ch1MailIds: string[] = chapters.ch1.mails.map((m) => m.id)
+export const ch2StampIds: string[] = chapters.ch2.stamps.map((s) => s.id)
+export const ch2MailIds: string[] = chapters.ch2.mails.map((m) => m.id)
+
+export type Chapter1Progress = {
+  unlocked: boolean
+  photos: number
+  photosTotal: number
+  stamps: number
+  stampsTotal: number
+  deliveries: number
+  deliveriesTotal: number
+}
+
+// Completing ALL of Chapter 1 (24 photos + 6 flight stamps + 6 airmail deliveries) unlocks the monoplane.
+export function chapter1Progress(
+  photos: ReadonlyMap<string, unknown>,
+  stamps: ReadonlyMap<string, unknown>,
+  deliveries: ReadonlyMap<string, unknown>,
+): Chapter1Progress {
+  let p = 0
+  for (const id of ch1SubjectIds) if (photos.has(id)) p++
+  let s = 0
+  for (const id of ch1StampIds) if (stamps.has(id)) s++
+  let d = 0
+  for (const id of ch1MailIds) if (deliveries.has(id)) d++
+  return {
+    unlocked: p >= ch1SubjectIds.length && s >= ch1StampIds.length && d >= ch1MailIds.length,
+    photos: p,
+    photosTotal: ch1SubjectIds.length,
+    stamps: s,
+    stampsTotal: ch1StampIds.length,
+    deliveries: d,
+    deliveriesTotal: ch1MailIds.length,
+  }
+}
+
+export type MonoplaneLivery = {
+  id: string
+  name: string
+  colors: [number, number]
+  unlockHint: string
+  kind: 'default' | 'route' | 'ch2_stamps' | 'ch2_mails'
+  routeName?: string
+}
+
+export const monoplaneLiveries: readonly MonoplaneLivery[] = [
+  {
+    id: 'amber_default',
+    name: '琥珀原色',
+    colors: [0xd96b27, 0xe8ddc6],
+    unlockHint: '随单翼机自带',
+    kind: 'default',
+  },
+  ...ch2Routes.map((r, i) => ({
+    id: `ch2_route_${i}`,
+    name: r.paint,
+    colors: r.colors,
+    unlockHint: `集齐第二章「${r.name}」4 处图鉴解锁`,
+    kind: 'route' as const,
+    routeName: r.name,
+  })),
+  {
+    id: 'ch2_stamps',
+    name: '红崖竞速',
+    colors: [0xc42822, 0xf6cf68],
+    unlockHint: '集齐第二章全部 6 枚飞行邮票解锁',
+    kind: 'ch2_stamps',
+  },
+  {
+    id: 'ch2_mails',
+    name: '云端黑金',
+    colors: [0x232a34, 0xf0be4a],
+    unlockHint: '完成第二章全部 6 封空投来信解锁',
+    kind: 'ch2_mails',
+  },
+]
+
+export function isMonoplaneLiveryUnlocked(
+  livery: MonoplaneLivery,
+  photos: ReadonlyMap<string, unknown>,
+  stamps: ReadonlyMap<string, unknown>,
+  deliveries: ReadonlyMap<string, unknown>,
+): boolean {
+  if (livery.kind === 'default') return true
+  if (livery.kind === 'route') {
+    const route = ch2Routes.find((r) => r.name === livery.routeName)
+    return !!route && route.ids.every((id) => photos.has(id))
+  }
+  if (livery.kind === 'ch2_stamps') return ch2StampIds.every((id) => stamps.has(id))
+  if (livery.kind === 'ch2_mails') return ch2MailIds.every((id) => deliveries.has(id))
+  return false
+}
