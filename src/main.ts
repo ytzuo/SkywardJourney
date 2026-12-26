@@ -82,6 +82,7 @@ let photoFilterIdx = 0
 let mode: AppMode = 'home'
 let time = 0
 let last = 0
+let frameDt = 0
 let frame = 0
 let readout = 0
 let guideTime = 0
@@ -410,6 +411,9 @@ function draw() {
     flight.speed,
     flight.yaw,
     mode === 'home' ? 0 : flight.visualRoll,
+    mode === 'home'
+      ? { homeShowcase: true, dt: frameDt }
+      : { steerCmd: flight.steerCmd, liftCmd: flight.liftCmd, flap: flight.flap, dt: frameDt },
   )
   const step = world.animate(time, cam, mode === 'home' ? undefined : flight.pos)
   const mist = mode === 'flight' ? world.cloudMist(cam.position) : 0
@@ -654,6 +658,7 @@ function tick(now: number) {
   frame = 0
   const dt = Math.max(0, Math.min(0.06, (now - last) * 0.001))
   last = now
+  frameDt = dt
   time += dt
 
   if (mode === 'flight') {

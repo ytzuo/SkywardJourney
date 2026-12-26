@@ -742,3 +742,47 @@ test('monoplane unlocks strictly upon completing all of Chapter 1, and Chapter 2
   assert.equal(storeB.aircraft, 'monoplane')
   assert.equal(storeB.monoPaint, stampLiv.name)
 })
+
+test('tail surfaces, differential ailerons, and speed-scheduled flaps deflect in aerodynamically accurate directions', () => {
+  for (const craft of [biplane(), monoplane()]) {
+    // 1. Banking & turning LEFT (steerCmd = -1, roll > 0):
+    //    Left aileron UP (rot.x < 0), Right aileron DOWN (rot.x > 0), with differential travel (|up| > |down|),
+    //    and Rudder LEFT (rot.y < 0).
+    craft.animate(0, 0, 0.5, 0, 24, 0, 0.5, { steerCmd: -1, liftCmd: 0, flap: 0 })
+    const leftTurn = { ...craft.controlReadout }
+    assert.ok(leftTurn.leftAileron < -0.25, `${craft.id}: left aileron deflects UP on left bank`)
+    assert.ok(leftTurn.rightAileron > 0.15, `${craft.id}: right aileron deflects DOWN on left bank`)
+    assert.ok(
+      Math.abs(leftTurn.leftAileron) > Math.abs(leftTurn.rightAileron),
+      `${craft.id}: up-going aileron travels further (differential deflection)`,
+    )
+    assert.ok(leftTurn.rudder < -0.2, `${craft.id}: rudder deflects LEFT into left turn`)
+
+    // 2. Pulling UP (liftCmd = +1, pitch > 0): Elevator trailing edge UP (rot.x < 0)
+    craft.animate(0, 0, 0, 0.4, 24, 0, 0, { steerCmd: 0, liftCmd: 1, flap: 0 })
+    assert.ok(craft.controlReadout.elevator < -0.25, `${craft.id}: elevator deflects UP to climb`)
+
+    // 3. Pushing DOWN (liftCmd = -1, pitch < 0): Elevator trailing edge DOWN (rot.x > 0)
+    craft.animate(0, 0, 0, -0.4, 24, 0, 0, { steerCmd: 0, liftCmd: -1, flap: 0 })
+    assert.ok(craft.controlReadout.elevator > 0.2, `${craft.id}: elevator deflects DOWN to dive`)
+
+    // 4. Monoplane deploys under-wing split flaps on slow glide & retracts flush at high speed;
+    //    vintage biplane uses authentic no-flap wings (flap stays 0)
+    const fSlow = new Flight(undefined, undefined, craft.id)
+    fSlow.setThrottle(0)
+    for (let i = 0; i < 60 * 6; i++) fSlow.step(1 / 60, 0, 0, 0)
+    craft.animate(0, 0, 0, 0, fSlow.speed, 0, 0, { steerCmd: 0, liftCmd: 0, flap: fSlow.flap })
+    if (craft.id === 'monoplane') {
+      assert.ok(fSlow.flap > 0.45, 'monoplane low-speed glide schedules split flaps')
+      assert.ok(craft.controlReadout.flap > 0.35, 'monoplane split flaps deflect downward')
+    } else {
+      assert.equal(craft.controlReadout.flap, 0, 'classic biplane keeps authentic flapless wings')
+    }
+
+    const fFast = new Flight(undefined, undefined, craft.id)
+    fFast.setThrottle(1)
+    for (let i = 0; i < 60 * 6; i++) fFast.step(1 / 60, 0, 0, 0)
+    craft.animate(0, 0, 0, 0, fFast.speed, 0, 0, { steerCmd: 0, liftCmd: 0, flap: fFast.flap })
+    assert.ok(craft.controlReadout.flap < 0.03, `${craft.id}: flaps tuck flush at cruise/top speed`)
+  }
+})

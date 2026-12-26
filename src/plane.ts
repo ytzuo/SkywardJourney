@@ -1,7 +1,24 @@
 import * as T from 'three'
-import { group, oval, box, rod, taperRod, tube, mesh, bake, tau } from './shapes'
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
+import { group, oval, box, rod, taperRod, tube, ring, mesh, tau, type Parent } from './shapes'
 
 export type AircraftId = 'biplane' | 'monoplane'
+
+export type ControlInputs = {
+  steerCmd?: number // +1 right stick, -1 left stick
+  liftCmd?: number // +1 pull up, -1 push down
+  flap?: number // 0..1 high-lift inboard flap deployment
+  dt?: number // frame delta for smooth mechanical actuator damping
+  homeShowcase?: boolean // gentle pre-flight surface check on Home menu
+}
+
+export type ControlSurfaceReadout = {
+  leftAileron: number
+  rightAileron: number
+  elevator: number
+  rudder: number
+  flap: number
+}
 
 export type AircraftCraft = {
   id: AircraftId
@@ -13,6 +30,7 @@ export type AircraftCraft = {
   cockpitLookY: number
   wingCamOffset: [number, number, number]
   smokeTips: [[number, number, number], [number, number, number]]
+  controlReadout: ControlSurfaceReadout
   animate: (
     t: number,
     propeller?: number,
@@ -21,7 +39,597 @@ export type AircraftCraft = {
     speed?: number,
     yaw?: number,
     visualRoll?: number,
+    controls?: ControlInputs,
   ) => void
+}
+
+// ============================================================================
+// Procedural Multi-Material Aircraft PBR Shader & Smooth Geometry Baker
+// ============================================================================
+// Per-vertex `aMat` = vec4(roughness, metalness, kind, scale)
+// kind: 0 = glossy enamel/lacquered metal skin (riveted micro-panels)
+//       1 = taut doped linen canvas fabric (woven grain & subtle wing rib lift)
+//       2 = polished brushed brass (warm anisotropic glint)
+//       3 = brushed aluminum / machined steel (cool fine metallic grain)
+//       4 = oiled gunmetal / cast iron (satin dark metal)
+//       5 = stitched saddle leather (organic pebble grain)
+//       6 = varnished laminated mahogany wood (warm flowing woodgrain)
+//       7 = matte vulcanized tire rubber
+type AircraftFinish = 'lacquer' | 'fabric' | 'brass' | 'steel' | 'iron' | 'leather' | 'wood' | 'rubber'
+
+const FINISH_SPEC: Record<AircraftFinish, [number, number, number, number]> = {
+  lacquer: [0.31, 0.16, 0, 1.0],
+  fabric: [0.54, 0.04, 1, 1.0],
+  brass: [0.22, 0.86, 2, 1.0],
+  steel: [0.26, 0.82, 3, 1.0],
+  iron: [0.46, 0.58, 4, 1.0],
+  leather: [0.64, 0.03, 5, 1.0],
+  wood: [0.34, 0.05, 6, 1.0],
+  rubber: [0.88, 0.02, 7, 1.0],
+}
+
+function tag<O extends T.Object3D>(obj: O, finish: AircraftFinish, flat = false): O {
+  obj.userData.aFinish = finish
+  if (flat) obj.userData.aFlat = true
+  return obj
+}
+
+function tagTree<O extends T.Object3D>(obj: O, finish: AircraftFinish): O {
+  obj.traverse((o) => {
+    if (o instanceof T.Mesh && !o.userData.aFinish) o.userData.aFinish = finish
+  })
+  return obj
+}
+
+function createAircraftMaterial(): T.MeshStandardMaterial {
+  const mat = new T.MeshStandardMaterial({
+    vertexColors: true,
+    flatShading: false,
+    roughness: 0.45,
+    metalness: 0.1,
+    side: T.DoubleSide,
+  })
+  mat.customProgramCacheKey = () => 'skyward-aircraft-pbr-v1'
+  mat.onBeforeCompile = (shader) => {
+    shader.vertexShader =
+      `attribute vec4 aMat;
+varying vec4 vMat;
+varying vec3 vAirPos;
+` +
+      shader.vertexShader.replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+vMat = aMat;
+vAirPos = position;`,
+      )
+
+    shader.fragmentShader =
+      `varying vec4 vMat;
+varying vec3 vAirPos;
+
+float airHash(vec3 p) {
+  p = fract(p * vec3(443.8975, 397.2973, 491.1871));
+  p += dot(p, p.yxz + 19.19);
+  return fract((p.x + p.y) * p.z);
+}
+float airNoise(vec3 p) {
+  vec3 i = floor(p), f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(
+    mix(mix(airHash(i), airHash(i + vec3(1,0,0)), f.x),
+        mix(airHash(i + vec3(0,1,0)), airHash(i + vec3(1,1,0)), f.x), f.y),
+    mix(mix(airHash(i + vec3(0,0,1)), airHash(i + vec3(1,0,1)), f.x),
+        mix(airHash(i + vec3(0,1,1)), airHash(i + vec3(1,1,1)), f.x), f.y),
+    f.z
+  );
+}
+` +
+      shader.fragmentShader
+        .replace(
+          '#include <color_fragment>',
+          `#include <color_fragment>
+float airKind = floor(vMat.z + 0.5);
+float airMicroR = 0.0;
+if (airKind < 0.5) {
+  // Glossy aviation enamel / riveted sheet aluminum panel lines
+  float panelZ = abs(fract(vAirPos.z * 0.92 + 0.5) - 0.5);
+  float panelX = abs(fract(vAirPos.x * 1.15 + 0.5) - 0.5);
+  float seamZ = 1.0 - smoothstep(0.008, 0.022, panelZ);
+  float seamX = 1.0 - smoothstep(0.008, 0.022, panelX);
+  float seam = max(seamZ, seamX * step(0.62, abs(vAirPos.x))) * 0.13;
+  // Subtle flush rivet row beside panel seams
+  float rTick = 1.0 - smoothstep(0.18, 0.36, abs(fract(vAirPos.x * 11.0) - 0.5));
+  float rivet = (1.0 - smoothstep(0.028, 0.048, abs(panelZ - 0.042))) * rTick * 0.06;
+  float sheenVar = (airNoise(vAirPos * 3.8) - 0.5) * 0.045;
+  diffuseColor.rgb *= 1.0 - seam - rivet + sheenVar;
+  airMicroR = seam * 0.35 + (airNoise(vAirPos * 12.0) - 0.5) * 0.04;
+} else if (airKind < 1.5) {
+  // Doped linen canvas fabric: fine weave + taut chordwise rib scalloping
+  float weave = (airNoise(vAirPos * 36.0) - 0.5) * 0.055;
+  float ribCycle = cos(vAirPos.x * 12.2);
+  float ribLift = smoothstep(-0.2, 0.95, ribCycle) * 0.055 * step(0.72, abs(vAirPos.x));
+  float cordFade = (airNoise(vAirPos * 4.5) - 0.5) * 0.04;
+  diffuseColor.rgb *= 0.97 + weave + ribLift + cordFade;
+  airMicroR = (0.5 - ribLift * 4.0) * 0.05 + weave * 0.8;
+} else if (airKind < 3.5) {
+  // Brushed vintage brass & machined aluminum/steel
+  float brush = (airNoise(vec3(vAirPos.x * 26.0, vAirPos.y * 26.0, vAirPos.z * 5.0)) - 0.5) * 0.09;
+  float ringBrush = sin(atan(vAirPos.y, vAirPos.x) * 32.0 + vAirPos.z * 14.0) * 0.022;
+  diffuseColor.rgb *= 1.0 + brush + ringBrush;
+  airMicroR = brush * 0.55;
+} else if (airKind < 4.5) {
+  // Oiled gunmetal / cast iron
+  float castG = (airNoise(vAirPos * 22.0) - 0.5) * 0.1;
+  diffuseColor.rgb *= 1.0 + castG;
+  airMicroR = castG * 0.5;
+} else if (airKind < 5.5) {
+  // Stitched saddle leather
+  float pebble = (airNoise(vAirPos * 38.0) - 0.5) * 0.11;
+  float wear = (airNoise(vAirPos * 6.5) - 0.5) * 0.09;
+  diffuseColor.rgb *= 1.0 + pebble + wear;
+  airMicroR = pebble * 0.5;
+} else if (airKind < 6.5) {
+  // Varnished laminated mahogany woodgrain
+  float grainCoord = (vAirPos.y + vAirPos.x * 0.7) * 18.0 + airNoise(vAirPos * 6.0) * 3.8;
+  float rings = sin(grainCoord) * 0.5 + 0.5;
+  float fineFib = (airNoise(vec3(vAirPos.x * 42.0, vAirPos.y * 9.0, vAirPos.z * 42.0)) - 0.5) * 0.09;
+  diffuseColor.rgb *= mix(0.82, 1.16, rings) + fineFib;
+  airMicroR = (1.0 - rings) * 0.07;
+} else {
+  // Vulcanized tire rubber with subtle tread variation
+  float tread = (airNoise(vAirPos * 28.0) - 0.5) * 0.09;
+  diffuseColor.rgb *= 1.0 + tread;
+}`,
+        )
+        .replace(
+          '#include <roughnessmap_fragment>',
+          `#include <roughnessmap_fragment>
+roughnessFactor = clamp(vMat.x + airMicroR, 0.14, 0.96);`,
+        )
+        .replace(
+          '#include <metalnessmap_fragment>',
+          `#include <metalnessmap_fragment>
+metalnessFactor = clamp(vMat.y, 0.0, 0.95);`,
+        )
+        .replace(
+          '#include <lights_fragment_maps>',
+          `#include <lights_fragment_maps>
+{
+  // Analytical procedural sky + horizon + ground + sun IBL for realistic metal & lacquer sheen
+  vec3 reflV = reflect(-geometryViewDir, geometryNormal);
+  vec3 upV = vec3(0.0, 1.0, 0.0);
+  vec3 skyCol = vec3(0.55, 0.78, 0.98);
+  vec3 gndCol = vec3(0.42, 0.36, 0.28);
+  #if NUM_HEMI_LIGHTS > 0
+    upV = normalize(hemisphereLights[0].direction);
+    skyCol = hemisphereLights[0].skyColor;
+    gndCol = hemisphereLights[0].groundColor;
+  #endif
+  float elev = dot(reflV, upV);
+  float r2 = material.roughness * material.roughness;
+  float blur = mix(0.04, 0.68, r2);
+  vec3 horizonCol = mix(gndCol, skyCol, 0.58) * 1.42 + vec3(0.05, 0.042, 0.025) * length(skyCol);
+  vec3 envCol = elev >= 0.0
+    ? mix(horizonCol, skyCol * 1.32, smoothstep(0.0, 0.45 + blur, elev))
+    : mix(horizonCol, gndCol * 0.88, smoothstep(0.0, 0.44 + blur, -elev));
+  float hBand = exp(-abs(elev) / (0.085 + blur * 0.6)) * (1.0 - material.roughness * 0.65);
+  envCol += horizonCol * hBand * 0.44;
+  #if NUM_DIR_LIGHTS > 0
+    float sunAlign = max(0.0, dot(reflV, normalize(directionalLights[0].direction)));
+    float glossPow = mix(92.0, 5.0, material.roughness);
+    envCol += directionalLights[0].color * pow(sunAlign, glossPow) * mix(1.38, 0.14, material.roughness);
+  #endif
+  radiance += envCol * 0.94;
+}`,
+        )
+  }
+  return mat
+}
+
+const aircraftSurfaceMat = createAircraftMaterial()
+
+function createGlassMaterial(baseOpacity: number) {
+  const uBaseAlpha = { value: baseOpacity }
+  const uFresnelBoost = { value: 0.56 }
+  const mat = new T.MeshStandardMaterial({
+    color: 0xbce6ee,
+    roughness: 0.06,
+    metalness: 0.08,
+    transparent: true,
+    opacity: baseOpacity,
+    side: T.DoubleSide,
+    depthWrite: false,
+  })
+  mat.userData.uBaseAlpha = uBaseAlpha
+  mat.userData.uFresnelBoost = uFresnelBoost
+  mat.customProgramCacheKey = () => 'skyward-aircraft-glass-v1'
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uBaseAlpha = uBaseAlpha
+    shader.uniforms.uFresnelBoost = uFresnelBoost
+    shader.fragmentShader =
+      `uniform float uBaseAlpha;
+uniform float uFresnelBoost;
+` +
+      shader.fragmentShader.replace(
+        '#include <lights_fragment_maps>',
+        `#include <lights_fragment_maps>
+{
+  vec3 reflV = reflect(-geometryViewDir, geometryNormal);
+  vec3 upV = vec3(0.0, 1.0, 0.0);
+  vec3 skyCol = vec3(0.62, 0.84, 1.0);
+  vec3 gndCol = vec3(0.45, 0.40, 0.32);
+  #if NUM_HEMI_LIGHTS > 0
+    upV = normalize(hemisphereLights[0].direction);
+    skyCol = hemisphereLights[0].skyColor;
+    gndCol = hemisphereLights[0].groundColor;
+  #endif
+  float elev = dot(reflV, upV);
+  vec3 hCol = mix(gndCol, skyCol, 0.65) * 1.45;
+  vec3 envCol = elev >= 0.0
+    ? mix(hCol, skyCol * 1.4, smoothstep(0.0, 0.42, elev))
+    : mix(hCol, gndCol * 0.9, smoothstep(0.0, 0.45, -elev));
+  float sunGlint = 0.0;
+  #if NUM_DIR_LIGHTS > 0
+    float sa = max(0.0, dot(reflV, normalize(directionalLights[0].direction)));
+    sunGlint = pow(sa, 72.0);
+    envCol += directionalLights[0].color * (sunGlint * 2.8 + pow(sa, 14.0) * 0.35);
+  #endif
+  radiance += envCol * 1.25;
+  float fresnel = pow(1.0 - clamp(abs(dot(geometryNormal, geometryViewDir)), 0.0, 1.0), 2.5);
+  diffuseColor.a = clamp(uBaseAlpha + fresnel * uFresnelBoost + sunGlint * 0.55, 0.025, 0.86);
+}`,
+      )
+  }
+  return mat
+}
+
+// Bake static aircraft parts into one draw call while preserving smooth curved normals
+// and encoding per-vertex material properties in `aMat` so `paint()` remains fast & reversible.
+function bakeAircraft(g: T.Group, defaultFinish: AircraftFinish = 'lacquer') {
+  g.updateWorldMatrix(true, true)
+  const inv = g.matrixWorld.clone().invert()
+  const parts: T.BufferGeometry[] = []
+  g.traverse((o) => {
+    if (!(o instanceof T.Mesh)) return
+    const isFlat = Boolean(o.userData.aFlat)
+    let geo: T.BufferGeometry = o.geometry.clone()
+    if (!geo.hasAttribute('normal') && !isFlat) geo.computeVertexNormals()
+    if (geo.index) geo = geo.toNonIndexed()
+    geo.applyMatrix4(new T.Matrix4().multiplyMatrices(inv, o.matrixWorld))
+    if (isFlat) geo.computeVertexNormals()
+    geo.deleteAttribute('uv')
+    const count = geo.attributes.position.count
+    const cols = new Float32Array(count * 3)
+    const matCol = (o.material as T.MeshStandardMaterial).color
+    for (let i = 0; i < cols.length; i += 3) matCol.toArray(cols, i)
+    geo.setAttribute('color', new T.BufferAttribute(cols, 3))
+
+    const finishKey = (o.userData.aFinish as AircraftFinish | undefined) ?? defaultFinish
+    const spec = FINISH_SPEC[finishKey]
+    const aMat = new Float32Array(count * 4)
+    for (let i = 0; i < aMat.length; i += 4) {
+      aMat[i] = spec[0]
+      aMat[i + 1] = spec[1]
+      aMat[i + 2] = spec[2]
+      aMat[i + 3] = spec[3]
+    }
+    geo.setAttribute('aMat', new T.BufferAttribute(aMat, 4))
+    parts.push(geo)
+    o.geometry.dispose()
+  })
+  const merged = mergeGeometries(parts)
+  for (const p of parts) p.dispose()
+  const result = new T.Mesh(merged, aircraftSurfaceMat)
+  g.clear().add(result)
+  return result
+}
+
+// Smooth Lathe fuselage band along Z (LatheGeometry +Y rotates directly to +Z via rotation.x = Math.PI/2)
+function fuselageBand(
+  parent: Parent,
+  color: number,
+  finish: AircraftFinish,
+  zStart: number,
+  zEnd: number,
+  radiusAt: (z: number) => number,
+  steps = 8,
+  radialSegs = 32,
+  capStart = false,
+  capEnd = false,
+) {
+  const pts: T.Vector2[] = []
+  if (capStart) pts.push(new T.Vector2(0.002, zStart))
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps
+    const z = zStart + (zEnd - zStart) * t
+    pts.push(new T.Vector2(Math.max(0.002, radiusAt(z)), z))
+  }
+  if (capEnd) pts.push(new T.Vector2(0.002, zEnd))
+  const m = mesh(parent, new T.LatheGeometry(pts, radialSegs), color)
+  m.rotation.x = Math.PI / 2
+  return tag(m, finish)
+}
+
+// Rounded balloon tire built from a torus tire + machined wheel hub discs
+function addVintageWheel(
+  parent: Parent,
+  x: number,
+  y: number,
+  z: number,
+  tireR: number,
+  tubeR: number,
+  tireHex: number,
+  rimHex: number,
+  hubHex: number,
+  axleHex: number,
+) {
+  const w = group(parent, x, y, z)
+  const tread = ring(w, tireHex, 0, 0, 0, tireR - tubeR, tubeR, 14, 28)
+  tread.rotation.y = Math.PI / 2
+  tag(tread, 'rubber')
+  const rim = tube(w, rimHex, 0, 0, 0, tireR - tubeR * 1.45, tireR - tubeR * 1.45, tubeR * 1.45, 22)
+  rim.rotation.z = Math.PI / 2
+  tag(rim, 'brass')
+  const disc = oval(w, hubHex, 0, 0, 0, tubeR * 0.92, tireR - tubeR * 1.65, tireR - tubeR * 1.65, 18)
+  tag(disc, 'lacquer')
+  const axle = tube(w, axleHex, 0, 0, 0, tireR * 0.19, tireR * 0.19, tubeR * 2.15, 14)
+  axle.rotation.z = Math.PI / 2
+  tag(axle, 'steel')
+  return w
+}
+
+// Detailed sculpted propeller blade (optionally sliced along [uStart, uEnd] for flush tip sheathing!)
+function buildPropBladeGeometry(
+  length: number,
+  maxWidth: number,
+  thickness: number,
+  twistRad: number,
+  uStart = 0,
+  uEnd = 1,
+) {
+  const segLen = length * (uEnd - uStart)
+  const geo = new T.CylinderGeometry(0.32, 0.32, segLen, 16, Math.max(3, Math.round(12 * (uEnd - uStart))))
+  geo.translate(0, length * uStart + segLen * 0.5, 0)
+  const pos = geo.attributes.position
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i)
+    const y = pos.getY(i)
+    const z = pos.getZ(i)
+    const u = T.MathUtils.clamp(y / length, 0, 1)
+    // Tapered vintage paddle-blade chord envelope: narrow root -> broad mid-blade -> clean rounded tip
+    const tipFade = u > 0.92 ? Math.sqrt(Math.max(0.02, 1 - Math.pow((u - 0.92) / 0.08, 2))) : 1
+    const chord = (Math.sin(Math.pow(u, 0.58) * Math.PI * 0.94) * 0.86 + (1 - u) * 0.16) * tipFade
+    const thick = (1.0 - u * 0.7) * thickness * (0.45 + 0.55 * tipFade)
+    const sx = (x / 0.32) * maxWidth * chord
+    const sz = (z / 0.32) * thick
+    // Pitch twist decreases smoothly from root toward tip
+    const a = twistRad * (1.15 - u * 0.65)
+    const ca = Math.cos(a),
+      sa = Math.sin(a)
+    pos.setXYZ(i, sx * ca - sz * sa, y, sx * sa + sz * ca)
+  }
+  geo.computeVertexNormals()
+  return geo
+}
+
+// Extrude a horizontal airfoil-beveled panel with optional chordwise wedge taper (front thick -> trailing edge sharp!)
+// Shape +X -> +X span, Shape +Y -> -Z forward, Shape -Y -> +Z aft
+function addHorizontalPanel(
+  parent: Parent,
+  color: number,
+  finish: AircraftFinish,
+  shape: T.Shape,
+  thickness: number,
+  bevelSize = 0.02,
+  taper?: [number, number, number],
+) {
+  const depth = Math.max(0.01, thickness * 0.44)
+  const bevelThickness = thickness * 0.28
+  const geo = new T.ExtrudeGeometry(shape, {
+    depth,
+    bevelEnabled: true,
+    bevelSize,
+    bevelThickness,
+    bevelSegments: 3,
+  })
+  geo.translate(0, 0, -depth * 0.5)
+  if (taper) {
+    const [yFront, yBack, backScale] = taper
+    const span = Math.max(1e-4, yFront - yBack)
+    const pos = geo.attributes.position
+    for (let i = 0; i < pos.count; i++) {
+      const y = pos.getY(i)
+      const u = T.MathUtils.clamp((yFront - y) / span, 0, 1)
+      pos.setZ(i, pos.getZ(i) * T.MathUtils.lerp(1, backScale, u))
+    }
+    geo.computeVertexNormals()
+  }
+  const m = mesh(parent, geo, color)
+  m.rotation.x = -Math.PI / 2
+  return tag(m, finish)
+}
+
+// Extrude a vertical airfoil-beveled fin/rudder with optional chordwise wedge taper (front thick -> trailing edge sharp!)
+// Shape +X -> +Z aft, Shape +Y -> +Y up
+function addVerticalPanel(
+  parent: Parent,
+  color: number,
+  finish: AircraftFinish,
+  shape: T.Shape,
+  thickness: number,
+  bevelSize = 0.018,
+  taper?: [number, number, number],
+) {
+  const depth = Math.max(0.012, thickness * 0.46)
+  const bevelThickness = thickness * 0.27
+  const geo = new T.ExtrudeGeometry(shape, {
+    depth,
+    bevelEnabled: true,
+    bevelSize,
+    bevelThickness,
+    bevelSegments: 3,
+  })
+  geo.translate(0, 0, -depth * 0.5)
+  if (taper) {
+    const [xFront, xBack, backScale] = taper
+    const span = Math.max(1e-4, xBack - xFront)
+    const pos = geo.attributes.position
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i)
+      const u = T.MathUtils.clamp((x - xFront) / span, 0, 1)
+      pos.setZ(i, pos.getZ(i) * T.MathUtils.lerp(1, backScale, u))
+    }
+    geo.computeVertexNormals()
+  }
+  const m = mesh(parent, geo, color)
+  m.rotation.y = -Math.PI / 2
+  return tag(m, finish)
+}
+
+// Build a clean flush-edged rectangular/tapered control surface embedded in a wing bay (hinge at y=0, aft to -chord)
+function buildTaperedHingeShape(
+  halfSpan: number,
+  rootChord: number,
+  tipChord: number,
+  side: -1 | 1,
+) {
+  const s = new T.Shape()
+  const cLeft = side < 0 ? tipChord : rootChord
+  const cRight = side < 0 ? rootChord : tipChord
+  const r = 0.028
+  s.moveTo(-halfSpan, 0)
+  s.lineTo(halfSpan, 0)
+  s.lineTo(halfSpan, -(cRight - r))
+  s.quadraticCurveTo(halfSpan, -cRight, halfSpan - r, -cRight)
+  s.lineTo(-halfSpan + r, -cLeft)
+  s.quadraticCurveTo(-halfSpan, -cLeft, -halfSpan, -(cLeft - r))
+  s.closePath()
+  return s
+}
+
+// Build a co-arc split elevator half whose outer tip continues the exact elliptical curve of the horizontal stabilizer
+function buildCoArcElevatorShape(
+  innerX: number,
+  outerX: number,
+  rootChord: number,
+  side: -1 | 1,
+) {
+  const s = new T.Shape()
+  const x0 = side * innerX
+  const x1 = side * outerX
+  const span = outerX - innerX
+  if (side > 0) {
+    s.moveTo(x0, 0)
+    s.lineTo(x1, 0)
+    s.bezierCurveTo(x1, -rootChord * 0.56, x0 + span * 0.68, -rootChord * 0.94, x0 + span * 0.14, -rootChord)
+    s.lineTo(x0 + 0.06, -rootChord)
+    s.lineTo(x0, -rootChord * 0.82)
+  } else {
+    // Positive CCW winding for left half
+    s.moveTo(x0, 0)
+    s.lineTo(x0, -rootChord * 0.82)
+    s.lineTo(x0 - 0.06, -rootChord)
+    s.lineTo(x0 - span * 0.14, -rootChord)
+    s.bezierCurveTo(x0 - span * 0.68, -rootChord * 0.94, x1, -rootChord * 0.56, x1, 0)
+  }
+  s.closePath()
+  return s
+}
+
+// Record paintable vertex indices matching a base hex color so brass horns / steel pins stay metallic on livery change
+function collectPaintIndices(meshObj: T.Mesh, hex: number) {
+  const attr = meshObj.geometry.getAttribute('color')
+  const c = new T.Color(hex)
+  const indices: number[] = []
+  for (let i = 0; i < attr.count; i++) {
+    if (Math.abs(attr.getX(i) - c.r) + Math.abs(attr.getY(i) - c.g) + Math.abs(attr.getZ(i) - c.b) < 1e-5) {
+      indices.push(i)
+    }
+  }
+  return { attr, indices }
+}
+
+// Shared aerodynamic control-surface actuator solver (accurate signs, differential ailerons, speed-scheduled flaps)
+function createControlSolver(minSpeed: number, maxSpeed: number, maxFlapRad: number) {
+  const state: ControlSurfaceReadout = {
+    leftAileron: 0,
+    rightAileron: 0,
+    elevator: 0,
+    rudder: 0,
+    flap: 0,
+  }
+  return {
+    state,
+    step(t: number, roll: number, pitch: number, speed: number, controls?: ControlInputs) {
+      if (controls?.homeShowcase) {
+        const targetAil = Math.sin(t * 1.05) * 0.11
+        const targetElev = -Math.sin(t * 0.85 + 0.7) * 0.09
+        const targetRud = Math.sin(t * 0.72 + 1.4) * 0.12
+        const dt = controls.dt ?? 0
+        if (dt > 0) {
+          state.leftAileron = T.MathUtils.damp(state.leftAileron, targetAil, 8, dt)
+          state.rightAileron = T.MathUtils.damp(state.rightAileron, -targetAil, 8, dt)
+          state.elevator = T.MathUtils.damp(state.elevator, targetElev, 8, dt)
+          state.rudder = T.MathUtils.damp(state.rudder, targetRud, 8, dt)
+          state.flap = T.MathUtils.damp(state.flap, 0.08, 4, dt)
+        } else {
+          state.leftAileron = targetAil
+          state.rightAileron = -targetAil
+          state.elevator = targetElev
+          state.rudder = targetRud
+          state.flap = 0.08
+        }
+        return state
+      }
+
+      const speedNorm = T.MathUtils.clamp((speed - minSpeed) / Math.max(1, maxSpeed - minSpeed), 0, 1)
+      // Dynamic pressure tightens travel slightly at high airspeed for realistic feel
+      const qScale = T.MathUtils.lerp(1.08, 0.78, speedNorm)
+      const flutter = Math.sin(t * 21.3) * 0.006 * speedNorm
+
+      // Infer commands when caller uses legacy 7-arg animate() signature
+      const steerCmd = controls?.steerCmd ?? T.MathUtils.clamp(-roll / 0.78, -1, 1)
+      const liftCmd = controls?.liftCmd ?? T.MathUtils.clamp(pitch / 0.6, -1, 1)
+      const flapNorm =
+        controls?.flap ?? T.MathUtils.clamp((0.36 - speedNorm) / 0.3, 0, 1)
+
+      // 1. Differential Ailerons:
+      //    Left bank (steerCmd < 0, roll > 0) -> rollDrive < 0 -> Left aileron UP (rot.x < 0), Right aileron DOWN (rot.x > 0)
+      const rollDrive = T.MathUtils.clamp(steerCmd * 0.78 - roll * 0.42, -1, 1)
+      const leftTarget = (rollDrive < 0 ? rollDrive * 0.48 : rollDrive * 0.35) * qScale + flutter
+      const rightTarget = (-rollDrive < 0 ? -rollDrive * 0.48 : -rollDrive * 0.35) * qScale - flutter
+
+      // 2. Elevator (Pitch):
+      //    Climb (liftCmd > 0, pitch > 0) -> trailing edge UP (rot.x < 0)
+      const pitchDrive = T.MathUtils.clamp(liftCmd * 0.72 + pitch * 0.52, -1, 1)
+      const flapTrim = flapNorm * 0.055
+      const elevTarget = (pitchDrive > 0 ? -pitchDrive * 0.44 : -pitchDrive * 0.34) * qScale + flapTrim + flutter * 0.7
+
+      // 3. Coordinated Rudder (Yaw):
+      //    Left turn (steerCmd < 0, roll > 0) -> yawDrive < 0 -> trailing edge LEFT (rot.y < 0)
+      const yawDrive = T.MathUtils.clamp(steerCmd * 0.55 - roll * 0.68, -1, 1)
+      const rudTarget = yawDrive * 0.44 * qScale + Math.cos(t * 17.7) * 0.005 * speedNorm
+
+      // 4. Inboard High-Lift Flaps (trailing edge DOWN: rot.x > 0)
+      const flapTarget = T.MathUtils.clamp(flapNorm, 0, 1) * maxFlapRad
+
+      const dt = controls?.dt ?? 0
+      if (dt > 0) {
+        state.leftAileron = T.MathUtils.damp(state.leftAileron, leftTarget, 15, dt)
+        state.rightAileron = T.MathUtils.damp(state.rightAileron, rightTarget, 15, dt)
+        state.elevator = T.MathUtils.damp(state.elevator, elevTarget, 14, dt)
+        state.rudder = T.MathUtils.damp(state.rudder, rudTarget, 12, dt)
+        state.flap = T.MathUtils.damp(state.flap, flapTarget, 4.5, dt)
+      } else {
+        state.leftAileron = leftTarget
+        state.rightAileron = rightTarget
+        state.elevator = elevTarget
+        state.rudder = rudTarget
+        state.flap = flapTarget
+      }
+      return state
+    },
+  }
 }
 
 function buildCockpitInstruments(plane: T.Group, panelY: number, panelFaceZ: number) {
@@ -83,21 +691,17 @@ function buildCockpitInstruments(plane: T.Group, panelY: number, panelFaceZ: num
           float r = length(vP);
           if (r > 1.0) discard;
 
-          // Rotate horizon card opposite aircraft bank; shift vertically by pitch angle
           float c = cos(uRoll), s = sin(uRoll);
           vec2 hp = vec2(vP.x * c - vP.y * s, vP.x * s + vP.y * c);
           float hY = hp.y + uPitch * 1.25;
 
-          // Sky blue above horizon, warm aviation earth brown below
           vec3 sky = mix(vec3(0.32, 0.67, 0.88), vec3(0.14, 0.43, 0.68), clamp(hY * 0.9, 0.0, 1.0));
           vec3 earth = mix(vec3(0.64, 0.39, 0.20), vec3(0.42, 0.23, 0.11), clamp(-hY * 0.9, 0.0, 1.0));
           vec3 col = hY >= 0.0 ? sky : earth;
 
-          // Crisp white horizon line
           float horizLine = 1.0 - smoothstep(0.022, 0.04, abs(hY));
           col = mix(col, vec3(0.98, 0.97, 0.92), horizLine);
 
-          // Pitch ladder bars at ±10°, ±20° (in radians * 1.25 ≈ ±0.22, ±0.44)
           float ax = abs(hp.x);
           float bar10 = (1.0 - smoothstep(0.015, 0.028, abs(abs(hY) - 0.22))) * step(ax, 0.22);
           float bar20 = (1.0 - smoothstep(0.015, 0.028, abs(abs(hY) - 0.44))) * step(ax, 0.36);
@@ -105,7 +709,6 @@ function buildCockpitInstruments(plane: T.Group, panelY: number, panelFaceZ: num
           float ladder = clamp(bar10 + bar20 + bar5, 0.0, 1.0) * smoothstep(0.86, 0.72, r);
           col = mix(col, vec3(0.96, 0.96, 0.92), ladder * 0.9);
 
-          // Upper bank-angle reference ticks around bezel rim (0°, ±15°, ±30°, ±45°)
           if (vP.y > 0.25 && r > 0.82 && r < 0.96) {
             float ang = atan(vP.x, vP.y);
             float d0 = abs(ang);
@@ -116,13 +719,11 @@ function buildCockpitInstruments(plane: T.Group, panelY: number, panelFaceZ: num
             if (tick > 0.5) col = mix(col, vec3(1.0, 0.95, 0.8), 0.9);
           }
 
-          // Roll pointer triangle at top of rotating horizon card
           float ptrY = hp.y - 0.76;
           if (ptrY > 0.0 && ptrY < 0.14 && abs(hp.x) < (0.14 - ptrY) * 0.7) {
             col = vec3(1.0, 0.72, 0.2);
           }
 
-          // Fixed miniature orange-gold aircraft wings & center dot (unrotated!)
           float dotC = 1.0 - smoothstep(0.048, 0.068, length(vP));
           float wingBar = step(abs(vP.y), 0.036) * step(0.14, abs(vP.x)) * step(abs(vP.x), 0.52);
           float wingTip = step(abs(abs(vP.x) - 0.155), 0.032) * step(-0.11, vP.y) * step(vP.y, 0.02);
@@ -136,7 +737,6 @@ function buildCockpitInstruments(plane: T.Group, panelY: number, panelFaceZ: num
           col = mix(col, vec3(0.14, 0.12, 0.10), craftOutline * 0.85);
           col = mix(col, vec3(1.0, 0.68, 0.14), craftRef);
 
-          // Subtle recessed glass inner shadow ring
           float rimShade = smoothstep(0.84, 1.0, r);
           col *= 1.0 - rimShade * 0.32;
           gl_FragColor = vec4(col, 1.0);
@@ -150,25 +750,39 @@ function buildCockpitInstruments(plane: T.Group, panelY: number, panelFaceZ: num
 }
 
 function buildPilot(plane: T.Group, yOff: number, zOff: number, scarfColor: number, withScarf: boolean) {
-  const wood = 0x6d3524,
-    brass = 0xe6a14a
+  const helmet = 0x62301f,
+    jacket = 0x452b20,
+    shearling = 0xe8d9be,
+    brass = 0xe4a046
   const pilot = group(plane, 0, yOff, zOff)
-  oval(pilot, 0x4b3025, 0, 0.92, 0.74, 0.36, 0.4, 0.35)
-  oval(pilot, wood, 0, 1.26, 0.68, 0.324, 0.32, 0.32, 18)
-  oval(pilot, 0x302421, 0, 1.286, 0.68, 0.337, 0.11, 0.339)
+  // Aviator leather jacket & warm shearling fleece collar
+  tag(oval(pilot, jacket, 0, 0.9, 0.74, 0.37, 0.4, 0.35, 16), 'leather')
+  tag(oval(pilot, shearling, 0, 1.045, 0.72, 0.36, 0.11, 0.34, 16), 'fabric')
+  // Smooth vintage leather flying helmet + flush stitched center seam + ear cups
+  tag(oval(pilot, helmet, 0, 1.26, 0.68, 0.324, 0.32, 0.32, 20), 'leather')
+  tag(oval(pilot, 0x3b1f15, 0, 1.266, 0.68, 0.042, 0.326, 0.326, 12), 'leather')
+  tag(oval(pilot, 0x2d211d, 0, 1.286, 0.68, 0.338, 0.105, 0.34, 18), 'leather')
   for (const s of [-1, 1]) {
-    oval(pilot, brass, s * 0.146, 1.286, 0.41, 0.155, 0.136, 0.084)
-    oval(pilot, 0x345061, s * 0.146, 1.29, 0.365, 0.125, 0.104, 0.07)
-    oval(pilot, 0x372920, s * 0.3, 1.22, 0.7, 0.07, 0.164, 0.145)
+    tag(oval(pilot, brass, s * 0.146, 1.286, 0.405, 0.152, 0.132, 0.082, 16), 'brass')
+    tag(oval(pilot, 0x2f5368, s * 0.146, 1.29, 0.358, 0.122, 0.102, 0.068, 16), 'steel')
+    tag(oval(pilot, 0x37271f, s * 0.305, 1.22, 0.7, 0.068, 0.16, 0.142, 14), 'leather')
   }
-  oval(pilot, scarfColor, 0, 1.015, 0.714, 0.382, 0.11, 0.38)
-  bake(pilot)
+  tag(oval(pilot, scarfColor, 0, 1.015, 0.714, 0.382, 0.105, 0.38, 16), 'fabric')
+  bakeAircraft(pilot, 'leather')
+  const scarfMat = new T.MeshStandardMaterial({ color: scarfColor, roughness: 0.62, metalness: 0.02 })
   const scarf = withScarf
-    ? Array.from({ length: 11 }, () => box(pilot, scarfColor, 0, 0, 0, 0.18, 0.054, 0.18))
+    ? Array.from({ length: 11 }, (_, i) => {
+        const m = new T.Mesh(new T.BoxGeometry(0.18 - i * 0.005, 0.046, 0.175), scarfMat)
+        pilot.add(m)
+        return m
+      })
     : []
   return { pilot, scarf }
 }
 
+// ============================================================================
+// Chapter 1 Signature Aircraft: 「晨曦号」 Classic Golden-Age Mail Biplane
+// ============================================================================
 export function biplane(): AircraftCraft {
   const plane = group(),
     body = group(plane)
@@ -176,130 +790,291 @@ export function biplane(): AircraftCraft {
     red = 0xe73824,
     ivory = 0xffedc4,
     iron = 0x26333a,
-    tire = 0x222327,
+    steel = 0x9aa8b2,
+    chrome = 0xc8d2d9,
+    tire = 0x1f2125,
     brass = 0xe6a14a,
     wood = 0x6d3524,
-    leather = 0x4a291b
+    leather = 0x4b291a,
+    navy = 0x184457
 
-  // Tapered monocoque fuselage, nose towards -Z.
-  function barrel(z: number, end: number, r: number, r2: number, c: number) {
-    tube(body, c, 0, 0, (z + end) / 2, r2, r, end - z, 24).rotation.x = Math.PI / 2
+  // Smooth C1-continuous fuselage radius curve from nose cowl (-2.48) to tailcone (+4.46)
+  function biRadius(z: number): number {
+    if (z < -1.85) {
+      const t = (z + 2.48) / 0.63
+      return 0.73 + 0.08 * Math.sin(t * Math.PI * 0.5)
+    }
+    if (z < -0.18) {
+      const t = (z + 1.85) / 1.67
+      return 0.81 - 0.09 * (t * t * (3 - 2 * t))
+    }
+    const t = T.MathUtils.clamp((z + 0.18) / 4.64, 0, 1)
+    return 0.72 * Math.pow(1 - t, 0.82) + 0.145 * t
   }
-  barrel(-2.48, -1.95, 0.74, 0.79, iron)
-  barrel(-2.51, -2.42, 0.76, 0.76, brass)
-  barrel(-1.96, -1.85, 0.81, 0.81, brass)
-  barrel(-1.85, -0.18, 0.8, 0.72, red)
-  barrel(-0.18, 1.84, 0.72, 0.46, ruby)
-  barrel(1.84, 2.14, 0.46, 0.42, ivory)
-  barrel(2.14, 2.36, 0.42, 0.39, red)
-  barrel(2.36, 2.5, 0.39, 0.37, ivory)
-  barrel(2.5, 4.46, 0.37, 0.16, ruby)
-  oval(body, ruby, 0, 0, 4.43, 0.16, 0.16, 0.18)
-  for (let i = 0; i < 12; i++) {
-    const a = (i * tau) / 12
-    tube(body, iron, Math.cos(a) * 0.49, Math.sin(a) * 0.49, -2.51, 0.112, 0.115, 0.36, 8).rotation.z =
-      a - Math.PI / 2
-    oval(body, brass, Math.cos(a) * 0.79, Math.sin(a) * 0.79, -2.2, 0.046, 0.046, 0.046, 6)
-  }
-  oval(body, brass, 0, 0, -2.77, 0.32, 0.32, 0.34, 20)
 
-  // Raised & forward-staggered upper wing with classic semi-circular cockpit trailing-edge cutout
+  // 1. Sculpted Smooth Monocoque Fuselage with Brushed Metal Cowl, Brass Rings & Satin Lacquer Skin
+  fuselageBand(body, iron, 'iron', -2.48, -1.94, biRadius, 8, 32, true, false)
+  // Rounded brass nose cowl lip & rear brass bulkhead collar
+  const noseLip = ring(body, brass, 0, 0, -2.47, 0.725, 0.045, 12, 32)
+  tag(noseLip, 'brass')
+  const rearCollar = ring(body, brass, 0, 0, -1.91, 0.808, 0.036, 10, 32)
+  tag(rearCollar, 'brass')
+  // Forward cowling (brushed satin lacquer) & riveted side cooling louvers
+  fuselageBand(body, red, 'lacquer', -1.91, -0.18, biRadius, 12, 32)
+  fuselageBand(body, ruby, 'fabric', -0.18, 1.84, biRadius, 14, 32)
+  fuselageBand(body, ivory, 'lacquer', 1.84, 2.14, biRadius, 4, 32)
+  fuselageBand(body, red, 'lacquer', 2.14, 2.36, biRadius, 3, 32)
+  fuselageBand(body, ivory, 'lacquer', 2.36, 2.5, biRadius, 3, 32)
+  fuselageBand(body, ruby, 'fabric', 2.5, 4.46, biRadius, 12, 32, false, true)
+  tag(oval(body, ruby, 0, 0, 4.45, 0.155, 0.155, 0.19, 18), 'lacquer')
+
+  // Forward cowling cooling louvers (7 sculpted side vents on each side) + brass fuel cap
+  for (const s of [-1, 1]) {
+    for (let k = 0; k < 6; k++) {
+      const lz = -1.68 + k * 0.155
+      const r = biRadius(lz)
+      const gill = box(body, iron, s * (r - 0.015), 0.12, lz, 0.04, 0.24, 0.032)
+      gill.rotation.y = s * 0.14
+      tag(gill, 'iron', true)
+      const lip = box(body, steel, s * (r + 0.008), 0.12, lz - 0.014, 0.02, 0.24, 0.014)
+      lip.rotation.y = s * 0.14
+      tag(lip, 'steel', true)
+    }
+  }
+  tag(tube(body, brass, 0, 0.79, -1.32, 0.068, 0.078, 0.055, 16), 'brass')
+
+  // 2. Museum-Grade 9-Cylinder Exposed Radial Piston Engine + Swept Twin Exhaust Pipes
+  const crankcase = oval(body, iron, 0, 0, -2.52, 0.36, 0.36, 0.26, 20)
+  tag(crankcase, 'iron')
+  const hubRing = ring(body, brass, 0, 0, -2.62, 0.22, 0.024, 10, 22)
+  tag(hubRing, 'brass')
+  const collectorRing = ring(body, iron, 0, 0, -2.35, 0.62, 0.048, 10, 28)
+  tag(collectorRing, 'iron')
+  for (let i = 0; i < 9; i++) {
+    const a = (i * tau) / 9
+    const ca = Math.cos(a),
+      sa = Math.sin(a)
+    const cyl = group(body, ca * 0.45, sa * 0.45, -2.5)
+    cyl.rotation.z = a - Math.PI / 2
+    // Cast iron barrel + 4 machined steel cooling fin discs + rocker cover head
+    tag(tube(cyl, iron, 0, 0, 0, 0.092, 0.098, 0.34, 12), 'iron')
+    for (const fy of [-0.09, -0.02, 0.05, 0.12]) {
+      tag(tube(cyl, steel, 0, fy, 0, 0.124, 0.124, 0.022, 14), 'steel')
+    }
+    tag(oval(cyl, steel, 0, 0.19, 0, 0.095, 0.068, 0.11, 12), 'steel')
+    // Twin gleaming brass pushrods along cylinder front
+    for (const ps of [-0.042, 0.042]) {
+      tag(tube(cyl, brass, ps, 0, -0.088, 0.013, 0.013, 0.32, 8), 'brass')
+    }
+    // Brass cowling fastener dome around cowl perimeter
+    tag(oval(body, brass, ca * 0.785, sa * 0.785, -2.18, 0.036, 0.036, 0.036, 10), 'brass')
+  }
+  // Twin swept-back bronze-iron side exhaust pipes running cleanly along lower-mid fuselage flanks
+  for (const s of [-1, 1]) {
+    tag(taperRod(body, iron, 0.052, 0.044, [s * 0.65, -0.18, -2.32], [s * 0.84, -0.15, -1.78], 10), 'iron')
+    tag(taperRod(body, iron, 0.044, 0.038, [s * 0.84, -0.15, -1.78], [s * 0.78, -0.16, 0.38], 10), 'iron')
+    tag(ring(body, brass, s * 0.81, -0.155, -0.85, 0.048, 0.012, 8, 14), 'brass')
+  }
+  // Machined brass prop hub & bolt ring
+  tag(oval(body, brass, 0, 0, -2.76, 0.29, 0.29, 0.31, 24), 'brass')
+  for (let b = 0; b < 8; b++) {
+    const ba = (b * tau) / 8
+    tag(oval(body, chrome, Math.cos(ba) * 0.17, Math.sin(ba) * 0.17, -2.97, 0.022, 0.022, 0.024, 8), 'steel')
+  }
+
+  // 3. Sculpted Cambered Doped-Linen Wings with Recessed Aileron Bays (Stearman-authentic flush trailing edges!)
   const topY = 1.86
   const topZ = -1.06
   for (const top of [false, true]) {
     const y = top ? topY : -0.57,
       z = top ? topZ : -0.48,
       w = top ? 5.65 : 5.27
+    const bayIn = top ? 2.6 : 2.54
+    const bayOut = top ? 5.04 : 4.66
+    const bayY = top ? -0.5 : -0.52 // recessed forward from trailing edge (-0.86)
     const wing = group(body, 0, y, z)
     const path = new T.Shape()
     if (top) {
       path.moveTo(-w + 0.65, -0.86)
+      // Left recessed aileron bay
+      path.lineTo(-bayOut, -0.86)
+      path.lineTo(-bayOut, bayY)
+      path.lineTo(-bayIn, bayY)
+      path.lineTo(-bayIn, -0.86)
+      // Classic semi-circular cockpit trailing-edge cutout
       path.lineTo(-1.18, -0.86)
       path.bezierCurveTo(-0.72, -0.86, -0.62, -0.28, 0, -0.28)
       path.bezierCurveTo(0.62, -0.28, 0.72, -0.86, 1.18, -0.86)
+      // Right recessed aileron bay
+      path.lineTo(bayIn, -0.86)
+      path.lineTo(bayIn, bayY)
+      path.lineTo(bayOut, bayY)
+      path.lineTo(bayOut, -0.86)
       path.lineTo(w - 0.65, -0.86)
       path.bezierCurveTo(w + 0.24, -0.86, w + 0.24, 0.86, w - 0.65, 0.86)
       path.lineTo(-w + 0.65, 0.86)
       path.bezierCurveTo(-w - 0.24, 0.86, -w - 0.24, -0.86, -w + 0.65, -0.86)
     } else {
       path.moveTo(-w + 0.65, -0.86)
+      path.lineTo(-bayOut, -0.86)
+      path.lineTo(-bayOut, bayY)
+      path.lineTo(-bayIn, bayY)
+      path.lineTo(-bayIn, -0.86)
+      path.lineTo(bayIn, -0.86)
+      path.lineTo(bayIn, bayY)
+      path.lineTo(bayOut, bayY)
+      path.lineTo(bayOut, -0.86)
       path.lineTo(w - 0.65, -0.86)
       path.bezierCurveTo(w + 0.24, -0.86, w + 0.24, 0.86, w - 0.65, 0.86)
       path.lineTo(-w + 0.65, 0.86)
       path.bezierCurveTo(-w - 0.24, 0.86, -w - 0.24, -0.86, -w + 0.65, -0.86)
     }
-    const foil = mesh(
-      wing,
-      new T.ExtrudeGeometry(path, {
-        depth: 0.065,
-        bevelSize: 0.064,
-        bevelThickness: 0.054,
-        bevelSegments: 3,
-      }),
-      top ? red : ruby,
-    )
-    foil.rotation.x = -Math.PI / 2
-    foil.position.y = -0.032
+    // Airfoil wedge taper: thick rounded leading edge (+0.86) -> sleek thin trailing edge (-0.86)
+    addHorizontalPanel(wing, top ? red : ruby, 'fabric', path, 0.165, 0.048, [0.86, -0.86, 0.34])
+
+    // Tight streamlined wing-root fairing tucked cleanly into the lower wing-fuselage crease
+    if (!top) {
+      for (const side of [-1, 1]) {
+        tag(oval(wing, ruby, side * 0.56, 0.075, 0.02, 0.28, 0.135, 0.86, 16), 'lacquer')
+      }
+    } else {
+      // Upper center gravity fuel tank cap
+      tag(tube(wing, brass, 0, 0.088, -0.35, 0.065, 0.075, 0.036, 14), 'brass')
+    }
+
     for (const side of [-1, 1]) {
-      box(wing, 0x9c281e, side * 3.52, 0.089, 0.61, 2.95, 0.006, 0.021)
-      for (let i = top ? 3 : 1; i <= 9; i++) box(wing, 0xf04b32, side * i * 0.53, 0.088, 0, 0.017, 0.004, 1.58)
+      // Subtle paintable raised fabric rib tapes kept cleanly ahead of the recessed aileron bay
+      const ribCol = top ? red : ruby
+      for (let i = top ? 3 : 1; i <= 9; i++) {
+        const rx = i * 0.52
+        const inBay = rx > bayIn - 0.08 && rx < bayOut + 0.08
+        const zCenter = inBay ? -0.18 : 0.0
+        const ribHalfLen = inBay ? 0.58 : 0.74
+        tag(oval(wing, ribCol, side * rx, 0.064, zCenter, 0.022, 0.01, ribHalfLen, 8), 'fabric')
+      }
       if (top) {
-        for (const [i, c] of [ivory, 0x184457, red].entries()) {
-          const r = [0.58, 0.41, 0.22][i]
-          tube(wing, c, side * 4.28, 0.097 + 0.012 * i, 0, r, r, 0.012, 32)
+        // Classic painted aviation roundel & crisp ivory racing stripes hugging the upper airfoil wedge slope
+        for (const [i, c] of [ivory, navy, red].entries()) {
+          const r = [0.56, 0.39, 0.21][i]
+          const disc = tube(wing, c, side * 4.26, 0.068 + 0.004 * i, -0.16, r, r, 0.006, 36)
+          disc.rotation.x = 0.032
+          tag(disc, 'lacquer')
         }
-        box(wing, ivory, side * 3.16, 0.097, 0, 0.28, 0.01, 1.75)
-        box(wing, ivory, side * 2.89, 0.097, 0, 0.09, 0.01, 1.75)
+        for (const [sx, sw] of [[3.16, 0.28], [2.89, 0.09]] as const) {
+          const st = box(wing, ivory, side * sx, 0.068, -0.18, sw, 0.006, 1.28)
+          st.rotation.x = 0.032
+          tag(st, 'lacquer', true)
+        }
+      } else {
+        // Protective curved ash-wood wingtip skid loops underneath lower wingtips
+        const skid = ring(wing, wood, side * (w - 0.42), -0.13, 0.04, 0.13, 0.017, 8, 16)
+        skid.rotation.y = Math.PI / 2
+        tag(skid, 'wood')
       }
     }
   }
 
-  // Interplane & outward-splayed cabane struts
+  // 4. Streamlined Struts with Brass Mount Ferrules & Tensioned Rigging Wires with Turnbuckles
   for (const s of [-1, 1]) {
     for (const dz of [-0.58, 0.58]) {
-      rod(body, iron, 0.052, [s * 3.85, -0.52, -0.48 + dz], [s * 4.02, topY - 0.04, topZ + dz])
-      rod(body, iron, 0.038, [s * 0.56, 0.34, -0.82 + dz * 0.85], [s * 1.24, topY - 0.04, topZ + dz * 0.85])
-      rod(body, iron, 0.013, [s * 0.78, -0.47, -0.48 + dz], [s * 4, topY - 0.07, topZ + dz])
-      rod(body, iron, 0.013, [s * 3.85, -0.47, -0.48 + dz], [s * 1.24, topY - 0.07, topZ + dz])
-      rod(body, iron, 0.062, [s * 0.47, -0.56, -0.85 + dz * 1.45], [s * 1.04, -1.46, -1.25])
+      const pBot = [s * 3.85, -0.52, -0.48 + dz]
+      const pTop = [s * 4.02, topY - 0.04, topZ + dz]
+      tag(rod(body, iron, 0.052, pBot, pTop), 'iron')
+      // Polished brass strut socket collars at wing attach points
+      tag(oval(body, brass, pBot[0], pBot[1] + 0.05, pBot[2], 0.072, 0.065, 0.072, 12), 'brass')
+      tag(oval(body, brass, pTop[0], pTop[1] - 0.05, pTop[2], 0.072, 0.065, 0.072, 12), 'brass')
+
+      const cBot = [s * 0.56, 0.34, -0.82 + dz * 0.85]
+      const cTop = [s * 1.24, topY - 0.04, topZ + dz * 0.85]
+      tag(rod(body, iron, 0.038, cBot, cTop), 'iron')
+      tag(oval(body, brass, cTop[0], cTop[1] - 0.04, cTop[2], 0.058, 0.052, 0.058, 10), 'brass')
+
+      // Bracing flying wires (brushed steel) + brass turnbuckle barrel at midpoint
+      tag(rod(body, steel, 0.011, [s * 0.78, -0.47, -0.48 + dz], [s * 4, topY - 0.07, topZ + dz]), 'steel')
+      tag(rod(body, steel, 0.011, [s * 3.85, -0.47, -0.48 + dz], [s * 1.24, topY - 0.07, topZ + dz]), 'steel')
+      tag(oval(body, brass, s * 2.48, 0.66, -0.77 + dz, 0.034, 0.034, 0.034, 10), 'brass')
+
+      // Main landing gear streamlined V-struts
+      tag(taperRod(body, iron, 0.064, 0.052, [s * 0.47, -0.56, -0.85 + dz * 1.45], [s * 1.04, -1.46, -1.25], 10), 'iron')
     }
-    rod(body, iron, 0.018, [s * 3.85, -0.52, -1.06], [s * 4.02, topY - 0.04, topZ + 0.58])
-    const wheel = group(body, s * 1.06, -1.48, -1.25)
-    wheel.rotation.z = Math.PI / 2
-    tube(wheel, tire, 0, 0, 0, 0.405, 0.405, 0.235, 24)
-    tube(wheel, brass, 0, 0, 0, 0.245, 0.245, 0.255, 20)
-    tube(wheel, ruby, 0, 0, 0, 0.19, 0.19, 0.28, 20)
-    tube(wheel, iron, 0, 0, 0, 0.083, 0.083, 0.3)
+    tag(rod(body, steel, 0.014, [s * 3.85, -0.52, -1.06], [s * 4.02, topY - 0.04, topZ + 0.58]), 'steel')
+    // Rounded balloon rubber wheels with brass rims & ruby dished hubcaps
+    addVintageWheel(body, s * 1.06, -1.48, -1.25, 0.415, 0.125, tire, brass, ruby, chrome)
+    // Bungee shock-cord wrap at axle/strut junction
+    tag(oval(body, leather, s * 0.96, -1.47, -1.25, 0.085, 0.095, 0.11, 12), 'leather')
   }
-  rod(body, iron, 0.066, [-1, -1.48, -1.25], [1, -1.48, -1.25])
-  rod(body, iron, 0.04, [0, -0.12, 3.9], [0, -0.47, 4.2])
-  oval(body, tire, 0, -0.45, 4.18, 0.09, 0.16, 0.16)
-  oval(body, red, 0, 0.06, 3.8, 2.04, 0.085, 0.82, 24)
-  oval(body, red, 0, 0.52, 3.97, 0.106, 0.97, 0.7, 24).rotation.x = 0.24
+  tag(rod(body, steel, 0.054, [-1.02, -1.48, -1.25], [1.02, -1.48, -1.25]), 'steel')
+  // Tailwheel strut + rubber tailwheel
+  tag(rod(body, iron, 0.038, [0, -0.12, 3.9], [0, -0.47, 4.2]), 'iron')
+  const tailTread = ring(body, tire, 0, -0.46, 4.2, 0.12, 0.052, 10, 20)
+  tailTread.rotation.y = Math.PI / 2
+  tag(tailTread, 'rubber')
+
+  // 5. Stearman-Style Co-Arc Rounded Horizontal Tailplane & Full Rounded Vertical Fin (wedge-tapered!)
+  const biStabShape = new T.Shape()
+  biStabShape.moveTo(-2.04, 0)
+  biStabShape.lineTo(2.04, 0)
+  biStabShape.bezierCurveTo(2.04, 0.34, 1.72, 0.7, 1.12, 0.82)
+  biStabShape.lineTo(0.24, 0.94)
+  biStabShape.lineTo(-0.24, 0.94)
+  biStabShape.lineTo(-1.12, 0.82)
+  biStabShape.bezierCurveTo(-1.72, 0.7, -2.04, 0.34, -2.04, 0)
+  biStabShape.closePath()
+  const biStab = addHorizontalPanel(body, red, 'fabric', biStabShape, 0.095, 0.022, [0.94, 0, 0.56])
+  biStab.position.set(0, 0.06, 4.1)
+
+  // Generous full-dome Stearman vertical fin (slices seamlessly into co-arc rudder at z=4.18)
+  const biFinShape = new T.Shape()
+  biFinShape.moveTo(-1.04, 0.04)
+  biFinShape.bezierCurveTo(-0.82, 0.56, -0.44, 1.24, -0.02, 1.38)
+  biFinShape.lineTo(0, 1.38)
+  biFinShape.lineTo(0, 0.0)
+  biFinShape.closePath()
+  const biFin = addVerticalPanel(body, red, 'fabric', biFinShape, 0.1, 0.02, [-1.04, 0, 0.62])
+  biFin.position.set(0, 0.06, 4.17)
+
   for (const s of [-1, 1]) {
-    oval(body, ivory, s * 0.097, 0.85, 4.03, 0.016, 0.315, 0.32, 24)
-    oval(body, 0x19445b, s * 0.113, 0.85, 4.03, 0.014, 0.218, 0.22, 24)
-    oval(body, ruby, s * 0.126, 0.85, 4.03, 0.014, 0.115, 0.116, 20)
+    // Under-tailplane steel bracing struts
+    tag(rod(body, iron, 0.018, [s * 0.18, -0.18, 3.68], [s * 1.14, 0.04, 3.74]), 'iron')
+    // Centered roundel well inside generous Stearman fin
+    tag(oval(body, ivory, s * 0.056, 0.64, 3.84, 0.011, 0.21, 0.21, 28), 'lacquer')
+    tag(oval(body, navy, s * 0.066, 0.64, 3.84, 0.01, 0.145, 0.145, 28), 'lacquer')
+    tag(oval(body, ruby, s * 0.075, 0.64, 3.84, 0.01, 0.076, 0.076, 24), 'lacquer')
   }
 
-  // Open cockpit leather rim, raised mahogany instrument panel & sleek low aero windscreen posts
-  oval(body, leather, 0, 0.62, 0.58, 0.54, 0.16, 0.72)
-  oval(body, iron, 0, 0.68, 0.58, 0.47, 0.145, 0.62)
-  box(body, wood, 0, 0.85, -0.08, 0.66, 0.22, 0.14)
-  oval(body, leather, 0, 0.965, -0.08, 0.35, 0.045, 0.11, 14)
+  // 6. Tufted Saddle-Leather Cockpit Rim, Mahogany Dashboard, Brass Windscreen & Controls
+  const coaming = ring(body, leather, 0, 0.65, 0.58, 0.48, 0.075, 12, 28)
+  coaming.rotation.x = Math.PI / 2
+  coaming.scale.set(0.96, 1.38, 0.88)
+  tag(coaming, 'leather')
+  tag(oval(body, iron, 0, 0.62, 0.58, 0.44, 0.14, 0.59, 18), 'iron')
+  // Varnished mahogany instrument panel with padded leather glare-shield
+  tag(box(body, wood, 0, 0.85, -0.08, 0.66, 0.22, 0.14), 'wood', true)
+  tag(oval(body, leather, 0, 0.965, -0.08, 0.35, 0.046, 0.112, 16), 'leather')
+  // Brass throttle lever on left cockpit wall
+  tag(rod(body, brass, 0.011, [-0.34, 0.68, 0.16], [-0.32, 0.82, 0.12]), 'brass')
+  tag(oval(body, leather, -0.32, 0.835, 0.12, 0.028, 0.028, 0.028, 10), 'leather')
   for (const dx of [-0.195, 0, 0.195]) {
-    tube(body, brass, dx, 0.865, -0.002, 0.078, 0.078, 0.024, 16).rotation.x = Math.PI / 2
+    const bezel = ring(body, brass, dx, 0.865, -0.002, 0.07, 0.012, 10, 22)
+    tag(bezel, 'brass')
     if (dx < 0.1) {
-      tube(body, ivory, dx, 0.865, 0.007, 0.062, 0.062, 0.014, 16).rotation.x = Math.PI / 2
-      tube(body, iron, dx, 0.865, 0.016, 0.012, 0.012, 0.01, 8).rotation.x = Math.PI / 2
+      const face = tube(body, ivory, dx, 0.865, 0.004, 0.062, 0.062, 0.01, 20)
+      face.rotation.x = Math.PI / 2
+      tag(face, 'lacquer')
+      const pin = tube(body, brass, dx, 0.865, 0.013, 0.012, 0.012, 0.01, 10)
+      pin.rotation.x = Math.PI / 2
+      tag(pin, 'brass')
     }
   }
+  // Faceted brass aero windscreen frame (center + angled winglet sides)
   for (const s of [-1, 1]) {
-    rod(body, brass, 0.014, [s * 0.31, 0.95, -0.08], [s * 0.27, 1.07, 0.01])
+    tag(rod(body, brass, 0.013, [s * 0.31, 0.95, -0.08], [s * 0.27, 1.07, 0.01]), 'brass')
+    tag(rod(body, brass, 0.012, [s * 0.31, 0.95, -0.08], [s * 0.39, 0.86, 0.09]), 'brass')
+    tag(rod(body, brass, 0.011, [s * 0.27, 1.07, 0.01], [s * 0.39, 0.86, 0.09]), 'brass')
   }
-  rod(body, brass, 0.011, [-0.27, 1.07, 0.01], [0.27, 1.07, 0.01])
+  tag(rod(body, brass, 0.012, [-0.27, 1.07, 0.01], [0.27, 1.07, 0.01]), 'brass')
 
-  const colors = bake(body).geometry.getAttribute('color')
+  const colors = bakeAircraft(body, 'lacquer').geometry.getAttribute('color')
   const panels = [ruby, red].map((hex) => {
     const c = new T.Color(hex)
     const indices: number[] = []
@@ -312,16 +1087,9 @@ export function biplane(): AircraftCraft {
     return indices
   })
 
-  const glassPane = new T.Mesh(
-    new T.PlaneGeometry(0.56, 0.16),
-    new T.MeshBasicMaterial({
-      color: 0xb6e4ea,
-      transparent: true,
-      opacity: 0.2,
-      side: T.DoubleSide,
-      depthWrite: false,
-    }),
-  )
+  // Crisp Fresnel reflective wrap-around aero windscreen glass
+  const glassMat = createGlassMaterial(0.16)
+  const glassPane = new T.Mesh(new T.PlaneGeometry(0.56, 0.16), glassMat)
   glassPane.position.set(0, 1.01, -0.035)
   glassPane.rotation.x = -0.62
   plane.add(glassPane)
@@ -329,33 +1097,79 @@ export function biplane(): AircraftCraft {
   const { speedNeedle, compassNeedle, horizonUniforms } = buildCockpitInstruments(plane, 0.865, 0.0155)
   const { pilot, scarf } = buildPilot(plane, 0, 0, 0xffb325, true)
 
+  // Sculpted laminated mahogany 2-blade carved propeller with flush brass tip sheathing
   const prop = group(plane, 0, 0, -2.65)
+  const biMainGeo = buildPropBladeGeometry(1.94, 0.165, 0.046, 0.32, 0, 0.84)
+  const biStripeGeo = buildPropBladeGeometry(1.94, 0.168, 0.048, 0.32, 0.84, 0.9)
+  const biTipGeo = buildPropBladeGeometry(1.94, 0.168, 0.048, 0.32, 0.9, 1.0)
   for (const s of [-1, 1]) {
-    oval(prop, wood, 0, s * 0.99, 0, 0.139, 0.985, 0.065, 16)
-    oval(prop, ivory, 0, s * 1.855, 0, 0.08, 0.121, 0.062, 12)
+    const bGroup = group(prop)
+    if (s < 0) bGroup.rotation.z = Math.PI
+    tag(mesh(bGroup, biMainGeo.clone(), wood), 'wood')
+    tag(mesh(bGroup, biStripeGeo.clone(), ivory), 'lacquer')
+    tag(mesh(bGroup, biTipGeo.clone(), brass), 'brass')
   }
-  const blur: T.Mesh = mesh(plane, new T.CircleGeometry(1.95, 48), ivory, 0, 0, -2.64)
+  biMainGeo.dispose()
+  biStripeGeo.dispose()
+  biTipGeo.dispose()
+  tag(oval(prop, brass, 0, 0, 0, 0.21, 0.21, 0.14, 18), 'brass')
+  bakeAircraft(prop, 'wood')
+
+  const blur: T.Mesh = mesh(plane, new T.CircleGeometry(1.96, 48), ivory, 0, 0, -2.64)
   blur.material = new T.MeshBasicMaterial({
     color: ivory,
     transparent: true,
-    opacity: 0.105,
+    opacity: 0.095,
     side: T.DoubleSide,
     depthWrite: false,
   })
 
-  const ailerons = [-1, 1].map((s) => {
-    const piv = group(plane, s * 3.55, topY, topZ + 0.77)
-    box(piv, ruby, 0, 0, 0.14, 2.35, 0.065, 0.3)
-    bake(piv)
+  // 4-Surface Linked Embedded Biplane Ailerons (tucked flush inside recessed wing bays; authentic no-flap Stearman layout!)
+  const upperAilerons = ([-1, 1] as const).map((s) => {
+    const piv = group(plane, s * 3.82, topY, topZ + 0.52)
+    addHorizontalPanel(piv, ruby, 'fabric', buildTaperedHingeShape(1.18, 0.34, 0.34, s), 0.072, 0.012, [0, -0.34, 0.22])
+    tag(tube(piv, iron, 0, 0, 0, 0.022, 0.022, 2.34, 10), 'iron').rotation.z = Math.PI / 2
+    tag(rod(piv, brass, 0.011, [-s * 0.55, 0.02, 0.07], [-s * 0.55, 0.12, 0.11]), 'brass')
+    bakeAircraft(piv, 'fabric')
     return piv
   })
-  const elevator = group(plane, 0, 0.06, 4.35)
-  box(elevator, ruby, 0, 0, 0.16, 3.35, 0.075, 0.34)
-  bake(elevator)
-  const rudder = group(plane, 0, 0.56, 4.42)
-  box(rudder, ruby, 0, 0.05, 0.18, 0.085, 1.25, 0.38)
-  bake(rudder)
-  const controlMeshes = [...ailerons, elevator, rudder].map((g) => g.children[0] as T.Mesh)
+  const lowerAilerons = ([-1, 1] as const).map((s) => {
+    const piv = group(plane, s * 3.6, -0.57, -0.48 + 0.54)
+    addHorizontalPanel(piv, ruby, 'fabric', buildTaperedHingeShape(1.03, 0.32, 0.32, s), 0.068, 0.012, [0, -0.32, 0.22])
+    tag(tube(piv, iron, 0, 0, 0, 0.02, 0.02, 2.04, 10), 'iron').rotation.z = Math.PI / 2
+    bakeAircraft(piv, 'fabric')
+    return piv
+  })
+
+  // Co-Arc Split Sculpted Elevators (outer arcs continue the exact horizontal stabilizer silhouette!)
+  const elevator = group(plane, 0, 0.06, 4.13)
+  for (const s of [-1, 1] as const) {
+    addHorizontalPanel(elevator, ruby, 'fabric', buildCoArcElevatorShape(0.22, 2.04, 0.45, s), 0.056, 0.012, [0, -0.45, 0.18])
+    tag(tube(elevator, iron, s * 1.12, 0, 0, 0.019, 0.019, 1.78, 10), 'iron').rotation.z = Math.PI / 2
+    tag(rod(elevator, brass, 0.011, [s * 0.54, -0.02, 0.08], [s * 0.54, -0.12, 0.12]), 'brass')
+  }
+  bakeAircraft(elevator, 'fabric')
+
+  // Co-Arc Full Rounded Stearman Rudder (smooth unbroken half-oval crown with fin, sharp trailing wedge!)
+  const rudder = group(plane, 0, 0.06, 4.2)
+  const biRudderShape = new T.Shape()
+  biRudderShape.moveTo(0, -0.16)
+  biRudderShape.lineTo(0.24, -0.15)
+  biRudderShape.bezierCurveTo(0.54, -0.02, 0.62, 0.54, 0.54, 1.06)
+  biRudderShape.bezierCurveTo(0.46, 1.38, 0.22, 1.46, 0, 1.38)
+  biRudderShape.closePath()
+  addVerticalPanel(rudder, ruby, 'fabric', biRudderShape, 0.064, 0.012, [0, 0.58, 0.18])
+  tag(tube(rudder, iron, 0, 0.6, 0, 0.022, 0.022, 1.44, 10), 'iron')
+  for (const s of [-1, 1]) {
+    tag(rod(rudder, brass, 0.01, [0, 0.24, 0.09], [s * 0.12, 0.24, 0.13]), 'brass')
+  }
+  bakeAircraft(rudder, 'fabric')
+
+  const controlPaintables = [...upperAilerons, ...lowerAilerons, elevator, rudder].map((g) =>
+    collectPaintIndices(g.children[0] as T.Mesh, ruby),
+  )
+  // Authentic vintage biplane: zero inboard flaps (maxFlapRad = 0)
+  const solver = createControlSolver(10, 43, 0)
 
   return {
     id: 'biplane',
@@ -367,6 +1181,7 @@ export function biplane(): AircraftCraft {
       [-5.55, 1.88, -0.28],
       [5.55, 1.88, -0.28],
     ],
+    controlReadout: solver.state,
     paint(palette = [ruby, red]) {
       panels.forEach((indices, j) => {
         const c = new T.Color(palette[j])
@@ -374,22 +1189,35 @@ export function biplane(): AircraftCraft {
       })
       colors.needsUpdate = true
       const c0 = new T.Color(palette[0])
-      for (const m of controlMeshes) {
-        const attr = m.geometry.getAttribute('color')
-        for (let i = 0; i < attr.count; i++) attr.setXYZ(i, c0.r, c0.g, c0.b)
+      for (const { attr, indices } of controlPaintables) {
+        for (const i of indices) attr.setXYZ(i, c0.r, c0.g, c0.b)
         attr.needsUpdate = true
       }
     },
     setCockpitView(inCockpit: boolean) {
       pilot.visible = !inCockpit
+      glassMat.userData.uBaseAlpha.value = inCockpit ? 0.05 : 0.16
+      glassMat.userData.uFresnelBoost.value = inCockpit ? 0.22 : 0.56
     },
     horizonUniforms,
-    animate(t: number, propeller = t * 37, roll = 0, pitch = 0, speed = 23, yaw = 0, visualRoll = roll) {
+    animate(
+      t: number,
+      propeller = t * 37,
+      roll = 0,
+      pitch = 0,
+      speed = 23,
+      yaw = 0,
+      visualRoll = roll,
+      controls?: ControlInputs,
+    ) {
       prop.rotation.z = propeller
-      ailerons[0].rotation.x = T.MathUtils.clamp(roll * 0.55, -0.45, 0.45)
-      ailerons[1].rotation.x = -ailerons[0].rotation.x
-      elevator.rotation.x = T.MathUtils.clamp(-pitch * 0.62, -0.42, 0.42)
-      rudder.rotation.y = T.MathUtils.clamp(roll * 0.42, -0.38, 0.38)
+      const cs = solver.step(t, roll, pitch, speed, controls)
+      upperAilerons[0].rotation.x = cs.leftAileron
+      upperAilerons[1].rotation.x = cs.rightAileron
+      lowerAilerons[0].rotation.x = cs.leftAileron
+      lowerAilerons[1].rotation.x = cs.rightAileron
+      elevator.rotation.x = cs.elevator
+      rudder.rotation.y = cs.rudder
       speedNeedle.rotation.z = 2.1 - T.MathUtils.clamp((speed - 10) / 33, 0, 1) * 4.2
       compassNeedle.rotation.z = yaw
       horizonUniforms.uRoll.value = visualRoll
@@ -416,147 +1244,294 @@ export function monoplane(): AircraftCraft {
     body = group(plane)
 
   // Paintable keys: primary = accent trim/cowl/spats/stripes, secondary = main fuselage & wing skin
-  // (Match RouteDef convention: palette[0] = richer primary accent, palette[1] = bright main body/wing tint!)
   const accent = MONOPLANE_DEFAULT_PALETTE[0],
     skin = MONOPLANE_DEFAULT_PALETTE[1],
     cream = 0xfff4dc,
     iron = 0x25323a,
-    steel = 0x7e8c96,
-    tire = 0x222327,
+    steel = 0x8e9da8,
+    chrome = 0xcfd9e0,
+    tire = 0x1f2125,
     brass = 0xdc9a42,
     wood = 0x6b3522,
     leather = 0x4a291b,
     navy = 0x1a4256
 
-  function barrel(z: number, end: number, r: number, r2: number, c: number) {
-    tube(body, c, 0, 0, (z + end) / 2, r2, r, end - z, 28).rotation.x = Math.PI / 2
+  // Smooth C1-continuous streamlined 1930s racing monocoque radius curve (-2.80 nose lip to +4.68 tail)
+  function monoRadius(z: number): number {
+    if (z < -2.42) {
+      const t = T.MathUtils.clamp((z + 2.8) / 0.38, 0, 1)
+      return 0.63 + 0.17 * Math.sin(t * Math.PI * 0.5)
+    }
+    if (z < -1.9) {
+      const t = (z + 2.42) / 0.52
+      return 0.8 + 0.025 * Math.sin(t * Math.PI * 0.5)
+    }
+    if (z < -0.25) {
+      const t = (z + 1.9) / 1.65
+      return 0.825 - 0.075 * (t * t * (3 - 2 * t))
+    }
+    const t = T.MathUtils.clamp((z + 0.25) / 4.93, 0, 1)
+    return 0.75 * Math.pow(1 - t, 0.88) + 0.135 * t
   }
 
-  // 1. Sleek NACA radial piston engine cowling + 9-cylinder radial heads + twin exhaust stubs + under-chin intake
-  barrel(-2.78, -2.62, 0.66, 0.76, accent) // flared NACA intake lip
-  barrel(-2.62, -2.02, 0.76, 0.81, accent) // smooth engine cowling
-  barrel(-2.02, -1.9, 0.825, 0.825, brass) // polished cowl brass ring
-  barrel(-2.74, -2.42, 0.56, 0.54, iron) // recessed engine baffle interior
+  // 1. Sculpted Aerodynamic NACA Cowling + Recessed 9-Cylinder Radial Engine + Exhaust Stacks
+  fuselageBand(body, accent, 'lacquer', -2.8, -1.94, monoRadius, 12, 36)
+  // Rolled NACA intake ring + polished brass cowl bulkhead band
+  tag(ring(body, accent, 0, 0, -2.79, 0.635, 0.048, 12, 36), 'lacquer')
+  tag(ring(body, brass, 0, 0, -1.93, 0.822, 0.038, 12, 36), 'brass')
+  // Sleek recessed trailing-edge engine cowl cooling louvers tucked neatly behind the brass ring
+  for (let i = 0; i < 14; i++) {
+    const a = (i * tau) / 14
+    const louver = box(body, iron, Math.cos(a) * 0.818, Math.sin(a) * 0.818, -1.99, 0.115, 0.016, 0.11)
+    louver.rotation.z = a + Math.PI / 2
+    tag(louver, 'iron', true)
+  }
+  // Recessed dark engine baffle + crankcase + 9 finned radial cylinders + brass pushrods
+  const baffle = tube(body, iron, 0, 0, -2.56, 0.57, 0.55, 0.34, 24)
+  baffle.rotation.x = Math.PI / 2
+  tag(baffle, 'iron')
+  tag(oval(body, iron, 0, 0, -2.68, 0.28, 0.28, 0.22, 18), 'iron')
   for (let i = 0; i < 9; i++) {
     const a = (i * tau) / 9
-    tube(body, steel, Math.cos(a) * 0.44, Math.sin(a) * 0.44, -2.66, 0.1, 0.115, 0.34, 8).rotation.z =
-      a - Math.PI / 2
-  }
-  // Twin side 3-port swept piston exhaust stacks + streamlined chin oil cooler scoop
-  for (const s of [-1, 1]) {
-    for (let k = 0; k < 3; k++) {
-      taperRod(body, iron, 0.055, 0.042, [s * 0.74, -0.18 + k * 0.08, -2.18 + k * 0.24], [s * 0.92, -0.22 + k * 0.08, -1.86 + k * 0.24], 6)
+    const cyl = group(body, Math.cos(a) * 0.43, Math.sin(a) * 0.43, -2.65)
+    cyl.rotation.z = a - Math.PI / 2
+    tag(tube(cyl, iron, 0, 0, 0, 0.086, 0.095, 0.32, 12), 'iron')
+    for (const fy of [-0.07, 0.0, 0.07, 0.13]) {
+      tag(tube(cyl, steel, 0, fy, 0, 0.115, 0.115, 0.02, 12), 'steel')
+    }
+    for (const ps of [-0.036, 0.036]) {
+      tag(tube(cyl, brass, ps, 0, -0.075, 0.011, 0.011, 0.28, 8), 'brass')
     }
   }
-  oval(body, accent, 0, -0.78, -2.28, 0.22, 0.18, 0.58, 12)
-  oval(body, iron, 0, -0.78, -2.78, 0.17, 0.13, 0.08, 10)
-
-  // 2. Aerodynamic teardrop monocoque fuselage + dorsal spine fairing flowing into vertical fin
-  barrel(-1.9, -0.25, 0.81, 0.75, skin)
-  barrel(-0.25, 1.85, 0.75, 0.5, skin)
-  barrel(1.85, 2.06, 0.5, 0.47, accent)
-  barrel(2.06, 2.22, 0.47, 0.44, cream)
-  barrel(2.22, 4.68, 0.44, 0.14, skin)
-  oval(body, skin, 0, 0, 4.66, 0.14, 0.14, 0.18, 14)
-  // Smooth dorsal turtledeck spine behind the bubble canopy tapering to the tail fin
-  taperRod(body, skin, 0.38, 0.11, [0, 0.62, 1.38], [0, 0.26, 4.25], 12)
-  // Sleek side lightning accent stripes along both flanks of the fuselage
+  // Twin swept 3-port brushed-steel piston exhaust stacks tucked cleanly along lower cowl flanks
   for (const s of [-1, 1]) {
-    taperRod(body, accent, 0.11, 0.045, [s * 0.76, 0.05, -1.9], [s * 0.42, 0.02, 2.1], 8)
-    taperRod(body, brass, 0.042, 0.018, [s * 0.78, 0.14, -1.9], [s * 0.44, 0.08, 2.1], 6)
+    for (let k = 0; k < 3; k++) {
+      tag(
+        taperRod(
+          body,
+          steel,
+          0.044,
+          0.032,
+          [s * 0.72, -0.28 + k * 0.068, -2.18 + k * 0.2],
+          [s * 0.9, -0.32 + k * 0.068, -1.86 + k * 0.2],
+          10,
+        ),
+        'steel',
+      )
+    }
+  }
+  // Under-chin oil cooler intake scoop with brass lip & dark radiator louver core
+  tag(oval(body, accent, 0, -0.78, -2.28, 0.22, 0.175, 0.62, 18), 'lacquer')
+  tag(oval(body, iron, 0, -0.78, -2.79, 0.165, 0.125, 0.08, 14), 'iron')
+  for (let g = -1; g <= 1; g++) {
+    tag(box(body, brass, 0, -0.78 + g * 0.048, -2.84, 0.28, 0.014, 0.025), 'brass', true)
   }
 
-  // 3. Cantilever Elliptical Low Monoplane Wings (11.9m span, 4.5° graceful upward dihedral, zero struts!)
+  // 2. Silky Smooth Riveted Teardrop Monocoque Fuselage + Dorsal Spine & Side Speed Spears
+  fuselageBand(body, skin, 'lacquer', -1.93, 1.85, monoRadius, 22, 36)
+  fuselageBand(body, accent, 'lacquer', 1.85, 2.08, monoRadius, 4, 36)
+  fuselageBand(body, cream, 'lacquer', 2.08, 2.24, monoRadius, 3, 36)
+  fuselageBand(body, skin, 'lacquer', 2.24, 4.68, monoRadius, 16, 36, false, true)
+  tag(oval(body, skin, 0, 0, 4.66, 0.142, 0.142, 0.2, 18), 'lacquer')
+  // Smooth dorsal headrest & turtledeck spine flowing cleanly into vertical stabilizer fin
+  tag(taperRod(body, skin, 0.37, 0.105, [0, 0.62, 1.38], [0, 0.26, 4.28], 18), 'lacquer')
+  tag(oval(body, leather, 0, 0.85, 1.24, 0.19, 0.18, 0.14, 14), 'leather')
+  // Sleek side speed-spear stripes with polished brass pinstripe accents
+  for (const s of [-1, 1]) {
+    tag(taperRod(body, accent, 0.105, 0.042, [s * 0.77, 0.05, -1.9], [s * 0.43, 0.02, 2.1], 12), 'lacquer')
+    tag(taperRod(body, brass, 0.036, 0.016, [s * 0.79, 0.14, -1.9], [s * 0.45, 0.08, 2.1], 10), 'brass')
+  }
+  // Slender dorsal radio mast behind cockpit
+  tag(taperRod(body, chrome, 0.018, 0.01, [0, 0.56, 2.55], [0, 1.06, 2.66], 8), 'steel')
+
+  // 3. Cantilever Elliptical Low Monoplane Wings with Recessed Outboard Aileron Bays & Smooth Unbroken Inboard Skin
+  //    (Authentic Spartan 7W / T-6 Texan layout: embedded flush outboard ailerons + under-wing split flaps!)
   const dihedral = 0.078
+  const span = 5.35
+  // Analytical elliptical trailing edge in wing Shape Y (+Y = leading -Z, -Y = trailing +Z)
+  const monoTrailY = (xAbs: number) => -0.96 + 0.78 * Math.pow(T.MathUtils.clamp(xAbs / span, 0, 1), 2.0)
+  const ailIn = 2.48
+  const ailOut = 4.64
+  const ailHingeInY = monoTrailY(ailIn) + 0.31
+  const ailHingeOutY = monoTrailY(ailOut) + 0.23
+  const ailSweep = Math.atan2(ailHingeOutY - ailHingeInY, ailOut - ailIn)
+  const ailHingeLen = Math.hypot(ailOut - ailIn, ailHingeOutY - ailHingeInY)
+
   for (const s of [-1, 1]) {
     const wg = group(body, s * 0.55, -0.34, -0.78)
     wg.rotation.z = s * dihedral
-    const span = 5.35
+    const pts: [number, number][] = []
+    // Build right-wing CCW outline: root TE -> inboard TE -> recessed aileron bay -> outer TE -> elliptical tip -> LE -> root LE
+    for (let i = 0; i <= 10; i++) {
+      const x = (ailIn * i) / 10
+      pts.push([x, monoTrailY(x)])
+    }
+    // Recessed straight aileron bay cut cleanly inward into trailing edge
+    pts.push([ailIn, ailHingeInY])
+    pts.push([ailOut, ailHingeOutY])
+    pts.push([ailOut, monoTrailY(ailOut)])
+    // Outer wingtip trailing curve -> rounded elliptical tip -> leading edge
+    pts.push([5.02, monoTrailY(5.02)])
+    pts.push([5.28, -0.06])
+    pts.push([5.4, 0.14])
+    pts.push([5.32, 0.38])
+    pts.push([5.04, 0.56])
+    pts.push([4.1, 0.76])
+    pts.push([2.35, 0.91])
+    pts.push([0, 0.96])
+
+    const ordered = s > 0 ? pts : pts.slice().reverse().map(([x, y]) => [-x, y] as [number, number])
     const wShape = new T.Shape()
-    // Shape +X goes outboard (+X for right, -X for left via scale/mirror), Shape +Y -> -Z (leading edge)
-    wShape.moveTo(0, -0.96)
-    wShape.bezierCurveTo(span * 0.45, -0.94, span * 0.88, -0.72, span, -0.22)
-    wShape.bezierCurveTo(span + 0.16, 0.08, span + 0.1, 0.42, span - 0.18, 0.56)
-    wShape.bezierCurveTo(span * 0.76, 0.86, span * 0.36, 0.96, 0, 0.96)
+    wShape.moveTo(ordered[0][0], ordered[0][1])
+    for (let i = 1; i < ordered.length; i++) wShape.lineTo(ordered[i][0], ordered[i][1])
     wShape.closePath()
-    const foil = mesh(
-      wg,
-      new T.ExtrudeGeometry(wShape, {
-        depth: 0.078,
-        bevelSize: 0.068,
-        bevelThickness: 0.058,
-        bevelSegments: 3,
-      }),
-      skin,
-    )
-    foil.rotation.x = -Math.PI / 2
-    foil.position.y = -0.04
-    if (s < 0) foil.scale.x = -1
+    // Airfoil wedge taper: thick streamlined leading edge -> sleek thin trailing edge
+    addHorizontalPanel(wg, skin, 'lacquer', wShape, 0.18, 0.052, [0.96, -0.96, 0.28])
 
-    // Smooth aerodynamic wing-root fillet fairing blending wing cleanly into fuselage
-    oval(wg, accent, s * 0.18, 0.12, 0.05, 0.46, 0.22, 1.15, 10)
-    // Wingtip accent flash + twin speed stripes + classic aviation roundel on upper wing surface
-    box(wg, accent, s * 2.45, 0.105, 0.02, 0.34, 0.012, 1.72)
-    box(wg, brass, s * 2.16, 0.105, 0.02, 0.1, 0.012, 1.72)
+    // Tight sculpted aerodynamic wing-root fillet blending cleanly into fuselage flanks
+    tag(oval(wg, accent, s * 0.13, 0.072, 0.06, 0.34, 0.13, 0.96, 16), 'lacquer')
+    tag(oval(wg, skin, s * 0.26, 0.052, 0.1, 0.34, 0.09, 0.84, 14), 'lacquer')
+
+    // Wing racing bands & classic roundel hugging the wedge-tapered upper wing surface
+    for (const [sx, sw, col, fin] of [
+      [2.26, 0.32, accent, 'lacquer'],
+      [1.98, 0.095, brass, 'brass'],
+    ] as const) {
+      const st = box(wg, col, s * sx, 0.069, -0.08, sw, 0.006, 1.52)
+      st.rotation.x = 0.036
+      tag(st, fin, true)
+    }
     for (const [i, c] of [cream, navy, accent].entries()) {
-      const r = [0.54, 0.37, 0.19][i]
-      tube(wg, c, s * 3.85, 0.105 + 0.01 * i, 0.04, r, r, 0.012, 28)
+      const r = [0.5, 0.34, 0.18][i]
+      const disc = tube(wg, c, s * 3.72, 0.072 + 0.004 * i, -0.18, r, r, 0.006, 36)
+      disc.rotation.x = 0.036
+      tag(disc, 'lacquer')
     }
-    // Subtle metallic wing panel seams
-    for (let p = 1; p <= 5; p++) {
-      box(wg, steel, s * (p * 0.85), 0.102, 0.02, 0.014, 0.004, 1.62 - p * 0.14)
+    // Recessed leading-edge chrome landing light housing + clear glass bezel
+    const lamp = tube(wg, chrome, s * 1.92, 0.0, -0.92, 0.072, 0.072, 0.06, 16)
+    lamp.rotation.x = Math.PI / 2
+    tag(lamp, 'steel')
+    tag(oval(wg, cream, s * 1.92, 0.0, -0.95, 0.056, 0.056, 0.022, 12), 'lacquer')
+    // Dark recessed under-wing split-flap bay cavity (revealed cleanly when split flaps open downward!)
+    const well = box(wg, iron, s * 1.44, -0.044, 0.68, 1.88, 0.012, 0.32)
+    well.rotation.y = s * 0.065
+    tag(well, 'iron', true)
+    // Brass under-wing Pitot airspeed probe on left wing
+    if (s < 0) {
+      tag(rod(wg, chrome, 0.014, [-3.1, -0.06, -0.42], [-3.1, -0.22, -0.45]), 'steel')
+      tag(taperRod(wg, brass, 0.016, 0.008, [-3.1, -0.22, -0.35], [-3.1, -0.22, -1.06], 8), 'brass')
     }
   }
 
-  // 4. Iconic 1930s Fixed Streamlined Wheel Pants (Spats) Landing Gear + Tailwheel
+  // 4. Sculpted 1930s Teardrop Aerodynamic Wheel Pants (Spats) + Fairing Struts + Tailwheel
   for (const s of [-1, 1]) {
-    taperRod(body, skin, 0.13, 0.095, [s * 1.48, -0.26, -1.22], [s * 1.62, -1.36, -1.28], 8)
-    taperRod(body, steel, 0.055, 0.045, [s * 0.72, -0.44, -1.05], [s * 1.54, -1.16, -1.26], 6)
-    // Sculpted teardrop wheel pant fairing (accent color + brass trim stripe) + protruding lower rubber tire
+    // Aerodynamic leg fairing + under-wing root cuff collar (kept cleanly beneath lower wing skin!)
+    tag(taperRod(body, skin, 0.13, 0.095, [s * 1.48, -0.32, -1.22], [s * 1.62, -1.36, -1.28], 14), 'lacquer')
+    tag(oval(body, accent, s * 1.49, -0.37, -1.22, 0.19, 0.11, 0.3, 14), 'lacquer')
+    tag(taperRod(body, chrome, 0.05, 0.04, [s * 0.72, -0.44, -1.05], [s * 1.54, -1.16, -1.26], 10), 'steel')
+    // Teardrop wheel pant fairing sculpted via smooth Lathe + brass flank dart + chrome hubcap
     const spat = group(body, s * 1.64, -1.42, -1.28)
-    oval(spat, accent, 0, 0.08, 0.08, 0.24, 0.34, 0.94, 16)
-    oval(spat, brass, 0, 0.08, 0.1, 0.25, 0.055, 0.86, 12)
-    const wheel = group(spat, 0, -0.14, -0.06)
-    wheel.rotation.z = Math.PI / 2
-    tube(wheel, tire, 0, 0, 0, 0.34, 0.34, 0.21, 20)
-    tube(wheel, iron, 0, 0, 0, 0.16, 0.16, 0.23, 14)
+    const spatR = (z: number) => {
+      const u = T.MathUtils.clamp((z + 0.82) / 1.84, 0, 1)
+      return 0.265 * Math.sin(Math.pow(u, 0.65) * Math.PI)
+    }
+    const spatMesh = fuselageBand(spat, accent, 'lacquer', -0.82, 1.02, spatR, 14, 24, true, true)
+    spatMesh.scale.set(0.92, 1.32, 1.0)
+    spatMesh.position.y = 0.08
+    tag(oval(spat, brass, 0, 0.08, 0.12, 0.255, 0.048, 0.82, 16), 'brass')
+    tag(oval(spat, chrome, s * 0.23, -0.02, -0.06, 0.045, 0.11, 0.11, 14), 'steel')
+    // Rounded protruding lower rubber tire
+    const spatTread = ring(spat, tire, 0, -0.14, -0.06, 0.235, 0.108, 12, 24)
+    spatTread.rotation.y = Math.PI / 2
+    tag(spatTread, 'rubber')
   }
-  rod(body, iron, 0.042, [0, -0.1, 4.1], [0, -0.46, 4.38])
-  oval(body, tire, 0, -0.45, 4.38, 0.085, 0.15, 0.15, 10)
+  tag(rod(body, iron, 0.04, [0, -0.1, 4.1], [0, -0.46, 4.38]), 'iron')
+  const monoTailTread = ring(body, tire, 0, -0.46, 4.38, 0.11, 0.048, 10, 20)
+  monoTailTread.rotation.y = Math.PI / 2
+  tag(monoTailTread, 'rubber')
 
-  // 5. Sleek Elliptical Tailplane & Swept Vertical Stabilizer Fin
-  oval(body, skin, 0, 0.08, 4.0, 2.25, 0.075, 0.78, 24)
-  oval(body, accent, 0, 0.09, 3.74, 2.15, 0.055, 0.18, 16) // leading-edge accent strip
-  const fin = oval(body, skin, 0, 0.64, 4.12, 0.095, 1.08, 0.76, 24)
-  fin.rotation.x = 0.28
+  // 5. Spartan 7W-Inspired Co-Arc Elliptical Tailplane & Full Rounded Vertical Fin (wedge-tapered!)
+  const monoStabShape = new T.Shape()
+  monoStabShape.moveTo(-2.22, 0)
+  monoStabShape.lineTo(2.22, 0)
+  monoStabShape.bezierCurveTo(2.22, 0.34, 1.86, 0.72, 1.22, 0.84)
+  monoStabShape.lineTo(0.22, 0.96)
+  monoStabShape.lineTo(-0.22, 0.96)
+  monoStabShape.lineTo(-1.22, 0.84)
+  monoStabShape.bezierCurveTo(-1.86, 0.72, -2.22, 0.34, -2.22, 0)
+  monoStabShape.closePath()
+  const monoStab = addHorizontalPanel(body, skin, 'lacquer', monoStabShape, 0.09, 0.022, [0.96, 0, 0.54])
+  monoStab.position.set(0, 0.08, 4.26)
+
+  // Generous full-dome Spartan/T-6 vertical fin slicing seamlessly into co-arc rudder at z=4.33
+  const monoFinShape = new T.Shape()
+  monoFinShape.moveTo(-1.16, 0.04)
+  monoFinShape.bezierCurveTo(-0.88, 0.58, -0.46, 1.28, -0.02, 1.44)
+  monoFinShape.lineTo(0, 1.44)
+  monoFinShape.lineTo(0, 0.0)
+  monoFinShape.closePath()
+  const monoFin = addVerticalPanel(body, skin, 'lacquer', monoFinShape, 0.094, 0.02, [-1.16, 0, 0.6])
+  monoFin.position.set(0, 0.08, 4.32)
+
   for (const s of [-1, 1]) {
-    oval(body, cream, s * 0.09, 0.98, 4.18, 0.015, 0.3, 0.3, 20)
-    oval(body, navy, s * 0.105, 0.98, 4.18, 0.014, 0.2, 0.2, 20)
-    oval(body, accent, s * 0.118, 0.98, 4.18, 0.014, 0.1, 0.1, 16)
+    // Centered roundel well inside generous rounded vertical fin
+    tag(oval(body, cream, s * 0.052, 0.66, 3.96, 0.011, 0.21, 0.21, 24), 'lacquer')
+    tag(oval(body, navy, s * 0.062, 0.66, 3.96, 0.01, 0.145, 0.145, 24), 'lacquer')
+    tag(oval(body, accent, s * 0.071, 0.66, 3.96, 0.01, 0.075, 0.075, 20), 'lacquer')
   }
 
-  // 6. Cockpit Coaming, Raised Mahogany 3-Gauge Dashboard & Slim Framed Canopy Arch
-  oval(body, leather, 0, 0.58, 0.64, 0.5, 0.15, 0.76)
-  oval(body, iron, 0, 0.64, 0.64, 0.44, 0.135, 0.68)
-  box(body, wood, 0, 0.78, -0.14, 0.66, 0.22, 0.14)
-  oval(body, leather, 0, 0.895, -0.14, 0.35, 0.045, 0.11, 14)
+  // 6. Leather Cockpit Coaming, Varnished Mahogany 3-Gauge Panel & Framed Canopy Arch
+  const monoCoaming = ring(body, leather, 0, 0.6, 0.64, 0.45, 0.068, 12, 28)
+  monoCoaming.rotation.x = Math.PI / 2
+  monoCoaming.scale.set(0.98, 1.5, 0.85)
+  tag(monoCoaming, 'leather')
+  tag(oval(body, iron, 0, 0.58, 0.64, 0.43, 0.13, 0.66, 18), 'iron')
+  tag(box(body, wood, 0, 0.78, -0.14, 0.66, 0.22, 0.14), 'wood', true)
+  tag(oval(body, leather, 0, 0.895, -0.14, 0.35, 0.045, 0.11, 16), 'leather')
+  // Side sliding-canopy brass guide rails + throttle lever
+  tag(rod(body, brass, 0.011, [-0.34, 0.62, 0.12], [-0.32, 0.76, 0.08]), 'brass')
+  tag(oval(body, leather, -0.32, 0.775, 0.08, 0.026, 0.026, 0.026, 10), 'leather')
   for (const dx of [-0.195, 0, 0.195]) {
-    tube(body, brass, dx, 0.795, -0.062, 0.078, 0.078, 0.024, 16).rotation.x = Math.PI / 2
+    tag(ring(body, brass, dx, 0.795, -0.062, 0.07, 0.012, 10, 22), 'brass')
     if (dx < 0.1) {
-      tube(body, cream, dx, 0.795, -0.053, 0.062, 0.062, 0.014, 16).rotation.x = Math.PI / 2
-      tube(body, iron, dx, 0.795, -0.044, 0.012, 0.012, 0.01, 8).rotation.x = Math.PI / 2
+      const face = tube(body, cream, dx, 0.795, -0.056, 0.062, 0.062, 0.01, 20)
+      face.rotation.x = Math.PI / 2
+      tag(face, 'lacquer')
+      const pin = tube(body, brass, dx, 0.795, -0.047, 0.012, 0.012, 0.01, 10)
+      pin.rotation.x = Math.PI / 2
+      tag(pin, 'brass')
     }
   }
-  // Slender brass-and-iron teardrop canopy arch frames (kept sleek & clear of forward horizon!)
-  for (const s of [-1, 1]) {
-    rod(body, iron, 0.016, [s * 0.44, 0.58, -0.08], [s * 0.34, 1.05, 0.16])
-    rod(body, iron, 0.015, [s * 0.34, 1.05, 0.16], [s * 0.26, 1.18, 0.74])
-    rod(body, iron, 0.015, [s * 0.26, 1.18, 0.74], [s * 0.36, 0.64, 1.56])
+  // Curved brushed-steel & brass teardrop canopy bows hugging the glass bubble contour
+  // (Front arch sits cleanly ABOVE cockpit eye height y=1.06 for an unobstructed forward horizon!)
+  function addCanopyArch(zPos: number, color: number, finish: AircraftFinish, tubeR = 0.014) {
+    const dz = (zPos - 0.62) / 1.06
+    const k = Math.sqrt(Math.max(0.05, 1 - dz * dz))
+    const rx = 0.462 * k,
+      ry = 0.762 * k
+    const pts: T.Vector3[] = []
+    for (let i = 0; i <= 16; i++) {
+      const a = (i / 16) * Math.PI
+      pts.push(new T.Vector3(Math.cos(a) * rx, 0.6 + Math.sin(a) * ry, zPos))
+    }
+    const curve = new T.CatmullRomCurve3(pts)
+    tag(mesh(body, new T.TubeGeometry(curve, 18, tubeR, 8, false), color), finish)
   }
-  rod(body, brass, 0.013, [-0.34, 1.05, 0.16], [0.34, 1.05, 0.16])
-  rod(body, iron, 0.014, [-0.26, 1.18, 0.74], [0.26, 1.18, 0.74])
+  addCanopyArch(0.18, brass, 'brass', 0.013) // curved front windscreen bow (peak y ≈ 1.30, well above pilot eyes!)
+  addCanopyArch(0.76, steel, 'steel', 0.014) // curved center sliding-canopy hoop
+  for (const s of [-1, 1]) {
+    // Sleek lower sill brass rail + curved upper side longeron hugging the bubble
+    tag(rod(body, brass, 0.013, [s * 0.44, 0.61, -0.08], [s * 0.4, 0.62, 1.56]), 'brass')
+    const sidePts = [
+      new T.Vector3(s * 0.36, 0.9, -0.02),
+      new T.Vector3(s * 0.39, 1.04, 0.18),
+      new T.Vector3(s * 0.39, 1.08, 0.76),
+      new T.Vector3(s * 0.33, 0.88, 1.32),
+    ]
+    tag(mesh(body, new T.TubeGeometry(new T.CatmullRomCurve3(sidePts), 14, 0.011, 8, false), steel), 'steel')
+  }
 
-  const colors = bake(body).geometry.getAttribute('color')
+  const colors = bakeAircraft(body, 'lacquer').geometry.getAttribute('color')
   const panels = [accent, skin].map((hex) => {
     const c = new T.Color(hex)
     const indices: number[] = []
@@ -569,58 +1544,135 @@ export function monoplane(): AircraftCraft {
     return indices
   })
 
-  // Translucent teardrop glass bubble canopy (hidden slightly fainter inside cockpit view for crystal clarity)
-  const canopyMat = new T.MeshBasicMaterial({
-    color: 0xc2eaf0,
-    transparent: true,
-    opacity: 0.22,
-    side: T.DoubleSide,
-    depthWrite: false,
-  })
-  const canopyGlass = new T.Mesh(new T.SphereGeometry(1, 22, 16, 0, tau, 0, Math.PI * 0.54), canopyMat)
-  canopyGlass.scale.set(0.46, 0.72, 1.06)
+  // Crisp Fresnel-reflective teardrop glass bubble canopy (ample headroom above pilot helmet)
+  const canopyMat = createGlassMaterial(0.18)
+  const canopyGlass = new T.Mesh(new T.SphereGeometry(1, 28, 18, 0, tau, 0, Math.PI * 0.54), canopyMat)
+  canopyGlass.scale.set(0.46, 0.76, 1.06)
   canopyGlass.position.set(0, 0.6, 0.62)
   plane.add(canopyGlass)
 
   const { speedNeedle, compassNeedle, horizonUniforms } = buildCockpitInstruments(plane, 0.795, -0.0445)
-  const { pilot } = buildPilot(plane, -0.22, 0.04, 0xd96b27, false)
+  const { pilot } = buildPilot(plane, -0.33, 0.02, 0xd96b27, false)
 
-  // Pointed aerodynamic spinner cone + 3-blade metallic constant-speed piston propeller!
+  // Pointed Ogive Polished Brass Spinner Cone + 3-Blade Twisted Brushed-Metal Constant-Speed Propeller
   const prop = group(plane, 0, 0, -2.86)
-  const spinner = tube(prop, brass, 0, 0, -0.22, 0.04, 0.34, 0.56, 18)
-  spinner.rotation.x = -Math.PI / 2
+  const spinnerR = (z: number) => {
+    const u = T.MathUtils.clamp((z + 0.56) / 0.62, 0, 1)
+    return 0.35 * Math.pow(u, 0.58)
+  }
+  fuselageBand(prop, brass, 'brass', -0.56, 0.06, spinnerR, 12, 28, true, true)
+  const backplate = tube(prop, chrome, 0, 0, 0.05, 0.365, 0.365, 0.035, 24)
+  backplate.rotation.x = Math.PI / 2
+  tag(backplate, 'steel')
+
+  const monoMainGeo = buildPropBladeGeometry(1.9, 0.155, 0.038, 0.36, 0, 0.83)
+  const monoStripeGeo = buildPropBladeGeometry(1.9, 0.157, 0.04, 0.36, 0.83, 0.89)
+  const monoTipGeo = buildPropBladeGeometry(1.9, 0.157, 0.04, 0.36, 0.89, 1.0)
   for (let b = 0; b < 3; b++) {
     const blade = group(prop)
     blade.rotation.z = (b * tau) / 3
-    oval(blade, iron, 0, 0.96, 0, 0.125, 0.94, 0.048, 14).rotation.y = 0.24
-    oval(blade, brass, 0, 1.78, 0, 0.075, 0.14, 0.045, 10).rotation.y = 0.24
+    // Blade root cuff + flush sculpted gunmetal airfoil blade + cream & brass safety tip bands
+    tag(tube(blade, chrome, 0, 0.31, 0, 0.06, 0.07, 0.16, 12), 'steel')
+    tag(mesh(blade, monoMainGeo.clone(), iron), 'iron')
+    tag(mesh(blade, monoStripeGeo.clone(), cream), 'lacquer')
+    tag(mesh(blade, monoTipGeo.clone(), brass), 'brass')
   }
-  bake(prop)
+  monoMainGeo.dispose()
+  monoStripeGeo.dispose()
+  monoTipGeo.dispose()
+  bakeAircraft(prop, 'steel')
+
   const blur: T.Mesh = mesh(plane, new T.CircleGeometry(1.92, 48), cream, 0, 0, -2.84)
   blur.material = new T.MeshBasicMaterial({
     color: cream,
     transparent: true,
-    opacity: 0.11,
+    opacity: 0.095,
     side: T.DoubleSide,
     depthWrite: false,
   })
 
-  // Animated control surfaces: dihedral-matched low-wing ailerons, elevator, and swept rudder
-  const ailerons = [-1, 1].map((s) => {
-    const holder = group(plane, s * 3.62, -0.34 + Math.sin(dihedral) * 3.07, -0.1)
-    holder.rotation.z = s * dihedral
+  // Animated control surfaces:
+  // 1) Embedded flush outboard elliptical ailerons sitting inside recessed wing bays
+  // 2) Authentic 1930s under-wing Split Flaps (T-6 Texan / Spitfire style: completely flush underneath when retracted,
+  //    hinging cleanly down from the lower wing surface at slow speeds while upper wing stays seamless!)
+  // 3) Co-arc split elliptical elevators & co-arc full-dome rudder
+  const wingFrame = ([-1, 1] as const).map((s) => {
+    const wf = group(plane, s * 0.55, -0.34, -0.78)
+    wf.rotation.z = s * dihedral
+    return wf
+  })
+
+  // Outboard embedded elliptical ailerons filling the exact recessed bays flush with monoTrailY(x)
+  const ailerons = ([-1, 1] as const).map((s, idx) => {
+    const midX = (ailIn + ailOut) * 0.5
+    const midZ = -(ailHingeInY + ailHingeOutY) * 0.5
+    const holder = group(wingFrame[idx], s * midX, 0.0, midZ)
+    holder.rotation.y = s * ailSweep
     const piv = group(holder)
-    box(piv, accent, 0, 0, 0.12, 2.3, 0.06, 0.26)
-    bake(piv)
+    addHorizontalPanel(
+      piv,
+      accent,
+      'lacquer',
+      buildTaperedHingeShape(ailHingeLen * 0.49, 0.3, 0.22, s),
+      0.068,
+      0.011,
+      [0, -0.3, 0.2],
+    )
+    tag(tube(piv, iron, 0, 0, 0, 0.018, 0.018, ailHingeLen * 0.96, 10), 'iron').rotation.z = Math.PI / 2
+    bakeAircraft(piv, 'lacquer')
     return piv
   })
-  const elevator = group(plane, 0, 0.08, 4.52)
-  box(elevator, accent, 0, 0, 0.14, 3.55, 0.068, 0.3)
-  bake(elevator)
-  const rudder = group(plane, 0, 0.68, 4.56)
-  box(rudder, accent, 0, 0.05, 0.18, 0.08, 1.38, 0.36)
-  bake(rudder)
-  const controlMeshes = [...ailerons, elevator, rudder].map((g) => g.children[0] as T.Mesh)
+
+  // Authentic Under-Wing Split Flaps: tucked flush under inboard wing belly (y=-0.056) when retracted,
+  // hinged forward along z=+0.52 so opening downward (+rot.x up to 48°) exposes crisp structural stiffener ribs!
+  const monoFlaps = ([-1, 1] as const).map((s, idx) => {
+    const holder = group(wingFrame[idx], s * 1.44, -0.056, 0.52)
+    holder.rotation.y = s * 0.065
+    const piv = group(holder)
+    addHorizontalPanel(piv, accent, 'lacquer', buildTaperedHingeShape(0.94, 0.34, 0.31, s), 0.022, 0.006, [0, -0.34, 0.55])
+    // Internal sheet-metal structural stiffener ribs visible inside the split flap when deployed
+    for (const rx of [-0.66, -0.22, 0.22, 0.66]) {
+      tag(box(piv, steel, rx, 0.014, 0.16, 0.018, 0.014, 0.26), 'steel', true)
+    }
+    bakeAircraft(piv, 'lacquer')
+    return piv
+  })
+
+  // Co-Arc Split Elliptical Elevators (outer tips continue exact horizontal stabilizer curve!)
+  const elevator = group(plane, 0, 0.08, 4.29)
+  for (const s of [-1, 1] as const) {
+    addHorizontalPanel(elevator, accent, 'lacquer', buildCoArcElevatorShape(0.2, 2.22, 0.46, s), 0.052, 0.011, [0, -0.46, 0.18])
+    tag(tube(elevator, iron, s * 1.18, 0, 0, 0.018, 0.018, 1.94, 10), 'iron').rotation.z = Math.PI / 2
+    tag(rod(elevator, brass, 0.01, [s * 0.56, -0.02, 0.08], [s * 0.56, -0.11, 0.12]), 'brass')
+  }
+  bakeAircraft(elevator, 'lacquer')
+
+  // Co-Arc Full Rounded Spartan/T-6 Rudder (unbroken crown dome with fin, sharp tapered trailing wedge!)
+  const rudder = group(plane, 0, 0.08, 4.35)
+  const monoRudderShape = new T.Shape()
+  monoRudderShape.moveTo(0, -0.15)
+  monoRudderShape.lineTo(0.26, -0.13)
+  monoRudderShape.bezierCurveTo(0.54, 0.02, 0.6, 0.58, 0.5, 1.14)
+  monoRudderShape.bezierCurveTo(0.42, 1.44, 0.2, 1.52, 0, 1.44)
+  monoRudderShape.closePath()
+  addVerticalPanel(rudder, accent, 'lacquer', monoRudderShape, 0.06, 0.011, [0, 0.56, 0.18])
+  tag(tube(rudder, iron, 0, 0.64, 0, 0.02, 0.02, 1.5, 10), 'iron')
+  for (const s of [-1, 1]) {
+    tag(rod(rudder, brass, 0.01, [0, 0.26, 0.09], [s * 0.11, 0.26, 0.13]), 'brass')
+  }
+  bakeAircraft(rudder, 'lacquer')
+
+  const controlPaintables = [
+    ...ailerons,
+    ...monoFlaps,
+    elevator,
+    rudder,
+  ].map((g) => collectPaintIndices(g.children[0] as T.Mesh, accent))
+  // Authentic split-flap travel up to ~48° (0.84 rad) at low approach speeds
+  const solver = createControlSolver(11, 54, 0.84)
+
+  // Suppress unused helper warning if tagTree is reserved for future attachments
+  void tagTree
 
   return {
     id: 'monoplane',
@@ -632,6 +1684,7 @@ export function monoplane(): AircraftCraft {
       [-5.82, 0.08, -0.62],
       [5.82, 0.08, -0.62],
     ],
+    controlReadout: solver.state,
     paint(palette = MONOPLANE_DEFAULT_PALETTE) {
       panels.forEach((indices, j) => {
         const c = new T.Color(palette[j])
@@ -639,24 +1692,36 @@ export function monoplane(): AircraftCraft {
       })
       colors.needsUpdate = true
       const c0 = new T.Color(palette[0])
-      for (const m of controlMeshes) {
-        const attr = m.geometry.getAttribute('color')
-        for (let i = 0; i < attr.count; i++) attr.setXYZ(i, c0.r, c0.g, c0.b)
+      for (const { attr, indices } of controlPaintables) {
+        for (const i of indices) attr.setXYZ(i, c0.r, c0.g, c0.b)
         attr.needsUpdate = true
       }
     },
     setCockpitView(inCockpit: boolean) {
       pilot.visible = !inCockpit
-      canopyMat.opacity = inCockpit ? 0.07 : 0.22
+      canopyMat.userData.uBaseAlpha.value = inCockpit ? 0.035 : 0.18
+      canopyMat.userData.uFresnelBoost.value = inCockpit ? 0.18 : 0.56
     },
     horizonUniforms,
-    animate(t: number, propeller = t * 46, roll = 0, pitch = 0, speed = 28, yaw = 0, visualRoll = roll) {
+    animate(
+      t: number,
+      propeller = t * 46,
+      roll = 0,
+      pitch = 0,
+      speed = 28,
+      yaw = 0,
+      visualRoll = roll,
+      controls?: ControlInputs,
+    ) {
       prop.rotation.z = propeller
-      ailerons[0].rotation.x = T.MathUtils.clamp(roll * 0.55, -0.45, 0.45)
-      ailerons[1].rotation.x = -ailerons[0].rotation.x
-      elevator.rotation.x = T.MathUtils.clamp(-pitch * 0.62, -0.42, 0.42)
-      rudder.rotation.y = T.MathUtils.clamp(roll * 0.42, -0.38, 0.38)
-      // Calibrated up to monoplane's higher top speed (10..54 m/s)
+      const cs = solver.step(t, roll, pitch, speed, controls)
+      ailerons[0].rotation.x = cs.leftAileron
+      ailerons[1].rotation.x = cs.rightAileron
+      // Under-wing Split Flaps: hinge purely downward from the lower wing belly (flush when retracted!)
+      monoFlaps[0].rotation.x = cs.flap
+      monoFlaps[1].rotation.x = cs.flap
+      elevator.rotation.x = cs.elevator
+      rudder.rotation.y = cs.rudder
       speedNeedle.rotation.z = 2.1 - T.MathUtils.clamp((speed - 10) / 44, 0, 1) * 4.2
       compassNeedle.rotation.z = yaw
       horizonUniforms.uRoll.value = visualRoll
