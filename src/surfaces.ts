@@ -73,10 +73,10 @@ function painted(uniforms: Sky, key: string, vertex: 'position' | 'finish', frag
   return m
 }
 
-export function landscape(uniforms: Sky) {
+export function landscape(uniforms: Sky, snowCap = true) {
   return painted(
     uniforms,
-    'valley-ground',
+    snowCap ? 'valley-ground' : 'amber-ground',
     'position',
     `
     vec2 p=vSurface.xz;
@@ -121,10 +121,14 @@ export function landscape(uniforms: Sky) {
       diffuseColor.rgb*=1.+.14*layers*canyonMask;
     }
     diffuseColor.rgb=mix(base,diffuseColor.rgb,1.-smoothstep(165.,215.,height));
-    if(p.y< -740. && abs(p.x)<708.){
+    ${
+      snowCap
+        ? `if(p.y< -740. && abs(p.x)<708.){
       float snow=smoothstep(92.,111.,height+12.*broad.r+6.*fleck.r+5.*sin(p.x*.08));
       snow*=smoothstep(740.,810.,-p.y)*(1.-smoothstep(505.,708.,abs(p.x)));
       diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.82,.89,.98)*(1.+.22*mottling),snow);
+    }`
+        : ''
     }
     // Soft drifting cloud shadows sweeping across sunlit hillsides and valleys.
     vec2 cloudUv=(p+vec2(-windTime*14.,windTime*7.5))/420.;
@@ -172,10 +176,11 @@ export function architecture(uniforms: Sky) {
     vec2 uv=vSurface.xy;
     float kind=vSurface.z;
     vec4 dust=texture2D(pigment,uv/6.);
+    vec4 wash=texture2D(pigment,uv/19.+vec2(.17,.43));
     float value=1.;
+    vec3 warmTint=vec3(1.);
     if(kind>.5){
-      // Staggered courses. Suppress thin joints as they approach pixel size.
-      vec2 size=kind<1.5?vec2(2.65,1.24):kind<2.5?vec2(1.55,.78):vec2(.71,.59);
+      vec2 size=kind<1.5?vec2(2.65,1.24):kind<2.5?vec2(3.2,2.4):vec2(.68,.56);
       vec2 cell=uv/size;
       vec2 aa=fwidth(cell);
       cell.x+=.5*mod(floor(cell.y),2.);
@@ -184,27 +189,47 @@ export function architecture(uniforms: Sky) {
       float tint=fract(sin(dot(mod(floor(cell),256.),vec2(17.13,31.7)))*435.8)-.5;
       vec2 joint=(1.-smoothstep(vec2(.015),vec2(.048)+aa*.45,border))*(1.-smoothstep(vec2(.08),vec2(.48),aa));
       float fade=1.-smoothstep(.28,1.,max(aa.x,aa.y));
-      float grain=(dust.r-.5)*.085+(dust.g-.5)*.15;
-      if(kind<2.5){
-        float contrast=kind<1.5?1.:.49;
-        value=1.+grain+contrast*(fade*(tint*.32+.09*(f.y-.5))-.42*max(joint.x,joint.y));
+      float grain=(dust.r-.5)*.085+(dust.g-.5)*.13;
+      if(kind<1.5){
+        // Dressed ashlar masonry stone with subtle warm-cool block variation
+        value=1.+grain+fade*(tint*.28+.10*(f.y-.5))-.38*max(joint.x,joint.y);
+        warmTint=mix(vec3(.96,.95,.93),vec3(1.04,1.01,.96),.5+tint);
+      }else if(kind<2.5){
+        // Painterly hand-troweled lime plaster / shikkui stucco (no harsh brick grid!)
+        float plasterWash=(wash.r-.5)*.12+(dust.r-.5)*.06+(dust.g-.5)*.06;
+        float basePatina=1.-smoothstep(0.,1.6,uv.y);
+        value=.98+plasterWash-.08*basePatina;
+        warmTint=mix(vec3(1.02,1.00,.97),vec3(.97,.95,.92),wash.b);
       }else if(kind<3.5){
-        value=.93+grain+fade*(tint*.28+.27*cos(f.x*6.283)+.33*(.5-f.y))-.5*joint.y-.22*joint.x;
+        // Sculpted overlapping barrel roof tiles with crisp ridge highlight & deep lap shadow
+        float barrel=.5+.5*cos(f.x*6.28318);
+        value=.91+grain+fade*(tint*.24+(barrel-.5)*.36+.34*(.5-f.y))-.48*joint.y-.16*joint.x;
+        warmTint=mix(vec3(.95,.96,.98),vec3(1.05,1.00,.94),.5+tint);
       }else if(kind<4.5){
-        float band=uv.x*2.3;
-        value=1.+grain+.31*(dust.r-.5)+(.12*sin(band*15.+dust.r*4.)-.4*step(.89,fract(band)))*(1.-smoothstep(.05,.45,fwidth(band)));
-      }else{
+        // Warm timber planks with organic grain streaks
+        float band=uv.x*2.4;
+        value=.98+grain+.24*(dust.r-.5)+(.11*sin(band*15.+dust.r*4.)-.36*step(.90,fract(band)))*(1.-smoothstep(.05,.45,fwidth(band)));
+        warmTint=mix(vec3(.95,.92,.88),vec3(1.05,1.00,.93),wash.r);
+      }else if(kind<5.5){
         vec2 pane=abs(fract(uv/vec2(1.7,2.8))-.5);
         value=1.-.76*step(.439,max(pane.x,pane.y))*fade;
+      }else{
+        // Warm glowing windows with delicate cross-mullions & cozy interior depth
+        vec2 wCell=uv/vec2(1.15,1.35);
+        vec2 wAa=fwidth(wCell);
+        vec2 wf=abs(fract(wCell)-.5);
+        float wFade=1.-smoothstep(.22,.85,max(wAa.x,wAa.y));
+        float muntin=step(.44,max(wf.x,wf.y))*wFade;
+        float glowGrad=.88+.22*(1.-smoothstep(0.,2.5,uv.y))+.08*(wash.r-.5);
+        value=mix(glowGrad,.38,muntin*.72);
       }
     }
-    if(kind>5.5) value=1.;
     if(kind>4.5){
       float flicker=fract(sin(dot(floor(uv*.45),vec2(12.9898,78.233)))*43758.5453);
-      float dusk=smoothstep(.12+flicker*.42,0.,daylight);
-      totalEmissiveRadiance+=vec3(1.,.44,.095)*dusk*value*1.85;
+      float dusk=smoothstep(.45+flicker*.32,0.,daylight);
+      totalEmissiveRadiance+=vec3(1.,.52,.14)*(.14+dusk*1.95)*value;
     }
-    diffuseColor.rgb*=value;
+    diffuseColor.rgb*=warmTint*value;
   `,
   )
 }

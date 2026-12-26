@@ -4,21 +4,22 @@ import { extent } from './frontier'
 
 // PlaneGeometry uses the same triangle diagonal as the terrain. Keep the last
 // shoreline row intact and add a separate outer row for the open ocean.
-function waterGeometry(heights: Float32Array, eastSea: boolean) {
-  const cells = extent / 5,
+function waterGeometry(heights: Float32Array, eastSea: boolean, worldExtent = extent) {
+  const cells = worldExtent / 5,
     stride = cells + 1
-  const lake = new T.PlaneGeometry(2 * extent, 2 * extent + 10, cells, cells + 1)
+  const lake = new T.PlaneGeometry(2 * worldExtent, 2 * worldExtent + 10, cells, cells + 1)
   lake.translate(0, -5, 0)
   const vertices = lake.attributes.position
   const depth = new Float32Array(vertices.count)
+  const farEdge = Math.max(4300, worldExtent + 2400)
   for (let i = 0; i < heights.length; i++) depth[i] = -heights[i]
   for (let i = heights.length; i < vertices.count; i++) {
-    vertices.setY(i, -4300)
+    vertices.setY(i, -farEdge)
     depth[i] = depth[i - stride]
   }
   // Chapter two opens east. Its outermost column lies entirely offshore.
   if (eastSea) {
-    for (let i = cells; i < vertices.count; i += stride) vertices.setX(i, 4300)
+    for (let i = cells; i < vertices.count; i += stride) vertices.setX(i, farEdge)
   }
   lake.setAttribute('depthBelow', new T.BufferAttribute(depth, 1))
   const indices = lake.index!.array
@@ -269,8 +270,9 @@ export function createWater(
   sky: Record<string, T.IUniform>,
   boats: T.Object3D[],
   saltMode = false,
+  worldExtent = extent,
 ) {
-  const { lake, patches } = waterGeometry(heights, saltMode)
+  const { lake, patches } = waterGeometry(heights, saltMode, worldExtent)
   const surface = new Reflector(lake, {
     textureWidth: 640,
     textureHeight: 400,

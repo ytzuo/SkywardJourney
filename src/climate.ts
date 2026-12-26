@@ -31,17 +31,17 @@ export function conditions(t: number, period: number, forecast: number) {
   return { hour, phase, daylight, sunset, cloud, rain, mist }
 }
 
-export function climate(scene: T.Scene) {
+export function climate(scene: T.Scene, worldExtent = extent) {
   const options = { period: 0, forecast: 0 }
   const light = new T.DirectionalLight()
   light.castShadow = true
   light.shadow.mapSize.set(2048, 2048)
   Object.assign(light.shadow.camera, {
-    left: -extent,
-    right: extent,
-    top: extent,
-    bottom: -extent,
-    far: 4500,
+    left: -worldExtent,
+    right: worldExtent,
+    top: worldExtent,
+    bottom: -worldExtent,
+    far: Math.max(4500, worldExtent * 2.4),
   })
   light.shadow.camera.updateProjectionMatrix()
   light.shadow.bias = -0.00035
@@ -60,7 +60,7 @@ export function climate(scene: T.Scene) {
     windTime: { value: 0 },
   }
   const sky = new T.Mesh(
-    new T.SphereGeometry(2900, 40, 24),
+    new T.SphereGeometry(Math.max(2900, worldExtent * 1.48), 40, 24),
     new T.ShaderMaterial({
       side: T.BackSide,
       depthWrite: false,
@@ -170,7 +170,7 @@ export function climate(scene: T.Scene) {
     if (shadowStep !== step) {
       light.position.copy(sun)
       light.position.y = max(0.32, light.position.y)
-      light.position.normalize().multiplyScalar(2250)
+      light.position.normalize().multiplyScalar(Math.max(2250, worldExtent * 1.16))
       shadowStep = step
       light.shadow.needsUpdate = true
     }
@@ -184,7 +184,8 @@ export function climate(scene: T.Scene) {
     hemi.groundColor.setHex(0x49538a).lerp(tint.setHex(0xc7bbce), d)
     fog.color.setHex(0x284178).lerp(tint.setHex(0xffebd0), d).lerp(tint.setHex(0xff9766), s)
     fog.color.lerp(tint.setHex(0x354565).lerp(mistTint, d), Math.min(1, c * 0.85 + mist))
-    fog.density = 0.00088 + 0.00095 * c + 0.0028 * mist
+    const baseFog = worldExtent > extent ? 0.00068 : 0.00088
+    fog.density = baseFog + 0.00085 * c + 0.0026 * mist
     uniforms.fogDensity.value=fog.density
     uniforms.haze.value.copy(fog.color).convertLinearToSRGB()
     cloudMaterial.emissive
