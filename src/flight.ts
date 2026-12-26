@@ -78,6 +78,9 @@ export class Flight {
   throttle = cruise
   engine = cruise
   propeller = 0
+  steerCmd = 0
+  liftCmd = 0
+  flap = 0
   private rollSpin = 0
   private rollDir = 0
   private scenicIdx = 0
@@ -113,6 +116,10 @@ export class Flight {
 
   get isRolling() {
     return this.rollSpin > 0 && this.rollSpin < 1
+  }
+
+  get rollDirection() {
+    return this.isRolling ? this.rollDir : 0
   }
 
   get visualRoll() {
@@ -169,6 +176,11 @@ export class Flight {
       steer = -clamp(Math.atan2(Math.sin(delta), Math.cos(delta)) * 2, -1, 1)
       lift = clamp((105 - this.pos.y) / 24, -0.5, 0.55)
     }
+    // Track smoothed control-surface commands & automatic speed/climb-scheduled flaps
+    const effectiveSteer = this.isRolling ? -this.rollDir * 0.95 : steer
+    this.steerCmd = damp(this.steerCmd, clamp(effectiveSteer, -1, 1), 13, dt)
+    this.liftCmd = damp(this.liftCmd, clamp(lift, -1, 1), 13, dt)
+
     this.roll = damp(this.roll, -steer * p.maxRoll, p.rollDamp, dt)
     this.yaw += this.roll * p.turnRate * dt
     // Ease out of dives and climbs before the hard clearance limits.
@@ -181,6 +193,13 @@ export class Flight {
     const target =
       p.baseSpeed + p.throttleSpeed * this.engine - this.pitch * (this.pitch > 0 ? 10 : 14) - this.roll ** 2 * 2 + updraft * 4.5
     this.speed = damp(this.speed, clamp(target, p.minSpeed, p.maxSpeed), p.speedDamp, dt)
+    // High-lift inboard flaps extend smoothly at slow/approach speeds or low-throttle glide, retract cleanly at cruise+
+    const speedSpan = Math.max(1, p.maxSpeed - p.minSpeed)
+    const speedNorm = clamp((this.speed - p.minSpeed) / speedSpan, 0, 1)
+    const slowFlap = clamp((0.36 - speedNorm) / 0.3, 0, 1)
+    const climbFlap = clamp(Math.max(0, this.pitch) * 0.45 + Math.max(0, updraft) * 0.35, 0, 0.32) * (1 - clamp((speedNorm - 0.35) / 0.35, 0, 1))
+    const targetFlap = clamp(Math.max(slowFlap, climbFlap), 0, 1)
+    this.flap = damp(this.flap, targetFlap, 3.2, dt)
     const flat = Math.cos(this.pitch) * dt * this.speed
     this.pos.x -= Math.sin(this.yaw) * flat
     this.pos.z -= Math.cos(this.yaw) * flat
