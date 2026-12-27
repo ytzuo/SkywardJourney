@@ -1,9 +1,14 @@
+import { buildWindQuarter, lateenSail } from './chapter2_caravan'
+import { duneGate, sandCircuit } from './chapter2_dunes'
+import { plume } from './particles'
+import { flyFormation } from './flocks'
 import { locomotive, tender, coach } from './chapter2_train'
 import { mirrorRoads } from './roads'
+import { buildMoonLake } from './chapter2_moon'
 import { buildSprings } from './chapter2_springs'
 import * as T from 'three'
 import { group, box, oval, tube, rod, taperRod, ring, lathe, extrude, bake, tau } from './shapes'
-import { finish } from './surfaces'
+import { finish, rockFinish } from './surfaces'
 import { addPerson, addWaver, type Waver } from './people'
 import { addPalmTree } from './trees'
 import { junction, islandZ, railY, railPoint, trainDistance } from './chapter2_line'
@@ -20,6 +25,7 @@ export function buildChapter2Landmarks(
   foliage: T.MeshStandardMaterial,
   height: (x: number, z: number) => number,
   wavers: Waver[],
+  light?: Record<string,T.IUniform>,
 ) {
   const root = group(scene)
   const staticArch = group(root)
@@ -208,12 +214,7 @@ export function buildChapter2Landmarks(
   for (let c = 0; c < 3; c++) coach(vehicle(3.4 - c * 13.6), c === 2)
 
   const steamCount = 12
-  const trainSteam = new T.InstancedMesh(
-    new T.IcosahedronGeometry(0.98, 1),
-    new T.MeshBasicMaterial({ color: 0xfffaf2, transparent: true, opacity: 0.46, depthWrite: false }),
-    steamCount,
-  )
-  trainSteam.frustumCulled = false
+  const trainSteam = plume('trainSteam', steamCount, 1.64, 0xfffaf2, 0.64)
   trainShell.add(trainSteam)
   const trainDummy = new T.Object3D()
   const trainItem = add(
@@ -314,18 +315,24 @@ export function buildChapter2Landmarks(
   // ==========================================================================
   const flamingos = Array.from({ length: 7 }, () => {
     const g = group(root)
-    oval(g, coral, 0, 0, 0, 0.36, 0.28, 1.32, 9)
-    oval(g, 0xffb3bc, 0, 0.14, -0.2, 0.28, 0.16, 0.95, 7)
-    taperRod(g, coral, 0.15, 0.11, [0, 0.04, -1.15], [0, 0.26, -2.0], 6)
-    taperRod(g, 0xff9ea8, 0.11, 0.09, [0, 0.26, -2.0], [0, 0.16, -2.72], 6)
-    oval(g, 0x222226, 0, 0.06, -2.92, 0.11, 0.14, 0.26, 6)
+    const body = group(g)
+    oval(body, coral, 0, 0, 0, 0.36, 0.28, 1.32, 9)
+    oval(body, 0xffb3bc, 0, 0.14, -0.2, 0.28, 0.16, 0.95, 7)
+    taperRod(body, coral, 0.15, 0.11, [0, 0.04, -1.15], [0, 0.26, -2.0], 6)
+    taperRod(body, 0xff9ea8, 0.11, 0.09, [0, 0.26, -2.0], [0, 0.16, -2.72], 6)
+    oval(body, 0xffb5b1, 0, 0.17, -2.75, 0.15, 0.14, 0.21, 8)
+    for (const s of [-1,1]) oval(body, 0x392732, s*0.134, 0.2, -2.79, 0.027, 0.032, 0.032, 5)
+    taperRod(body, 0xffd6be, 0.095, 0.078, [0,0.14,-2.85], [0,0.1,-3.02])
+    taperRod(body, 0x26212d, 0.081, 0.024, [0,0.1,-3.02], [0,-0.05,-3.11])
     for (const s of [-0.12, 0.12])
-      taperRod(g, 0xf2a0a8, 0.055, 0.035, [s, -0.05, 1.05], [s * 1.15, -0.1, 2.65], 5)
+      taperRod(body, 0xf2a0a8, 0.055, 0.035, [s, -0.05, 1.05], [s * 1.15, -0.1, 2.65], 5)
+    bake(body)
     const wings = [-1, 1].map((s) => {
       const p = group(g, s * 0.26, 0.06, -0.1)
       oval(p, 0xff9ea8, s * 1.15, 0, 0.08, 1.4, 0.07, 0.48, 8)
       oval(p, coral, s * 0.85, 0.04, -0.04, 0.85, 0.06, 0.32, 7)
       oval(p, 0x262028, s * 2.25, 0, 0.22, 0.56, 0.06, 0.34, 6)
+      bake(p)
       return p
     })
     g.scale.setScalar(1.38)
@@ -346,8 +353,8 @@ export function buildChapter2Landmarks(
   // 5. North — Golden Dune Sea: Stratified Natural Sandstone Arch, Silk-Road
   //    Courtyard Caravanserai Oasis & Sand Skiff Caravan with Dust Wakes
   // ==========================================================================
-  const daBase = Math.max(24, height(0, -1420))
-  const duneArch = group(staticArch, 0, daBase, -1420)
+  const daBase = Math.max(24, height(0, duneGate.z))
+  const duneArch = group(staticArch, 0, daBase, duneGate.z)
   // Sculpted organic wind-carved natural sandstone arch (layered extruded arch ribs + faceted talus buttresses!)
   const archOuter = new T.Shape()
   archOuter.moveTo(-58, -10)
@@ -386,6 +393,9 @@ export function buildChapter2Landmarks(
     finish(box(duneArch, 0xffd066, s * 28, 5.6, -18, 1.2, 1.4, 1.2), 'lit')
   }
   oval(duneArch, sandWarm, 0, 60.2, 0, 18.5, 3.8, 7.6, 8)
+  duneArch.traverse(o => {
+    if (o instanceof T.Mesh && !o.geometry.hasAttribute('finish')) rockFinish(o, 'sandstone')
+  })
   // Colorful caravan wind-flags strung on a catenary rope between the south milestone cairns
   for (let s = -4; s < 4; s++) {
     const x0 = s * 7,
@@ -596,12 +606,15 @@ export function buildChapter2Landmarks(
   }
 
   // 8. Grand Lakeside Pier with Lantern Beacons & Two Moored Oasis Wooden Dhows
-  const pier = group(staticArch, oaX + 36, 1.5, oaZ - 10)
-  pier.rotation.y = 0.28
-  finish(box(pier, stone, 12, -0.4, 0, 12, 3.2, 8.4), 'stone')
-  finish(box(pier, wood, -6, 0.2, 0, 32, 0.7, 6.2), 'wood')
-  for (const px of [-20, -12, -4, 4])
-    for (const pz of [-2.6, 2.6]) tube(pier, wood, px, -2.5, pz, 0.34, 0.4, 5.6, 6)
+  const pier = group(staticArch, 69, 1.5, -1965)
+  finish(box(pier, wood, -6, .2, 0, 32, .7, 6.2), 'wood')
+  for (const px of [-20, -12, -4, 4, 10])
+    for (const pz of [-2.6, 2.6]) tube(pier, wood, px, -3.9, pz, .34, .4, 9, 6)
+  for (let i = 0; i < 12; i++) {
+    const top = .55 + (i + 1) * .285
+    finish(box(pier, stone, 10.5 + i, (top - 7) / 2, 0, 1.01, top + 7, 6.6), 'stone')
+  }
+  finish(box(pier, stone, 28.5, 2, 0, 13, 3.94, 6.6), 'stone')
   for (const pz of [-2.6, 2.6]) {
     tube(pier, wood, -21, 2.2, pz, 0.18, 0.22, 4.2, 6)
     finish(box(pier, 0xffd268, -21, 4.6, pz, 0.9, 1.1, 0.9), 'lit')
@@ -619,6 +632,8 @@ export function buildChapter2Landmarks(
     rod(db, woodLight, 0.09, [-3.4, 2.2, 0], [3.2, 6.4, 0])
   }
 
+  buildWindQuarter(staticArch, height)
+
   // 9. Abundant Oasis Date-Palm Grove (42 lush varied palms encircling the entire emerald lagoon & palace!)
   for (let k = 0; k < 42; k++) {
     const a = (k * tau) / 42 + (k % 3) * 0.05
@@ -626,11 +641,11 @@ export function buildChapter2Landmarks(
     const px = oaX + cos(a) * r
     const pz = oaZ + sin(a) * r * 0.9
     const py = height(px, pz)
-    if (py > 0.2 && Math.hypot(px - 150, pz + 1965) > 44) {
+    if (py > .35 && py < 20 && !mirrorRoads.near(px, pz, 8) && Math.hypot(px - 150, pz + 1965) > 54 && px < 190) {
       addPalmTree(staticArch, px, py - 0.8, pz, 1.05 + (k % 4) * 0.28, a)
     }
   }
-  addWaver(root, oaX + 54, oaY + 2.8, oaZ - 24, { coat: 0xc33d24, hat: 0xfff0d4, scale: 1.6, yaw: -1.5 }, wavers)
+  addWaver(root, oaX + 58, oaY + 2.72, oaZ - 22, { coat: 0xc33d24, hat: 0xfff0d4, scale: 1.6, yaw: -1.5 }, wavers)
   add(
     'oasis',
     '绿洲圆顶驿站',
@@ -645,10 +660,12 @@ export function buildChapter2Landmarks(
   // Sculpted Silk-Road Desert Sand-Skiff Caravan (3 twin-runner wind-sled dhows with billowing lateen sails!)
   const skiffs = Array.from({ length: 3 }, (_, idx) => {
     const sg = group(root)
+    sg.name = 'sand-skiff'
     const sailCol = [tile, gold, copper][idx]
     const trimCol = [gold, tile, cream][idx]
 
     // Twin wide desert ski-runners with upturned curved tips + outrigger cross-beams & rear spoked wheels
+    const wheels = []
     for (const s of [-3.1, 3.1]) {
       box(sg, wood, s, 0.34, -0.4, 0.62, 0.32, 9.8)
       box(sg, iron, s, 0.14, -0.4, 0.68, 0.14, 10.0)
@@ -658,8 +675,13 @@ export function buildChapter2Landmarks(
       rod(sg, woodLight, 0.18, [s, 0.55, -2.6], [s * 0.48, 1.65, -2.6])
       rod(sg, woodLight, 0.18, [s, 0.55, 2.6], [s * 0.48, 1.65, 2.6])
       // Heavy iron-rimmed sand stabilizer wheel at stern of each runner
-      tube(sg, iron, s + (s > 0 ? 0.42 : -0.42), 1.05, 3.2, 1.05, 1.05, 0.36, 10).rotation.z = PI / 2
-      tube(sg, brass, s + (s > 0 ? 0.45 : -0.45), 1.05, 3.2, 0.42, 0.42, 0.42, 8).rotation.z = PI / 2
+      const wheel = group(undefined, s + Math.sign(s) * .47, 1.05, 3.2)
+      ring(wheel, iron, 0, 0, 0, .91, .14, 5, 16).rotation.y = PI / 2
+      tube(wheel, brass, 0, 0, 0, .25, .25, .56, 8).rotation.z = PI / 2
+      for (let k = 0; k < 4; k++) box(wheel, woodLight, 0, 0, 0, .12, .13, 1.8).rotation.x = k * PI / 4
+      rod(sg, iron, .14, [s, .34, 3.2], [wheel.position.x, 1.05, 3.2])
+      bake(wheel)
+      wheels.push(wheel)
     }
     box(sg, brass, 0, 1.35, -2.6, 6.4, 0.28, 0.42)
     box(sg, brass, 0, 1.35, 2.6, 6.4, 0.28, 0.42)
@@ -672,7 +694,7 @@ export function buildChapter2Landmarks(
       .lineTo(-1.55, 5.2)
       .lineTo(-2.15, 2.4)
       .quadraticCurveTo(-2.35, -3.6, 0, -7.6)
-    const hullLower = extrude(sg, wood, hullShape, 1.15, 0.08, 0, 1.1, 0)
+    const hullLower = extrude(sg, wood, hullShape, 1.15, 0.08, 0, 1.6, 0)
     hullLower.rotation.x = PI / 2
     const deck = extrude(sg, woodLight, hullShape, 0.22, 0.02, 0, 2.25, 0)
     deck.rotation.x = PI / 2
@@ -697,31 +719,11 @@ export function buildChapter2Landmarks(
     // Tall slightly raked wooden mast + angled diagonal Silk-Road lateen yardarm + rigging shrouds
     taperRod(sg, woodLight, 0.3, 0.18, [0, 2.2, -1.0], [0, 14.8, -0.2], 7)
     taperRod(sg, wood, 0.16, 0.1, [0, 4.4, -7.6], [0, 16.0, 5.2], 6) // sweeping lateen yardarm
-    rod(sg, woodLight, 0.12, [0, 3.8, -0.8], [0, 4.1, 6.2]) // lower boom
+    rod(sg, woodLight, 0.12, [0, 4.4, -7.6], [0, 4.1, 5.2]) // lower boom
     for (const s of [-3.0, 3.0]) rod(sg, cream, 0.055, [0, 13.8, -0.3], [s, 1.5, -2.5])
     rod(sg, cream, 0.055, [0, 14.4, -0.25], [0, 3.5, -10.1])
 
-    // Gracefully billowing 3D curved lateen main sail (correctly spanning from bow yard to stern!)
-    const strips = 5
-    for (let k = 0; k < strips; k++) {
-      const u0 = k / strips
-      const u1 = (k + 1) / strips
-      const um = (u0 + u1) * 0.5
-      const z0 = -6.8 + u0 * 11.8
-      const z1 = -6.8 + u1 * 11.8
-      const zm = (z0 + z1) * 0.5
-      const topY = 4.5 + um * 11.1
-      const botY = 3.9 + um * 0.35
-      const segH = Math.max(0.6, topY - botY)
-      const belly = sin(um * PI) * 1.15
-      const panelCol = k === 2 ? trimCol : sailCol
-      const panel = box(sg, panelCol, belly, (topY + botY) * 0.5, zm, 0.14, segH, (z1 - z0) * 1.06)
-      panel.rotation.y = -cos(um * PI) * 0.18
-      // Horizontal dark-wood batten seam across lower sail
-      if (k > 0 && k < strips - 1) {
-        box(sg, wood, belly + 0.06, botY + segH * 0.35, zm, 0.1, 0.12, (z1 - z0) * 1.04).rotation.y = panel.rotation.y
-      }
-    }
+    lateenSail(sg, sailCol, trimCol)
     // Crisp triangular foresail jib between bowsprit (-Z) and mast (correctly oriented with -PI/2!)
     const jib = new T.Shape()
     jib.moveTo(-8.2, 0.5)
@@ -735,7 +737,8 @@ export function buildChapter2Landmarks(
 
     const bakedSkiff = bake(sg)
     bakedSkiff.castShadow = bakedSkiff.receiveShadow = true
-    return { g: sg, phase: idx * 0.52 }
+    sg.add(...wheels)
+    return { g: sg, wheels, phase: -idx * .28 }
   })
   const skiffFwd = new T.Vector3()
   const skiffBack = new T.Vector3()
@@ -744,12 +747,7 @@ export function buildChapter2Landmarks(
   const skiffMat = new T.Matrix4()
   // Golden sand-dust wake puffs trailing behind the Sand Skiff caravan!
   const skiffDustCount = 18
-  const skiffDust = new T.InstancedMesh(
-    new T.IcosahedronGeometry(1.45, 0),
-    new T.MeshBasicMaterial({ color: 0xf4d292, transparent: true, opacity: 0.34, depthWrite: false }),
-    skiffDustCount,
-  )
-  skiffDust.frustumCulled = false
+  const skiffDust = plume('skiffDust', skiffDustCount, 2.4, 0xf4d292, 0.52)
   root.add(skiffDust)
   const skiffItem = add(
     'sandskiff',
@@ -757,9 +755,9 @@ export function buildChapter2Landmarks(
     '万物志',
     '在北境沙海西侧的金色沙丘间，寻找三艘扬起斜帆御风滑行的双橇沙舟。',
     '双橇斜帆沙舟借助沙海热风在沙脊间起伏穿梭，宛如航行在金色波涛上的丝路帆船。',
-    -260,
+    sandCircuit.x,
     58,
-    -1660,
+    sandCircuit.z + sandCircuit.rz,
   )
 
   // ==========================================================================
@@ -768,10 +766,10 @@ export function buildChapter2Landmarks(
   // ==========================================================================
   add(
     'cliffport',
-    '悬崖海港钟塔',
+    '盐港钟塔',
     '山河志',
-    '飞向东境绯崖海湾，层叠的红瓦白墙小镇正依着红岩悬崖面朝碧蓝港湾。',
-    '阳光洒在红瓦与白墙上，盐场的货车沿北岸进港，金色吊臂把盐包送入远洋货轮的船舱。',
+    '飞向东境绯崖海湾，沿着平缓的滨海大道，寻找广场上镶有金边的蓝顶钟塔。',
+    '阳光洒在穹顶与白墙上，盐场的货车沿北岸进港，金色吊臂把盐包送入远洋货轮的船舱。',
     portTower.x,
     portTower.y + 23,
     portTower.z,
@@ -1053,7 +1051,7 @@ export function buildChapter2Landmarks(
     'flowerterraces',
     '紫金梯田花海',
     '山河志',
-    '在悬崖海港北侧的山坡上，紫色薰衣草与金色向日葵铺成层层波浪梯田。',
+    '在盐港北侧的山坡上，紫色薰衣草与金色向日葵铺成层层波浪梯田。',
     '海风拂过紫色与金黄交织的花坡，石砌庄园与柏树小径间飘来阵阵花香。',
     1185,
     ftY + 14,
@@ -1137,7 +1135,7 @@ export function buildChapter2Landmarks(
     'secretcove',
     '红岩秘密海湾',
     '山河志',
-    '从悬崖海港向南绕过红岩岬角，穿过海上红岩巨拱即可发现停着红水上机的隐秘海湾。',
+    '从盐港向南绕过红岩岬角，穿过海上红岩巨拱即可发现停着红水上机的隐秘海湾。',
     '红岩拱门隔绝了外海波涛，清澈海湾里静静停泊着一架老式红翼水上飞机。',
     1385,
     18,
@@ -1145,371 +1143,21 @@ export function buildChapter2Landmarks(
   )
 
   // ==========================================================================
-  // 7. South — Sakura Caldera: Monumental 5-Tier Waterside Grand Onsen Ryokan,
-  //    178m Vermilion Lake Bridge to Central Islet with Mid-Lake Pavilion,
-  //    Miyajima-Scale Grand Water Torii & Lake Sanctuary, and Cascading Hot Springs
-  // ==========================================================================
-  const siX = -234,
-    siZ = 1780,
-    siY = 0
-  const innPlinthBottom = -8.5
-  const innPlinthTop = 5.6
-  const innPlinthH = innPlinthTop - innPlinthBottom
-
-  const inn = group(staticArch, siX, siY, siZ)
-  inn.rotation.y = PI / 2 // local +Z faces due East (+X) straight across the crater lake to the Central Islet!
-
-  // Monumental battered waterside castle-wall foundation (ishigaki) rising directly out of the emerald lake!
-  finish(box(inn, stone, 0, innPlinthBottom + innPlinthH * 0.5, 0, 56, innPlinthH, 44), 'stone')
-  finish(box(inn, stoneLight, 0, innPlinthTop + 0.3, 0, 57.6, 0.65, 45.6), 'stone')
-  // Low waterside cedar boat-landing veranda + 2 moored lantern-lit yakatabune pleasure boats!
-  finish(box(inn, wood, 0, 1.5, 25.5, 42, 0.7, 7.2), 'wood')
-  for (let i = -4; i <= 4; i++) tube(inn, wood, i * 4.8, -3.5, 28.4, 0.38, 0.46, 10.5, 6)
-  for (const [bx, bz, yaw] of [
-    [16, 33.5, 0.14],
-    [-16, 33.5, -0.18],
-  ]) {
-    const boat = group(inn, bx, 0.35, bz)
-    boat.rotation.y = yaw
-    oval(boat, wood, 0, 0.15, 0, 5.2, 0.9, 1.9, 10)
-    box(boat, woodLight, 0, 0.72, 0, 6.2, 0.25, 2.4)
-    for (const sx of [-2.4, 2.4]) for (const sz of [-0.95, 0.95]) tube(boat, tile, sx, 1.7, sz, 0.12, 0.14, 1.9, 6)
-    finish(box(boat, 0x2f4d52, 0, 2.8, 0, 6.4, 0.55, 2.9), 'tile')
-    finish(box(boat, 0xffd066, 0, 1.85, 1.1, 0.68, 0.82, 0.68), 'lit')
-    finish(box(boat, 0xffd066, 0, 1.85, -1.1, 0.68, 0.82, 0.68), 'lit')
-  }
-
-  // Helper to add a finely crafted Japanese tiered roof with upturned corner eaves, cedar rafters & hanging lanterns
-  const addJapaneseRoof = (
-    parent: T.Group,
-    y: number,
-    w: number,
-    d: number,
-    roofCol: number,
-    withLanterns: boolean,
-  ) => {
-    finish(box(parent, roofCol, 0, y, 0, w, 2.3, d), 'tile')
-    for (const side of [-1, 1]) {
-      const eaveZ = finish(box(parent, roofCol, 0, y + 1.45, side * d * 0.3, w + 3.8, 0.78, d * 0.52), 'tile')
-      eaveZ.rotation.x = side * 0.24
-      const eaveX = finish(box(parent, roofCol, side * w * 0.3, y + 1.45, 0, w * 0.52, 0.78, d + 3.4), 'tile')
-      eaveX.rotation.z = -side * 0.24
-      // Exposed dark cedar eave beam & vermilion underside fascia
-      box(parent, wood, 0, y - 0.9, side * d * 0.48, w + 2.0, 0.58, 0.82)
-      box(parent, tile, 0, y - 0.42, side * d * 0.5, w + 2.4, 0.35, 0.45)
-    }
-    if (withLanterns) {
-      for (const sx of [-1, 1]) {
-        for (const sz of [-1, 1]) {
-          rod(parent, iron, 0.06, [sx * (w * 0.48), y - 0.4, sz * (d * 0.48)], [sx * (w * 0.48), y - 2.4, sz * (d * 0.48)])
-          finish(box(parent, 0xffca62, sx * (w * 0.48), y - 2.9, sz * (d * 0.48), 1.15, 1.6, 1.15), 'lit')
-          box(parent, tile, sx * (w * 0.48), y - 2.05, sz * (d * 0.48), 1.25, 0.24, 1.25)
-        }
-      }
-    }
-  }
-
-  // Helper to add glowing warm shoji screen walls with crisp cedar lattice mullions & vermilion balcony railings
-  const addShojiTier = (parent: T.Group, y: number, w: number, h: number, d: number, wallCol: number, balcony: boolean) => {
-    finish(box(parent, wallCol, 0, y, 0, w, h, d), 'plaster')
-    // Corner cedar posts
-    for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
-      box(parent, wood, sx * (w * 0.5 + 0.06), y, sz * (d * 0.5 + 0.06), 0.72, h + 0.2, 0.72)
-    }
-    // Glowing shoji windows + vertical timber lattice bars on front/back (+/- Z) and sides (+/- X)
-    const spanZ = w * 0.74
-    const spanX = d * 0.7
-    for (const s of [-1, 1]) {
-      finish(box(parent, 0xffd26a, 0, y + 0.2, s * (d * 0.5 + 0.08), spanZ, h * 0.5, 0.22), 'lit')
-      finish(box(parent, 0xffd26a, s * (w * 0.5 + 0.08), y + 0.2, 0, 0.22, h * 0.5, spanX), 'lit')
-      const bars = Math.max(4, Math.round(spanZ / 3.4))
-      for (let b = 0; b <= bars; b++) {
-        const bx = -spanZ * 0.5 + (b * spanZ) / bars
-        box(parent, wood, bx, y + 0.2, s * (d * 0.5 + 0.16), 0.2, h * 0.52, 0.18)
-      }
-    }
-    if (balcony) {
-      const by = y - h * 0.5 + 0.25
-      finish(box(parent, woodLight, 0, by, 0, w + 4.2, 0.52, d + 4.2), 'wood')
-      // Vermilion lacquered engawa balustrade around all 4 sides
-      for (const s of [-1, 1]) {
-        box(parent, tile, 0, by + 1.45, s * (d * 0.5 + 1.95), w + 4.0, 0.26, 0.26)
-        box(parent, tile, s * (w * 0.5 + 1.95), by + 1.45, 0, 0.26, 0.26, d + 4.0)
-        for (let k = -4; k <= 4; k++) {
-          box(parent, tile, (k * (w + 2.8)) / 8, by + 0.76, s * (d * 0.5 + 1.95), 0.22, 1.3, 0.22)
-          box(parent, tile, s * (w * 0.5 + 1.95), by + 0.76, (k * (d + 2.8)) / 8, 0.22, 1.3, 0.22)
-        }
-      }
-    }
-  }
-
-  // 5 Grand Stacked Spirited-Away-Scale Bathhouse Tiers (soaring ~59m directly above the emerald water!)
-  const slateRoof = 0x2f4d52
-  const slateRoofDeep = 0x243b40
-  addShojiTier(inn, 10.8, 48, 10.2, 34, wood, true)
-  addJapaneseRoof(inn, 17.0, 56, 41, slateRoofDeep, true)
-
-  addShojiTier(inn, 22.8, 39, 8.8, 27.5, plaster, true)
-  addJapaneseRoof(inn, 28.4, 46.5, 34.0, slateRoof, true)
-
-  addShojiTier(inn, 33.6, 30.5, 7.8, 21.5, plaster, true)
-  addJapaneseRoof(inn, 38.6, 37.5, 27.5, slateRoofDeep, true)
-
-  addShojiTier(inn, 43.2, 22.5, 6.8, 16.0, plaster, true)
-  addJapaneseRoof(inn, 47.6, 28.5, 21.5, slateRoof, true)
-
-  addShojiTier(inn, 51.4, 14.5, 5.4, 10.6, plaster, false)
-  addJapaneseRoof(inn, 55.2, 19.8, 15.2, slateRoofDeep, false)
-  // Golden ridge beam + curved golden shachihoko roof finials crowning the 59m summit!
-  box(inn, gold, 0, 57.4, 0, 16.2, 0.95, 1.05)
-  for (const s of [-8.2, 8.2]) {
-    oval(inn, gold, s, 58.6, 0, 0.78, 1.65, 0.78, 8)
-    oval(inn, gold, s * 1.04, 59.7, 0, 0.48, 0.82, 0.48, 6)
-  }
-
-  // Grand Karahafu gilded lakeside entrance porch gable (+Z = facing East directly onto the Red Lake Bridge!)
-  finish(box(inn, woodLight, 0, 5.3, 24.5, 24, 1.0, 11.5), 'wood')
-  for (let i = -3; i <= 3; i++) tube(inn, wood, i * 3.6, -1.5, 28.8, 0.52, 0.62, 13.8, 6)
-  finish(box(inn, slateRoof, 0, 13.4, 24.8, 15.5, 2.0, 8.5), 'tile')
-  oval(inn, gold, 0, 14.8, 29.0, 4.6, 1.7, 0.52, 10) // golden karahafu arch crest
-  for (const s of [-5.6, 5.6]) {
-    tube(inn, tile, s, 9.4, 28.2, 0.58, 0.65, 7.8, 8)
-    finish(box(inn, stone, s * 1.65, 6.8, 27.2, 1.9, 3.6, 1.9), 'stone')
-    finish(box(inn, 0xffd066, s * 1.65, 9.5, 27.2, 1.45, 1.75, 1.45), 'lit')
-    finish(box(inn, stoneLight, s * 1.65, 10.9, 27.2, 2.6, 0.8, 2.6), 'stone')
-  }
-
-  // North Waterside Rotenburo Hot-Bath Pavilion (+X = North over the emerald lake!)
-  const northWing = group(inn, 35.5, 0, 2.0)
-  finish(box(northWing, stone, 0, -0.5, 0, 19.5, 15.5, 19.5), 'stone')
-  finish(box(northWing, stoneLight, 0, 7.4, 0, 20.4, 0.5, 20.4), 'stone')
-  box(northWing, 0x3ec4c6, 0, 7.65, 0, 15.6, 0.45, 15.6)
-  for (const sx of [-8.2, 8.2]) for (const sz of [-8.2, 8.2]) tube(northWing, tile, sx, 11.8, sz, 0.42, 0.48, 8.6, 6)
-  addJapaneseRoof(northWing, 16.4, 22.5, 22.5, slateRoofDeep, true)
-  oval(northWing, stone, 5.4, 8.6, -4.8, 2.8, 1.8, 2.4, 7)
-  box(northWing, 0x8ef5f2, 3.6, 8.4, -4.0, 1.1, 2.0, 1.5).rotation.z = 0.35
-
-  // South Waterside Two-Story Banquet & Tea-House Pavilion (-X = South over the lake, linked by vermilion sky-corridor!)
-  const southWing = group(inn, -36.0, 0, -1.5)
-  finish(box(southWing, stone, 0, -0.5, 0, 19.0, 14.5, 17.0), 'stone')
-  finish(box(southWing, stoneLight, 0, 6.8, 0, 19.8, 0.45, 17.8), 'stone')
-  addShojiTier(southWing, 11.4, 16.5, 8.2, 14.2, wood, true)
-  addJapaneseRoof(southWing, 16.4, 21.5, 18.8, slateRoof, true)
-  addShojiTier(southWing, 20.6, 11.5, 6.0, 10.2, plaster, true)
-  addJapaneseRoof(southWing, 24.4, 15.8, 14.2, slateRoofDeep, true)
-  box(southWing, gold, 0, 26.2, 0, 11.5, 0.65, 0.72)
-  // High vermilion & cedar covered sky-bridge corridor connecting main hall to south banquet wing
-  finish(box(inn, wood, -25.2, 12.2, -1.5, 8.5, 4.8, 5.6), 'wood')
-  finish(box(inn, 0xffd26a, -25.2, 12.4, 1.4, 7.0, 2.2, 0.22), 'lit')
-  finish(box(inn, 0xffd26a, -25.2, 12.4, -4.4, 7.0, 2.2, 0.22), 'lit')
-  finish(box(inn, slateRoofDeep, -25.2, 15.4, -1.5, 9.6, 1.4, 7.2), 'tile')
-
-  // Twin Rear Bathhouse Steam Chimney Towers (Yuya)
-  for (const cx of [-14.5, 14.5]) {
-    finish(box(inn, stone, cx, 21.0, -21.5, 5.8, 36.0, 5.8), 'stone')
-    finish(box(inn, copper, cx, 40.2, -21.5, 7.6, 2.2, 7.6), 'tile')
-    box(inn, gold, cx, 42.0, -21.5, 1.35, 1.5, 1.35)
-  }
-
-  // ==========================================================================
-  // GRAND 178m VERMILION TIMBER LAKE BRIDGE (绯红湖心长桥: Ryokan -> Central Islet!)
-  // Runs straight east along z = 1780 from x = -205 (Ryokan porch) to x = -27 (Central Islet)!
-  // ==========================================================================
-  const brX0 = -205
-  const brX1 = -27
-  const brSpan = brX1 - brX0 // 178m
-  const bridgeY = (u: number) => {
-    const s = sin(u * PI)
-    return 5.3 + 7.8 * s * s
-  }
-  const brSegs = 46
-  const segW = brSpan / brSegs
-  for (let i = 0; i < brSegs; i++) {
-    const u0 = i / brSegs
-    const u1 = (i + 1) / brSegs
-    const um = (u0 + u1) * 0.5
-    const x0 = brX0 + u0 * brSpan
-    const x1 = brX0 + u1 * brSpan
-    const xm = (x0 + x1) * 0.5
-    const y0 = bridgeY(u0)
-    const y1 = bridgeY(u1)
-    const ym = (y0 + y1) * 0.5
-    const pitch = Math.atan2(y1 - y0, x1 - x0)
-    const segLen = Math.hypot(x1 - x0, y1 - y0) + 0.25
-
-    // Cedar deck planks + bold vermilion structural side stringers
-    const deck = finish(box(staticArch, woodLight, xm, ym, 1780, segLen, 0.65, 7.4), 'wood')
-    deck.rotation.z = pitch
-    for (const sz of [-3.75, 3.75]) {
-      const beam = finish(box(staticArch, tile, xm, ym - 0.15, 1780 + sz, segLen + 0.15, 1.25, 0.58), 'wood')
-      beam.rotation.z = pitch
-      // Continuous upper & mid vermilion lacquered railings (ran-kan)
-      rod(staticArch, tile, 0.16, [x0, y0 + 2.05, 1780 + sz], [x1, y1 + 2.05, 1780 + sz])
-      rod(staticArch, tile, 0.11, [x0, y0 + 1.15, 1780 + sz], [x1, y1 + 1.15, 1780 + sz])
-    }
-    // Ornamental vermilion railing posts with gilded giboshi onion caps + glowing bonbori lanterns!
-    if (i % 2 === 0) {
-      for (const sz of [-3.75, 3.75]) {
-        box(staticArch, tile, x0, y0 + 1.1, 1780 + sz, 0.34, 2.25, 0.34)
-        oval(staticArch, gold, x0, y0 + 2.38, 1780 + sz, 0.3, 0.38, 0.3, 6)
-      }
-    }
-    if (i > 1 && i < brSegs - 1 && i % 4 === 0 && Math.abs(i - brSegs / 2) > 2) {
-      for (const sz of [-3.85, 3.85]) {
-        tube(staticArch, tile, x0, y0 + 3.1, 1780 + sz, 0.16, 0.22, 4.4, 6)
-        finish(box(staticArch, 0xffd268, x0, y0 + 5.5, 1780 + sz, 0.95, 1.25, 0.95), 'lit')
-        finish(box(staticArch, slateRoofDeep, x0, y0 + 6.4, 1780 + sz, 1.45, 0.42, 1.45), 'tile')
-      }
-    }
-    // Heavy cedar & stone water pilings with cross-bracing plunging cleanly to the crater lakebed!
-    if (i > 0 && i % 4 === 0) {
-      const pileH = y0 + 8.5
-      for (const sz of [-3.1, 3.1]) {
-        tube(staticArch, wood, x0, y0 - pileH * 0.5, 1780 + sz, 0.45, 0.56, pileH, 7)
-        tube(staticArch, stone, x0, -0.5, 1780 + sz, 0.85, 1.0, 4.5, 7)
-      }
-      box(staticArch, tileDark, x0, y0 - 1.1, 1780, 0.65, 0.72, 7.6)
-      rod(staticArch, wood, 0.22, [x0, y0 - 1.2, 1780 - 3.0], [x0, Math.max(1.2, y0 - 6.2), 1780 + 3.0])
-      rod(staticArch, wood, 0.22, [x0, y0 - 1.2, 1780 + 3.0], [x0, Math.max(1.2, y0 - 6.2), 1780 - 3.0])
-    }
-  }
-
-  // Mid-Lake Covered Vermilion Pagoda Bridge Pavilion (湖心桥亭 at x = -116, y = 13.1, z = 1780!)
-  const midBrX = (brX0 + brX1) * 0.5
-  const midBrY = bridgeY(0.5)
-  const midPav = group(staticArch, midBrX, midBrY, 1780)
-  finish(box(midPav, woodLight, 0, 0.05, 0, 14.5, 0.85, 13.6), 'wood')
-  for (const sx of [-5.8, 5.8]) {
-    for (const sz of [-5.6, 5.6]) {
-      tube(midPav, tile, sx, 4.4, sz, 0.48, 0.55, 8.6, 8)
-      tube(midPav, wood, sx, -10.5, sz, 0.56, 0.68, 21.5, 7)
-      tube(midPav, stone, sx, -13.5, sz, 1.0, 1.2, 5.2, 7)
-    }
-  }
-  for (const sz of [-6.4, 6.4]) {
-    box(midPav, tile, 0, 1.4, sz, 14.2, 0.28, 0.28)
-    box(midPav, tile, 0, 0.8, sz, 14.2, 0.22, 0.22)
-  }
-  addJapaneseRoof(midPav, 9.2, 17.8, 16.8, slateRoofDeep, true)
-  addJapaneseRoof(midPav, 12.6, 11.4, 10.6, slateRoof, false)
-  box(midPav, gold, 0, 14.4, 0, 8.4, 0.65, 0.72)
-  oval(midPav, gold, 0, 15.8, 0, 0.65, 1.45, 0.65, 8)
-
-  // Ceremonial Kabukimon Bridgehead Gate at Ryokan side (x = -204) + Vermilion Torii Landing Gate at Islet side (x = -29)!
-  for (const s of [-4.2, 4.2]) {
-    tube(staticArch, tile, brX0 + 1, 9.5, 1780 + s, 0.52, 0.62, 10.2, 8)
-    tube(staticArch, tile, brX1 - 2, 10.4, 1780 + s, 0.55, 0.68, 12.8, 8)
-    finish(box(staticArch, stone, brX1 - 2, 2.2, 1780 + s, 2.0, 5.5, 2.0), 'stone')
-  }
-  finish(box(staticArch, slateRoofDeep, brX0 + 1, 15.0, 1780, 4.6, 1.7, 12.8), 'tile')
-  box(staticArch, gold, brX0 + 1, 16.2, 1780, 0.65, 0.5, 11.2)
-  // West Islet Landing Torii welcoming bridge visitors straight to the Lake Shrine!
-  box(staticArch, tile, brX1 - 2, 15.6, 1780, 1.5, 1.4, 13.8)
-  box(staticArch, iron, brX1 - 2, 16.5, 1780, 1.8, 0.75, 15.2)
-  box(staticArch, tile, brX1 - 2, 13.2, 1780, 1.1, 0.95, 11.6)
-  box(staticArch, gold, brX1 - 2, 14.4, 1780, 1.15, 1.85, 1.4)
-  // Stone ramp & flagstone walkway linking the Red Bridge landing (-27, 1780) seamlessly up to the Shrine courtyard!
-  for (let s = 0; s < 5; s++) {
-    const wx = brX1 + 1.5 + s * 3.4
-    const wy = Math.max(5.0, height(wx, 1780) + 0.35)
-    finish(box(staticArch, stoneLight, wx, wy - 1.5, 1780 + s * 0.7, 3.6, 3.8, 6.8), 'stone')
-  }
-
-  addWaver(root, brX0 + 12, bridgeY(0.06) + 0.4, 1780 - 2.2, { coat: 0xc8405a, hat: cream, scale: 1.6, yaw: 1.5 }, wavers)
-
-  // Monumental Miyajima-Style Grand Water Torii (Ōtorii) + Grand Lake Shrine Sanctuary on Central Islet (0, y, 1780)
-  const isletH = Math.max(2.0, height(0, 1780))
-  const shrine = group(staticArch, 0, 0, 1780)
-
-  // 1. Towering 28m Vermilion Four-Legged Water Torii (Ryōbu-Torii) greeting pilots from the northern water approach!
-  const toriiZ = -28
-  for (const s of [-1, 1]) {
-    // Main colossal vermilion pillars standing down into the emerald water
-    tube(shrine, tile, s * 10.2, 13.5, toriiZ, 1.25, 1.55, 29, 10)
-    tube(shrine, iron, s * 10.2, 1.2, toriiZ, 1.75, 2.05, 4.8, 10) // dark water-line stone base (nemaki)
-    // Flanking paired support buttress legs (Ryōbu-Torii signature!)
-    for (const bz of [-4.6, 4.6]) {
-      tube(shrine, tile, s * 10.2, 5.2, toriiZ + bz, 0.65, 0.85, 12.5, 8)
-      finish(box(shrine, tileDark, s * 10.2, 11.8, toriiZ + bz, 1.9, 1.1, 2.1), 'tile')
-    }
-    box(shrine, tile, s * 10.2, 7.6, toriiZ, 0.95, 0.95, 10.8)
-    box(shrine, tile, s * 10.2, 4.2, toriiZ, 0.85, 0.85, 10.6)
-  }
-  // Sweeping upturned Kasagi top beam + lower Nuki tie-beam + gilded calligraphy plaque (Gakuzuka)
-  box(shrine, tile, 0, 26.2, toriiZ, 30.5, 2.2, 2.4)
-  box(shrine, iron, 0, 27.6, toriiZ, 33.4, 1.05, 2.8)
-  for (const s of [-1, 1]) {
-    box(shrine, iron, s * 15.8, 28.4, toriiZ, 4.2, 1.1, 2.85).rotation.z = s * 0.34
-    box(shrine, tile, s * 14.5, 26.9, toriiZ, 3.8, 1.6, 2.3).rotation.z = s * 0.28
-  }
-  box(shrine, tile, 0, 21.4, toriiZ, 25.4, 1.45, 1.65)
-  box(shrine, gold, 0, 23.8, toriiZ, 2.4, 3.4, 1.8)
-  box(shrine, iron, 0, 23.8, toriiZ - 0.95, 1.7, 2.6, 0.16)
-
-  // 2. Flagstone Approach Walk + 6 Glowing Stone Tōrō Lanterns ascending from the Water Torii to the sanctuary
-  for (let i = 0; i < 6; i++) {
-    const lz = -19 + i * 3.6
-    const ly = Math.max(0.8, height(0, 1780 + lz))
-    finish(box(shrine, stoneLight, 0, ly + 0.2, lz, 5.2, 0.65, 3.4), 'stone')
-    if (i % 2 === 0) {
-      for (const s of [-5.2, 5.2]) {
-        const sy = Math.max(0.5, height(s, 1780 + lz))
-        finish(box(shrine, stone, s, sy + 1.8, lz, 1.5, 4.0, 1.5), 'stone')
-        finish(box(shrine, 0xffd268, s, sy + 4.4, lz, 1.15, 1.35, 1.15), 'lit')
-        finish(box(shrine, stoneLight, s, sy + 5.5, lz, 2.2, 0.7, 2.2), 'stone')
-      }
-    }
-  }
-
-  // 3. Grand Lake Shrine Sanctuary (Haiden + Honden) crowning the central crater islet!
-  const sanc = group(shrine, 0, isletH, 5)
-  finish(box(sanc, stone, 0, -1.2, 0, 22, 6.2, 18), 'stone')
-  finish(box(sanc, stoneLight, 0, 2.0, 0, 23, 0.45, 19), 'stone')
-  // Main Vermilion & Cedar Sanctuary Hall
-  finish(box(sanc, plaster, 0, 5.6, 0, 16.5, 6.8, 12.6), 'plaster')
-  for (const sx of [-7.6, -2.8, 2.8, 7.6]) {
-    tube(sanc, tile, sx, 5.6, -6.6, 0.42, 0.48, 6.8, 8)
-  }
-  finish(box(sanc, 0xffd268, 0, 5.8, -6.4, 8.8, 3.6, 0.24), 'lit')
-  finish(box(sanc, 0xffd268, 0, 5.8, 6.4, 8.8, 3.6, 0.24), 'lit')
-  // Sweeping double-tiered shrine roof (bronze-slate tile with vermilion underside & golden Chigi/Katsuogi!)
-  addJapaneseRoof(sanc, 10.2, 22.5, 17.5, slateRoofDeep, true)
-  addJapaneseRoof(sanc, 13.8, 15.2, 11.4, slateRoof, false)
-  box(sanc, gold, 0, 15.6, 0, 13.8, 0.78, 0.85)
-  for (const s of [-5.8, 5.8]) {
-    rod(sanc, gold, 0.28, [s, 14.4, -2.2], [s, 18.6, 2.2])
-    rod(sanc, gold, 0.28, [s, 14.4, 2.2], [s, 18.6, -2.2])
-  }
-  for (let k = -2; k <= 2; k++) {
-    tube(sanc, gold, k * 2.2, 16.2, 0, 0.34, 0.34, 2.4, 8).rotation.x = PI / 2
-  }
-  // Vermilion perimeter Tamagaki shrine fence & lakeside wooden boat landing
-  for (const s of [-10.5, 10.5]) {
-    box(sanc, tile, s, 3.4, 0, 0.35, 2.2, 16.8)
-  }
-  finish(box(shrine, wood, 16, 1.6, -8, 14, 0.6, 4.4), 'wood')
-  for (const px of [11, 16, 21]) for (const pz of [-9.8, -6.2]) tube(shrine, wood, px, -0.8, pz, 0.3, 0.34, 5.2, 6)
-
+  // Keep the original photo key so collected pictures still count towards the route.
+  const vents = buildMoonLake(staticArch, height)
   add(
-    'sakurainn',
-    '绯樱温泉旅馆',
-    '山河志',
-    '向南飞入绯樱火口湖西岸水畔，五层青黛朱檐的临水汤屋以朱红长桥直通湖心社殿。',
-    '满山樱瓣随火山口微风飘过五层朱红回廊与湖心红桥，入夜时整座临水汤屋与长桥在碧波间倒映出万点灯火。',
-    siX,
-    siY + 32,
-    siZ,
+    'sakurainn', '赤陶湖畔古城', '山河志',
+    '从北侧山口飞入赤陶月泉，沿月牙石桥往西，寻找山坡上错落的夯土角楼。',
+    '桥那头的测水台记录着月泉的涨落。每当水位漫过第三道刻线，古城的水渠就能灌满整片枣园。',
+    -282, 36, 1780,
   )
 
-  // ==========================================================================
-  // Grand Expanded Cascading Travertine Hot Springs Resort (9-Pool Amphitheater +
-  // Animated Geothermal Water Shader + 3-Wing Traditional Onsen Bathhouse!)
-  // ==========================================================================
   const hotSpringTime = { value: 0 }
+  const daylight=light?.daylight ?? {value:1}
   const hotSpringWaterMat = new T.ShaderMaterial({
     uniforms: {
       uTime: hotSpringTime,
-      uSunDir: { value: new T.Vector3(0.55, 0.72, 0.42).normalize() },
+      daylight, uSunDir: light?.sunDir ?? { value: new T.Vector3(0.55, 0.72, 0.42).normalize() },
     },
     transparent: true,
     depthWrite: true,
@@ -1524,7 +1172,7 @@ export function buildChapter2Landmarks(
       }
     `,
     fragmentShader: `
-      uniform float uTime;
+      uniform float uTime, daylight;
       uniform vec3 uSunDir;
       varying vec2 vUv;
       varying vec3 vWorldPos;
@@ -1543,32 +1191,31 @@ export function buildChapter2Landmarks(
         ));
         vec3 V = normalize(cameraPosition - vWorldPos);
         float fresnel = pow(1.0 - max(dot(N, V), 0.0), 3.0);
-        // Luminous milky-jade travertine shallow edge -> rich translucent mineral turquoise center
-        vec3 deepJade = vec3(0.055, 0.38, 0.43);
-        vec3 midTurq = vec3(0.22, 0.70, 0.65);
-        vec3 rimMilky = vec3(0.68, 0.96, 0.94);
-        float edgeMask = smoothstep(0.62, 0.99, r);
-        vec3 col = mix(deepJade, midTurq, smoothstep(0.05, 0.72, r) + ripple * 0.09);
-        col = mix(col, rimMilky, edgeMask * 0.74);
+        // Shallow calcite shelves scatter warm light over a cooler mineral bed.
+        float shelf = r + .06*w2 + .04*w3;
+        float edgeMask = smoothstep(.67,.99,shelf);
+        vec3 deepJade = mix(vec3(.205,.405,.414),vec3(.34,.53,.55),smoothstep(10.,28.,vWorldPos.y));
+        vec3 col = mix(deepJade,vec3(.53,.705,.665),smoothstep(.18,.94,shelf));
+        col = mix(col,vec3(.85,.826,.707),edgeMask*.66);
         // Shimmering animated underwater caustic veins
         float caustic = pow(max(0.0, 0.5 + 0.5 * sin(vWorldPos.x * 0.85 + w2 * 1.6 + uTime) * cos(vWorldPos.z * 0.85 + w3 * 1.5 - uTime * 0.85)), 3.0);
-        col += vec3(0.13, 0.23, 0.19) * caustic * (1.0 - edgeMask * 0.4);
+        col += vec3(.072,.084,.069) * caustic * (1.0 - edgeMask * 0.4);
         // Crisp Fresnel sky reflection & sun specular glints
         vec3 skyTint = vec3(0.84, 0.95, 0.99);
         col = mix(col, skyTint, fresnel * 0.35);
         vec3 H = normalize(uSunDir + V);
         float spec = pow(max(dot(N, H), 0.0), 54.0);
-        col += vec3(1.0, 0.97, 0.88) * spec * 0.88;
+        col += vec3(1.0, 0.97, 0.88) * spec * 0.5;
         // Delicate mineral foam ring kissing the travertine rim
         float foam = smoothstep(0.89, 0.985, r + ripple * 0.025);
-        col = mix(col, vec3(0.95, 0.99, 0.99), foam * 0.62);
-        gl_FragColor = vec4(col, 0.92);
+        col = mix(col, vec3(0.95, 0.99, 0.99), foam * 0.24);
+        gl_FragColor = vec4(col*mix(vec3(.19,.26,.34),vec3(1.),daylight), 0.92);
       }
     `,
   })
 
   const cascadeWaterMat = new T.ShaderMaterial({
-    uniforms: { uTime: hotSpringTime },
+    uniforms: { uTime: hotSpringTime, daylight },
     transparent: true,
     side: T.DoubleSide,
     depthWrite: false,
@@ -1580,17 +1227,17 @@ export function buildChapter2Landmarks(
       }
     `,
     fragmentShader: `
-      uniform float uTime;
+      uniform float uTime, daylight;
       varying vec2 vUv;
       void main() {
         float flow = vUv.y * 5.0 + uTime * 2.6;
         float streak1 = 0.5 + 0.5 * sin(vUv.x * 18.0 + sin(flow) * 1.2);
         float streak2 = 0.5 + 0.5 * sin(flow * 2.4 + vUv.x * 9.0);
         float foam = smoothstep(0.35, 0.9, streak1 * 0.55 + streak2 * 0.45);
-        vec3 col = mix(vec3(0.36, 0.86, 0.88), vec3(0.95, 0.99, 1.0), foam * 0.78);
+        vec3 col = mix(vec3(.48,.67,.65), vec3(.92,.94,.88), foam * 0.78);
         float edgeFade = smoothstep(0.0, 0.14, vUv.x) * (1.0 - smoothstep(0.86, 1.0, vUv.x));
         float alpha = (0.58 + 0.34 * foam) * edgeFade;
-        gl_FragColor = vec4(col, alpha);
+        gl_FragColor = vec4(col*mix(vec3(.19,.26,.34),vec3(1.),daylight), alpha);
       }
     `,
   })
@@ -1599,93 +1246,18 @@ export function buildChapter2Landmarks(
     hsZ = 1758,
     hsY = Math.max(10, height(hsX, hsZ))
   const springOrigins = buildSprings(staticArch, root, hotSpringWaterMat, cascadeWaterMat)
-  // Add twin Ryokan bathhouse steam chimneys into the gentle rising geothermal steam plumes!
-  springOrigins.push(new T.Vector3(siX - 21.5, siY + 42.5, siZ - 14.5))
-  springOrigins.push(new T.Vector3(siX - 21.5, siY + 42.5, siZ + 14.5))
-
-  // Grand 3-Tier Expanded Onsen Main Bathhouse Complex crowning the upper amphitheater (bhX = 338, bhZ = 1758!)
-  const bhX = 338,
-    bhZ = 1758
-  const bhY = Math.max(22, height(bhX, bhZ))
-  const bathhouse = group(staticArch, bhX, bhY, bhZ)
-  bathhouse.rotation.y = -0.14
-
-  // Monumental battered stone foundation + wide cantilevered cedar viewing terrace overlooking all 9 pools!
-  finish(box(bathhouse, stone, 0, -2.2, 0, 38, 12.6, 28), 'stone')
-  finish(box(bathhouse, stoneLight, 0, 4.25, 0, 39.2, 0.55, 29.2), 'stone')
-  finish(box(bathhouse, woodLight, -22.5, 4.5, 0, 8.8, 0.65, 27.6), 'wood')
-  for (const sz of [-12, -6, 0, 6, 12]) {
-    tube(bathhouse, wood, -26.2, -1.8, sz, 0.42, 0.5, 12.8, 6)
-    box(bathhouse, tile, -26.5, 5.4, sz, 0.28, 1.8, 0.28)
-  }
-  for (const side of [-1, 1]) box(bathhouse, tile, -26.5, 6.2, side*8, 0.28, 0.28, 11.6)
-
-  // Grand 3-Tier Kyoto Onsen Hall (~35m tall!)
-  addShojiTier(bathhouse, 9.6, 32.0, 9.8, 22.8, wood, true)
-  addJapaneseRoof(bathhouse, 15.6, 38.8, 29.2, slateRoofDeep, true)
-  addShojiTier(bathhouse, 21.2, 23.6, 8.2, 16.8, plaster, true)
-  addJapaneseRoof(bathhouse, 26.4, 29.8, 22.4, slateRoof, true)
-  addShojiTier(bathhouse, 30.8, 15.2, 6.2, 11.2, plaster, false)
-  addJapaneseRoof(bathhouse, 34.8, 20.6, 15.8, slateRoofDeep, false)
-  box(bathhouse, gold, 0, 36.8, 0, 15.4, 0.85, 0.92)
-  for (const s of [-7.6, 7.6]) oval(bathhouse, gold, s, 38.0, 0, 0.65, 1.45, 0.65, 8)
-  // Karahafu entrance porch & indigo/vermilion noren bath curtains facing the steaming terraces (-X)
-  finish(box(bathhouse, slateRoof, -18.5, 11.6, 0, 6.8, 1.6, 11.5), 'tile')
-  oval(bathhouse, gold, -21.9, 12.6, 0, 0.45, 1.25, 3.6, 10)
-  for (const nz of [-3.4, -1.1, 1.1, 3.4]) {
-    box(bathhouse, nz < 0 ? 0x24557a : tile, -19.2, 8.6, nz, 0.16, 2.4, 1.8)
-  }
-
-  // North Covered Open-Air Cedar Rotenburo Pavilion Wing (z = -24, with live animated geothermal pool!)
-  const bhNorth = group(bathhouse, -2, 0, -24.5)
-  finish(box(bhNorth, stone, 0, -2.5, 0, 21, 13.0, 18.5), 'stone')
-  finish(box(bhNorth, stoneLight, 0, 4.2, 0, 21.8, 0.48, 19.3), 'stone')
-  for (const sx of [-8.8, 8.8]) for (const sz of [-7.8, 7.8]) tube(bhNorth, tile, sx, 9.2, sz, 0.42, 0.48, 10.2, 6)
-  addJapaneseRoof(bhNorth, 14.6, 24.5, 21.8, slateRoof, true)
-  // Live animated water inside the upper covered cedar rotenburo bath!
-  const northPoolWorld = new T.Vector3(-2, 4.55, -24.5)
-  northPoolWorld.applyAxisAngle(new T.Vector3(0, 1, 0), -0.14).add(new T.Vector3(bhX, bhY, bhZ))
-  const northPoolDisc = new T.Mesh(new T.CircleGeometry(7.2, 24), hotSpringWaterMat)
-  northPoolDisc.rotation.x = -PI / 2
-  northPoolDisc.position.copy(northPoolWorld)
-  root.add(northPoolDisc)
-
-  // South Two-Story Tea & Rest Lounge Wing (z = +24, linked by a covered cedar sky-gallery!)
-  const bhSouth = group(bathhouse, 1, 0, 24.0)
-  finish(box(bhSouth, stone, 0, -2.5, 0, 20, 13.0, 16.5), 'stone')
-  finish(box(bhSouth, stoneLight, 0, 4.2, 0, 20.8, 0.48, 17.3), 'stone')
-  addShojiTier(bhSouth, 8.8, 17.5, 8.4, 14.2, wood, true)
-  addJapaneseRoof(bhSouth, 13.8, 22.4, 18.6, slateRoofDeep, true)
-  addShojiTier(bhSouth, 18.2, 11.8, 6.0, 9.8, plaster, true)
-  addJapaneseRoof(bhSouth, 22.0, 16.0, 13.8, slateRoof, false)
-  box(bhSouth, gold, 0, 23.8, 0, 11.2, 0.65, 0.7)
-  // Covered cedar connecting bridge between main bathhouse and south lounge
-  finish(box(bathhouse, wood, 0, 9.6, 14.8, 6.2, 4.8, 6.6), 'wood')
-  finish(box(bathhouse, 0xffd268, -3.2, 9.8, 14.8, 0.2, 2.2, 5.0), 'lit')
-  finish(box(bathhouse, slateRoofDeep, 0, 12.6, 14.8, 7.6, 1.3, 7.2), 'tile')
-
-  // Rear Bathhouse Steam Chimney Tower
-  finish(box(bathhouse, stone, 14.5, 16.0, -8.5, 4.8, 28.0, 4.8), 'stone')
-  finish(box(bathhouse, copper, 14.5, 30.8, -8.5, 6.2, 1.8, 6.2), 'tile')
-  springOrigins.push(new T.Vector3(bhX + 14.5, bhY + 32, bhZ - 8.5))
-
-  addWaver(root, bhX - 24, bhY + 4.9, bhZ + 2, { coat: 0xc8405a, hat: cream, scale: 1.6, yaw: -1.6 }, wavers)
-
-  // Softer, lighter rising steam wisps so the shimmering turquoise water & grand bathhouse shine cleanly!
+  springOrigins.push(...vents)
+  addWaver(root, 316, 34.8, 1759, { coat: jade, hat: cream, scale: 1.6, yaw: -1.6 }, wavers)
+  addWaver(root, -219, 5.6, 1784, { coat: ochre, hat: cream, scale: 1.4, yaw: 1.6 }, wavers)
   const springSteamCount = 38
-  const springSteam = new T.InstancedMesh(
-    new T.IcosahedronGeometry(1.55, 1),
-    new T.MeshBasicMaterial({ color: 0xfffef9, transparent: true, opacity: 0.2, depthWrite: false }),
-    springSteamCount,
-  )
-  springSteam.frustumCulled = false
+  const springSteam = plume('springSteam', springSteamCount, 2.65, 0xfffef9, 0.32)
   root.add(springSteam)
   add(
     'hotsprings',
-    '翠玉温泉梯池',
+    '白岩流泉',
     '山河志',
-    '在绯樱火口湖东岸坡地上，九座扇形石灰华泉池蓄满波光潋滟的翠玉温泉，顶峰矗立着三翼温泉大浴场。',
-    '火山地热温暖了层层叠叠的翠玉泉池与飞瀑，微风拂过时涟漪与轻雾在三层朱栏汤屋前闪烁。',
+    '沿赤陶月泉东岸寻找白色拱顶浴场，九座浅碧色泉池顺坡流向湖面。',
+    '泉水年复一年地在红岩表面留下乳白色石灰华。天黑后，浴场小圆窗透出的灯光在蒸汽里忽明忽暗。',
     hsX + 42,
     hsY + 22,
     hsZ,
@@ -2230,6 +1802,7 @@ export function buildChapter2Landmarks(
   for (const road of mirrorRoads.roads) addTerrainTrail(staticArch, height, road)
 
   const bakedArch = bake(staticArch, arch)
+  bakedArch.name = 'mirror-landmarks'
   bakedArch.castShadow = bakedArch.receiveShadow = true
 
   const dynamicMailTargets = new Map<string, T.Vector3>([['ch2_mirror_train', trainItem.point]])
@@ -2305,47 +1878,46 @@ export function buildChapter2Landmarks(
         trainDummy.scale.setScalar(0.5 + 2.2 * sin(u * PI))
         trainDummy.rotation.set(u * 2, i, u)
         trainDummy.updateMatrix()
+        trainSteam.age.setX(i, u)
         trainSteam.setMatrixAt(i, trainDummy.matrix)
       }
+      trainSteam.age.needsUpdate = true
       trainSteam.instanceMatrix.needsUpdate = true
 
       // Flamingo V-flock over Mirror Salt Flats
-      const fa = t * 0.165 + 0.15
       flamingos.forEach(({ g, wings }, i) => {
-        const side = (i % 2 ? 1 : -1) * Math.ceil(i / 2)
-        g.position.set(
-          -12 + 78 * sin(fa - 0.15) + side * 7.2,
-          56 + 3.5 * sin(t * 0.85 + i),
-          245 + 58 * cos(fa) + Math.abs(side) * 5.2,
-        )
-        g.rotation.y = fa - PI / 2
+        flyFormation(g, wings, i, t, true)
         if (i === 0) flamingoItem.point.copy(g.position)
-        wings.forEach((w, j) => {
-          w.rotation.z = (j ? 1 : -1) * (0.14 + 0.44 * sin(t * 4.8 + i * 0.9))
-        })
       })
 
       // Golden Sand Skiff caravan carving smoothly along 3D dune slopes + trailing golden dust wakes!
-      skiffs.forEach(({ g, phase }, i) => {
+      skiffs.forEach(({ g, phase, wheels }, i) => {
         const sa = t * 0.068 + phase
-        const sx = -260 + 230 * sin(sa)
-        const sz = -1660 + 155 * cos(sa)
-        const vx = 230 * cos(sa),
-          vz = -155 * sin(sa)
+        const { x, z, rx: width, rz: depth } = sandCircuit
+        const sx = x + width * sin(sa)
+        const sz = z + depth * cos(sa)
+        const vx = width * cos(sa),
+          vz = -depth * sin(sa)
         const vLen = Math.hypot(vx, vz) || 1
+        // Arc length of the ellipse, approximated through the fourth harmonic.
+        const mean = (width + depth) / 2, e = (width - depth) / (width + depth)
+        const distance = mean * ((1 + e*e/4) * sa + e/2 * sin(2*sa) - e*e/16 * sin(4*sa))
+        for (const wheel of wheels) wheel.rotation.x = -distance / 1.05
         const fx = vx / vLen,
           fz = vz / vLen
         // Sample dune surface around the skiff's runner footprint for true pitch & roll alignment!
         const rx = -fz,
           rz = fx
-        const hC = height(sx, sz)
-        const hF = height(sx + fx * 4.5, sz + fz * 4.5)
-        const hB = height(sx - fx * 4.5, sz - fz * 4.5)
-        const hR = height(sx + rx * 3.0, sz + rz * 3.0)
-        const hL = height(sx - rx * 3.0, sz - rz * 3.0)
-        const sy = Math.max(8, (hC * 2 + hF + hB + hR + hL) / 6) - 0.12
-        skiffFwd.set(fx * 9.0, hF - hB, fz * 9.0).normalize()
-        skiffRight.set(rx * 6.0, hR - hL, rz * 6.0).normalize()
+        // Fit a plane through the four runner ends. Split the residual twist
+        // evenly between the diagonals on the triangulated terrain.
+        const front = 5.4, rear = 4.6, halfBeam = 3.1
+        const fl = height(sx + fx*front - rx*halfBeam, sz + fz*front - rz*halfBeam)
+        const fr = height(sx + fx*front + rx*halfBeam, sz + fz*front + rz*halfBeam)
+        const bl = height(sx - fx*rear - rx*halfBeam, sz - fz*rear - rz*halfBeam)
+        const br = height(sx - fx*rear + rx*halfBeam, sz - fz*rear + rz*halfBeam)
+        const sy = ((fl + fr)*rear + (bl + br)*front) / (2*(front + rear)) - .07
+        skiffFwd.set(fx*(front + rear), (fl + fr - bl - br)/2, fz*(front + rear)).normalize()
+        skiffRight.set(rx*2*halfBeam, (fr + br - fl - bl)/2, rz*2*halfBeam).normalize()
         skiffUp.crossVectors(skiffRight, skiffFwd).normalize()
         if (skiffUp.y < 0) skiffUp.negate()
         skiffBack.copy(skiffFwd).negate()
@@ -2359,15 +1931,17 @@ export function buildChapter2Landmarks(
           const idx = i * 6 + d
           const u = (t * 0.8 + d / 6) % 1
           const back = sa - u * 0.07
-          const bx = -260 + 230 * sin(back) + sin(d * 2.1 + t) * 2.2
-          const bz = -1660 + 155 * cos(back) + cos(d * 1.7 + t) * 2.2
+          const bx = x + width * sin(back) + sin(d * 2.1 + t) * 2.2
+          const bz = z + depth * cos(back) + cos(d * 1.7 + t) * 2.2
           trainDummy.position.set(bx, Math.max(8, height(bx, bz)) + 1.1 + u * 4.5, bz)
           trainDummy.scale.setScalar(0.5 + 1.6 * sin(u * PI))
           trainDummy.rotation.set(u * 2, d, u)
           trainDummy.updateMatrix()
+          skiffDust.age.setX(idx, u)
           skiffDust.setMatrixAt(idx, trainDummy.matrix)
         }
       })
+      skiffDust.age.needsUpdate = true
       skiffDust.instanceMatrix.needsUpdate = true
 
       // Update animated geothermal water ripples & cascading waterfalls + soft rising steam wisps!
@@ -2383,8 +1957,10 @@ export function buildChapter2Landmarks(
         trainDummy.scale.setScalar(0.42 + 1.25 * sin(u * PI))
         trainDummy.rotation.set(u, i * 0.6, u * 0.8)
         trainDummy.updateMatrix()
+        springSteam.age.setX(i, u)
         springSteam.setMatrixAt(i, trainDummy.matrix)
       }
+      springSteam.age.needsUpdate = true
       springSteam.instanceMatrix.needsUpdate = true
 
       // Majestic 10-segment sinusoidal Golden Cloud Dragon + shimmering golden sparkle trail!

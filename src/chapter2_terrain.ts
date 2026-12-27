@@ -1,3 +1,4 @@
+import { duneHeight, trackDistance } from './chapter2_dunes'
 import { mirrorRoads } from './roads'
 import { islandZ, junction, railDistance, yardY } from './chapter2_line'
 import { Color, MathUtils } from 'three'
@@ -5,13 +6,23 @@ import { Color, MathUtils } from 'three'
 const { abs, sin, cos, exp, max, min, hypot } = Math
 const { smoothstep, lerp, clamp } = MathUtils
 
+// Road crowns, vehicle paths and plot foundations share these elevations.
+export const portLevels = {
+  civic: yardY + .55, school: yardY + 1.28, west: yardY + 2.05, garden: yardY + .36,
+}
+export function portPlain(x:number) {
+  return yardY + (portLevels.civic-yardY)*smoothstep(957-x,0,19)
+    + (portLevels.school-portLevels.civic)*smoothstep(902-x,0,15)
+    + (portLevels.west-portLevels.school)*smoothstep(854-x,0,18)
+}
+
 export const ch2Radius = 2400
 export const ch2Extent = ch2Radius + 100
 
 export const ch2Departures = [
   { name: '镜海盐原', x: 0, z: 455, y: 76, yaw: 0 },
   { name: '鎏金沙海', x: 0, z: -960, y: 128, yaw: 0 },
-  { name: '绯樱火口湖', x: 0, z: 1080, y: 146, yaw: Math.PI },
+  { name: '赤陶月泉', x: 0, z: 1080, y: 146, yaw: Math.PI },
   { name: '绯崖海港', x: 1510, z: 60, y: 102, yaw: 1.24 },
   { name: '玄武风原', x: -1180, z: 0, y: 158, yaw: Math.PI / 2 },
 ]
@@ -66,51 +77,27 @@ export function ch2Ground(x: number, z: number) {
     if (weight > 0) {
       let outerH = base
       if (sector === 1) {
-        // North: Expansive Golden Dune Sea (stretches to z = -2400)
-        const warp = 1.65 * sin(x * 0.0046 + z * 0.0036)
-        const barchan1 = 1 - abs(sin(x * 0.009 + z * 0.013 + warp))
-        const barchan2 = 1 - abs(sin(z * 0.018 - x * 0.008 + 0.8 * cos(x * 0.006)))
-        const microRipple = 1.6 * sin(x * 0.068 + z * 0.05)
-        const ridge =
-          26 +
-          35 * barchan1 * barchan1 +
-          17 * barchan2 +
-          microRipple +
-          24 * smoothstep(-z, 1150, 2250)
-        const mesas =
-          60 * bump(x + 165, z + 1420, 92) +
-          62 * bump(x - 165, z + 1420, 92) +
-          72 * bump(x + 480, z + 1860, 118) +
-          68 * bump(x - 460, z + 2040, 112)
-        const oasisD = hypot((x - 60) / 128, (z + 1940) / 112)
-        const oasisDip = 1 - smoothstep(oasisD, 0.52, 1.14)
-        outerH = lerp(ridge + mesas, -5.8, oasisDip)
-        // Dry wadi below the grand arch and a generous level palace terrace for the grand caravanserai.
-        outerH = lerp(outerH, 33, 1 - smoothstep(hypot(x, (z + 1420) * 0.6), 68, 128))
-        outerH = lerp(outerH, 5, 1 - smoothstep(hypot(x - 150, z + 1965), 50, 92))
+        outerH = duneHeight(x, z)
       } else if (sector === 2) {
-        // South: Grand Sakura Caldera (centered at z = 1780, expansive 420m volcanic bowl!)
-        const dx = x * 0.94
+        // Broken caldera rim. The northern saddle frames the bridge on approach.
         const dz = z - 1780
-        const dLake = hypot(dx, dz)
-        const ang = Math.atan2(dz, dx)
-        const rimRadius = 425 + 32 * sin(ang * 4 + 0.5) + 18 * cos(ang * 7)
-        const ridgePeaks = 128 + 28 * sin(ang * 5 + 0.8) + 16 * cos(ang * 9)
-        const gully = 1 - 0.14 * abs(sin(ang * 14 + dLake * 0.01))
-        const calderaWall = ridgePeaks * gully * exp(-((dLake - rimRadius) ** 2) / (155 * 155))
-        const outerSlope = 26 + 15 * sin(x * 0.017 + z * 0.019) + 11 * cos(x * 0.014 - z * 0.016)
-        const northPass = 1 - 0.66 * bump(x, z - 1340, 155)
-        outerH = outerSlope + calderaWall * northPass
-        const lakeMask = 1 - smoothstep(dLake, 232, 335)
-        outerH = lerp(outerH, -6.5, lakeMask)
-        outerH = max(outerH, 11.8 * bump(x, z - 1780, 44) - 2.2)
-        outerH += 22 * bump(x - 265, z - 1755, 92)
-        // Low lakeside stone-wall promontory shelf behind the grand waterfront Ryokan at (-234, 1780)
-        // while keeping the water deep east of x = -212 straight across to the central islet!
-        const ryokanShelf = 1 - smoothstep(hypot((x + 278) / 48, (z - 1780) / 68), 0.56, 1.05)
-        outerH = lerp(outerH, 3.2, ryokanShelf)
-        const pools = hypot((x - 308) / 1.15, (z - 1758) * 1.05)
-        outerH = lerp(outerH, 10.5 + (x - 252) * 0.23, 1 - smoothstep(pools, 68, 118))
+        const r = hypot(x * 0.94, dz)
+        const angle = Math.atan2(dz, x)
+        const rim = 472 + 51 * sin(angle * 4) + 39 * cos(angle * 7)
+        const spurs = 0.45 + 0.55 * abs(sin(5 * angle + r * 0.006))
+        const wash = 1 - 0.86 * bump(x, dz + 430, 190) - 0.82 * bump(x - 95, dz - 420, 205)
+        const hills = 25 + 11 * sin(x * 0.017 + z * 0.019) + 9 * cos(x * 0.014 - z * 0.016)
+        const ridge = 124 * wash * spurs * exp(-(((r - rim) / 126) ** 2))
+        const shore = r + 18 * sin(5 * angle) + 9 * cos(11 * angle)
+        outerH = lerp(-6.5, hills + ridge, smoothstep(shore, 216, 355))
+        outerH = max(outerH, 9 * bump(x, dz, 39) - 2.5)
+        // The quay, hillside and upper citadel share a single continuous incline.
+        const town = max(x + 221 + 35*smoothstep(abs(dz),82,194), -x - 380, abs(dz) - 201)
+        const hill = 4.6 + 0.34 * clamp(-x - 232, 0, 99) + 2 * sin(dz * 0.07) * smoothstep(-x, 232, 310)
+        outerH = lerp(outerH, hill, 1 - smoothstep(town, 0, x > -221 ? 16 : 96))
+        const pools = max(240 - x, x - 369, abs(z - 1758) - 42)
+        const slope = min(32, 9 + (x - 252) * 0.23)
+        outerH = lerp(outerH, slope, 1 - smoothstep(pools, 0, 55))
       } else if (sector === 3) {
         // Red headlands shelter the north and south sides of the port.
         const ridge = 24 + 13 * sin(x * 0.019 + z * 0.013) + 9 * cos(z * 0.042)
@@ -145,6 +132,13 @@ export function ch2Ground(x: number, z: number) {
     }
   }
 
+  // Feather the inland edge well beyond the last homes before carving the basin.
+  if(x>665 && x<1220 && z> -180 && z<480) {
+    const plainWeight=smoothstep(x,665,780)*(1-smoothstep(x,1148,1220))
+      *smoothstep(z,-180,-68)*(1-smoothstep(z,262,480))
+    h=lerp(h,portPlain(x),plainWeight)
+  }
+
   if (x > 740) {
     // The estuary cuts through the coast to open sea, with a navigable side
     // channel under the red arch. Leave the turning basin clear of the railway.
@@ -156,27 +150,16 @@ export function ch2Ground(x: number, z: number) {
       smoothstep(x, 1140, 1190),
     )
     const northShore = -64 - 42 * smoothstep(x, 1230, 1280)
-    const basin = smoothstep(x, 960, 980) * smoothstep(z, northShore - 35, northShore)
+    const basin = smoothstep(x, 970, 980) * smoothstep(z, northShore - 35, northShore)
       * (1 - smoothstep(z, southShore, southShore + 16))
     const inlet = 1 - smoothstep(hypot((x - 1385) / 66, (z - 205) / 108), 0.74, 1.1)
     h = lerp(h, -10 - 4 * smoothstep(x, 1250, 1600), max(sea, basin, inlet))
     // Reclaimed land is confined behind the straight quay walls.
     const apron = max(930 - x, x - 1250, -155 - z, z + 80)
     h = lerp(h, yardY, 1 - smoothstep(apron, 0, 10))
-    // Expanded 4-tier Mediterranean amphitheater port town + South Bayview Harbor Peninsula.
-    const northEdge = lerp(-68, -22, smoothstep(858 - x, 0, 56))
-    const town = max(785 - x, x - 974, northEdge - z, z - 236)
-    const street =
-      yardY +
-      10 * smoothstep(950 - x, 0, 18) +
-      12 * smoothstep(906 - x, 0, 18) +
-      11 * smoothstep(850 - x, 0, 18)
-    h = lerp(h, street, 1 - smoothstep(town, 0, 16))
-    // Smooth back-slope blend so the south hillside rises gently behind the Bayview houses
-    const southFront = 156 - z
-    const southBack = (z - 246) * 0.38
-    const southQuarter = max(946 - x, x - 1146, southFront, southBack)
-    const southStreet = yardY + 5 * smoothstep(z, 192, 204)
+    // Flat quayside, then a slight rise behind the south promenade.
+    const southQuarter = max(946 - x, x - 1146, 156 - z, (z - 246) * .38)
+    const southStreet = lerp(yardY,portLevels.garden,smoothstep(z,190,205))
     h = lerp(h, southStreet, 1 - smoothstep(southQuarter, 0, 10))
   }
 
@@ -244,18 +227,16 @@ export function ch2VertexColor(x: number, h: number, z: number, out: Color) {
           .setHex(0xe2b166)
           .lerp(sB.setHex(0xf7d68c), smoothstep(h, 26, 62))
           .lerp(sC.setHex(strata > 0.5 ? 0xcf7b46 : 0xb55d34), smoothstep(h, 72, 114))
-          .lerp(sB.setHex(0x649f54), oasisGreen * smoothstep(h, -0.5, 4.5))
+          .lerp(sB.setHex(0xcb9054), .62 * (1 - smoothstep(trackDistance(x, z), 6, 26)))
+          .lerp(sB.setHex(0x649f54), oasisGreen * smoothstep(h, -.5, 4) * (1 - smoothstep(h, 6, 28)))
         break
       }
       case 2: {
-        const sakuraBand = smoothstep(h, 14, 38) * (1 - smoothstep(h, 92, 134))
-        const hotBench = bump(x - 265, z - 1755, 102)
-        sA
-          .setHex(0xdcd5c2)
-          .lerp(sB.setHex(0x75b162), smoothstep(h, 1.5, 13))
-          .lerp(sC.setHex(0xeea6bb), sakuraBand * 0.56)
-          .lerp(sB.setHex(0xefe6cf), hotBench * 0.68)
-          .lerp(sB.setHex(0x616777), smoothstep(h, 108, 142))
+        const strata = 0.5 + 0.5 * sin(h * 0.29 + x * 0.008)
+        sA.setHex(0xf3cf95)
+          .lerp(sB.setHex(0xce8956), smoothstep(h, 2, 34))
+          .lerp(sC.setHex(0x9a5140), smoothstep(h, 36, 123) * (0.5 + strata * 0.5))
+          .lerp(sB.setHex(0xf2dfbe), 0.85 * bump(x - 270, z - 1755, 74))
         break
       }
       case 3: {

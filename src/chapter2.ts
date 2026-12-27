@@ -1,9 +1,18 @@
+import { finishGrounding } from './grounding'
+import { trackDistance, villageDistance } from './chapter2_dunes'
+import { shrubBelt } from './scrub'
+import { crown } from './trees'
+import { meadow } from './planting'
+import { driftingPoints } from './particles'
+import { prepareGroves } from './groves'
+import { reliefNormals } from './relief'
+import { datePalm } from './chapter2_moon'
 import { mirrorRoads } from './roads'
 import { railDistance } from './chapter2_line'
 import * as T from 'three'
 import { climate } from './climate'
 import { createWater } from './water'
-import { architecture, landscape } from './surfaces'
+import { architecture, landscape, rockFinish } from './surfaces'
 import { group, oval, tube, taperRod, bake, tau } from './shapes'
 import { animateWavers, type Waver } from './people'
 import { createThermals, type ThermalSite } from './effects'
@@ -23,11 +32,11 @@ export const ch2ThermalSites: ThermalSite[] = [
   { x: 340, yMin: 42, yMax: 270, z: 320, radius: 48 }, // Golden Cloud Dragon thermal elevator!
   { x: 145, yMin: 34, yMax: 185, z: -120, radius: 38 }, // Mirror lake eastern breeze
   { x: -145, yMin: 34, yMax: 185, z: 145, radius: 38 }, // Salt windmill updraft
-  { x: 0, yMin: 54, yMax: 220, z: -1200, radius: 44 }, // Golden Dune Sea approach thermal
+  { x: 103, yMin: 68, yMax: 220, z: -1200, radius: 44 }, // Golden Dune Sea approach thermal
   { x: -140, yMin: 54, yMax: 225, z: -1780, radius: 46 }, // Deep Desert Oasis thermal
   { x: 1160, yMin: 40, yMax: 195, z: 88, radius: 40 }, // Crimson Cliffside Port cliff lift
   { x: 1760, yMin: 30, yMax: 210, z: -120, radius: 46 }, // Open Eastern Sea breeze updraft
-  { x: 0, yMin: 38, yMax: 215, z: 1780, radius: 48 }, // Grand Sakura Caldera geothermal lift
+  { x: 0, yMin: 38, yMax: 215, z: 1780, radius: 48 }, // Moon Lake geothermal lift
   { x: -1350, yMin: 75, yMax: 235, z: 140, radius: 44 }, // Basalt Wind Plateau ridge lift
   { x: -1780, yMin: 95, yMax: 245, z: -220, radius: 48 }, // Deep West Airship Mesa strong updraft
 ]
@@ -53,142 +62,13 @@ function blossomPuff(
   return m
 }
 
-function buildAncientSakuraGeo() {
-  const g = new T.Group()
-  const bark = 0x43251a
-  const barkMid = 0x563223
-  // Gently curved gnarled dark-cherry trunk with flared roots splitting into 6 airy spreading boughs
-  taperRod(g, bark, 0.85, 0.52, [0, 0, 0], [0.32, 2.5, -0.18], 6)
-  taperRod(g, bark, 0.54, 0.36, [0.3, 2.35, -0.16], [0.1, 4.4, 0.12], 6)
-  // Secondary spreading main boughs & fine upward twigs (visible airy negative space under canopy!)
-  const boughs: [number[], number[], number, number][] = [
-    [[0.12, 3.8, 0.08], [3.2, 6.1, 1.5], 0.32, 0.13],
-    [[0.12, 3.9, 0.08], [-3.1, 5.9, 1.3], 0.3, 0.12],
-    [[0.12, 4.0, 0.08], [0.6, 6.4, -3.1], 0.3, 0.12],
-    [[0.12, 4.1, 0.08], [-2.2, 6.6, -2.1], 0.26, 0.11],
-    [[0.12, 4.2, 0.08], [2.4, 6.8, -1.6], 0.25, 0.11],
-    [[0.12, 4.2, 0.08], [-0.4, 7.2, 0.6], 0.26, 0.11],
-  ]
-  for (const [a, b, r0, r1] of boughs) {
-    taperRod(g, barkMid, r0, r1, a, b, 5)
-  }
-  // 22 layered flattened cloud-shelf blossom clusters (deep rose underside -> soft Yoshino pink -> sunlit petal ivory)
-  const clusters: [number, number, number, number, number, number, number][] = [
-    // Lower airy cloud pads framing the spreading boughs
-    [3.3, 6.2, 1.6, 2.2, 1.05, 1.9, 0xe89ab5],
-    [4.4, 6.0, 0.4, 1.5, 0.8, 1.4, 0xf6bfd3],
-    [-3.2, 6.0, 1.4, 2.2, 1.05, 1.9, 0xe89cb7],
-    [-4.2, 5.8, 0.2, 1.5, 0.78, 1.4, 0xf8c7d9],
-    [0.7, 6.5, -3.2, 2.2, 1.05, 1.9, 0xe695b2],
-    [-2.3, 6.7, -2.2, 2.0, 1.0, 1.85, 0xf0adc5],
-    [2.6, 6.9, -1.7, 2.0, 0.98, 1.8, 0xf4b6cc],
-    [0.8, 6.1, 2.6, 1.9, 0.92, 1.65, 0xeda5be],
-    [-1.1, 6.2, 2.7, 1.75, 0.88, 1.6, 0xf5bdd1],
-    // Mid-level overlapping Yoshino blossom shelves
-    [2.1, 7.1, 1.1, 2.1, 1.05, 1.9, 0xf9c9da],
-    [-2.0, 7.0, 0.9, 2.05, 1.02, 1.85, 0xfacde0],
-    [0.4, 7.3, -1.8, 2.15, 1.08, 1.95, 0xf8c3d6],
-    [-1.4, 7.4, -1.1, 1.9, 0.98, 1.8, 0xfcd5e4],
-    [1.7, 7.5, -0.8, 1.85, 0.96, 1.75, 0xfcd3e2],
-    [0.0, 6.9, 1.3, 1.95, 0.96, 1.75, 0xf9c7d9],
-    // Sunlit pale-blush & white-pink crown puffs
-    [0.1, 8.1, 0.1, 2.2, 1.05, 2.05, 0xffe4ee],
-    [1.6, 7.9, 0.4, 1.65, 0.86, 1.55, 0xffedf4],
-    [-1.5, 7.8, 0.3, 1.6, 0.84, 1.5, 0xffebf2],
-    [0.3, 8.2, -1.2, 1.55, 0.82, 1.45, 0xfff2f7],
-    [-0.5, 8.5, 0.4, 1.4, 0.72, 1.35, 0xfff6f9],
-    // Subtle fresh spring-leaf green buds nestled near inner bough forks
-    [1.2, 5.8, 0.9, 0.85, 0.48, 0.8, 0x7cb369],
-    [-1.1, 5.9, -0.8, 0.8, 0.46, 0.78, 0x84b870],
-  ]
-  clusters.forEach(([x, y, z, rx, ry, rz, col], idx) => {
-    blossomPuff(g, col, x, y, z, rx, ry, rz, idx * 0.93, (idx % 3 - 1) * 0.14)
-  })
-  return bake(g).geometry
-}
-
-function buildWeepingSakuraGeo() {
-  const g = new T.Group()
-  const bark = 0x45261b
-  const barkMid = 0x583424
-  // Graceful leaning curved Shidarezakura trunk + arching canopy arms
-  taperRod(g, bark, 0.72, 0.44, [0, 0, 0], [0.55, 2.9, 0.22], 6)
-  taperRod(g, bark, 0.46, 0.28, [0.52, 2.75, 0.2], [0.95, 5.2, 0.35], 6)
-  const arms: [number[], number[]][] = [
-    [[0.85, 4.8, 0.3], [3.3, 6.4, 1.2]],
-    [[0.85, 4.9, 0.3], [-2.1, 6.3, -1.6]],
-    [[0.85, 4.9, 0.3], [1.9, 6.5, -2.2]],
-    [[0.85, 5.0, 0.3], [-1.7, 6.4, 2.1]],
-    [[0.85, 5.1, 0.3], [0.6, 7.2, 0.3]],
-  ]
-  for (const [a, b] of arms) taperRod(g, barkMid, 0.25, 0.11, a, b, 5)
-  // Soft layered dome crown puffs
-  const crown: [number, number, number, number, number, number, number][] = [
-    [0.9, 7.4, 0.3, 2.3, 1.1, 2.15, 0xffd7e6],
-    [2.4, 6.9, 0.8, 1.85, 0.92, 1.75, 0xf8bed3],
-    [-1.0, 6.8, -0.9, 1.85, 0.92, 1.75, 0xf6b7ce],
-    [1.4, 7.0, -1.4, 1.75, 0.9, 1.65, 0xfac7da],
-    [-0.9, 6.9, 1.4, 1.8, 0.92, 1.65, 0xfbc9dc],
-    [1.0, 8.2, 0.2, 1.75, 0.85, 1.65, 0xffedf4],
-    [0.1, 7.8, 0.9, 1.35, 0.72, 1.3, 0xfff4f8],
-  ]
-  crown.forEach(([x, y, z, rx, ry, rz, col], idx) => {
-    blossomPuff(g, col, x, y, z, rx, ry, rz, idx * 1.1, 0.1)
-  })
-  // 7 delicate tapered cascading blossom garlands (3 progressively smaller overlapping petal tufts each!)
-  const drapeAngles = [0.2, 1.15, 2.05, 2.95, 3.85, 4.75, 5.55]
-  drapeAngles.forEach((a, i) => {
-    const rad = 2.6 + (i % 2) * 0.45
-    const bx = 0.85 + cos(a) * rad
-    const bz = 0.3 + sin(a) * rad
-    const topY = 5.9 + (i % 3) * 0.25
-    blossomPuff(g, 0xf7b8cf, bx, topY, bz, 1.05, 0.92, 1.05, a, 0.12)
-    blossomPuff(g, 0xfccde0, bx * 1.04 - 0.03, topY - 1.15, bz * 1.04 - 0.01, 0.78, 0.96, 0.78, a + 0.6, -0.1)
-    blossomPuff(g, 0xffe4ef, bx * 1.07 - 0.06, topY - 2.2, bz * 1.07 - 0.02, 0.52, 0.82, 0.52, a + 1.2, 0.08)
-  })
-  return bake(g).geometry
-}
-
-function buildMountainSakuraGeo() {
-  const g = new T.Group()
-  const bark = 0x4b2b1e
-  const barkMid = 0x5d3726
-  // Tall windswept forked mountain Yamazakura with asymmetric breezy blossom tiers
-  taperRod(g, bark, 0.68, 0.38, [0, 0, 0], [-0.45, 2.6, -0.15], 6)
-  taperRod(g, bark, 0.38, 0.16, [-0.45, 2.5, -0.15], [-1.7, 5.8, -0.8], 5)
-  taperRod(g, barkMid, 0.42, 0.18, [-0.2, 1.8, 0.05], [1.9, 5.4, 0.9], 5)
-  taperRod(g, barkMid, 0.28, 0.12, [-0.4, 2.7, -0.1], [0.3, 6.7, -1.6], 5)
-  taperRod(g, barkMid, 0.24, 0.1, [0.9, 3.8, 0.45], [2.6, 6.2, -0.7], 5)
-  const clusters: [number, number, number, number, number, number, number][] = [
-    // Left higher windswept tier
-    [-1.8, 6.1, -0.9, 2.05, 1.05, 1.85, 0xeb98b6],
-    [-2.9, 5.9, -0.1, 1.55, 0.85, 1.45, 0xf6bfd4],
-    [-1.1, 6.9, -0.5, 1.85, 0.95, 1.7, 0xffd9e8],
-    [-2.0, 6.8, -1.7, 1.45, 0.82, 1.38, 0xffe8f1],
-    // Right sunlit lower tier
-    [2.0, 5.6, 1.0, 2.0, 1.0, 1.85, 0xf0a6c0],
-    [3.0, 5.8, -0.4, 1.65, 0.88, 1.55, 0xf8c3d7],
-    [1.3, 6.4, 0.7, 1.75, 0.9, 1.65, 0xffd7e6],
-    [2.4, 6.5, 0.1, 1.5, 0.82, 1.42, 0xffecf3],
-    // Upper central airy crown
-    [0.3, 7.1, -1.5, 1.95, 1.0, 1.8, 0xf9c5d8],
-    [-0.2, 7.8, -0.7, 1.8, 0.92, 1.65, 0xffe7f0],
-    [0.7, 7.6, -0.3, 1.55, 0.82, 1.45, 0xfff4f8],
-    // Mountain Yamazakura warm spring-green leaf accents
-    [-0.9, 5.4, 0.4, 0.95, 0.55, 0.9, 0x76ad60],
-    [1.1, 5.1, -0.6, 0.9, 0.52, 0.85, 0x82b66a],
-  ]
-  clusters.forEach(([x, y, z, rx, ry, rz, col], idx) => {
-    blossomPuff(g, col, x, y, z, rx, ry, rz, idx * 1.17, (idx % 3 - 1) * 0.16)
-  })
-  return bake(g).geometry
-}
-
 function buildCypressGeo() {
   const g = new T.Group()
   tube(g, 0x5d3924, 0, 1.4, 0, 0.28, 0.42, 3.0, 5)
-  tube(g, 0x2e6b4f, 0, 6.2, 0, 0.22, 1.65, 8.6, 7)
-  tube(g, 0x3b7d5b, 0, 8.6, 0, 0.14, 1.15, 5.4, 7)
+  for(let i=0;i<5;i++) {
+    const radius=1.48-.19*i
+    crown(g,i%2?0x2e6b4f:0x39785b,.17*sin(i),3.55+i*1.55,.14*cos(i),radius,2.15,radius,i,.05)
+  }
   return bake(g).geometry
 }
 
@@ -219,7 +99,7 @@ function buildHighlandPineGeo() {
     [0.1, 7.2, 1.0, 1.85, 0.88, 1.7, 0x386f52],
   ]
   pads.forEach(([x, y, z, rx, ry, rz, col], idx) => {
-    blossomPuff(g, col, x, y, z, rx, ry, rz, idx * 1.1, 0.12)
+    crown(g, col, x, y, z, rx, ry, rz, idx * 1.1, 0.12)
   })
   return bake(g).geometry
 }
@@ -252,7 +132,7 @@ function buildOliveTreeGeo() {
     [0.9, 6.4, -0.4, 1.55, 0.82, 1.5, 0x89ab72],
   ]
   canopy.forEach(([x, y, z, rx, ry, rz, col], idx) => {
-    blossomPuff(g, col, x, y, z, rx, ry, rz, idx * 0.95, 0.1)
+    crown(g, col, x, y, z, rx, ry, rz, idx * 0.95, 0.1)
   })
   return bake(g).geometry
 }
@@ -265,17 +145,6 @@ function buildDesertScrubGeo() {
   blossomPuff(g, 0x667b44, 1.35, 0.5, -0.75, 1.25, 0.58, 1.2, 2.3, 0.1)
   blossomPuff(g, 0xc47e48, -0.5, 0.55, 1.1, 1.25, 0.75, 1.1, 0.9, 0.15)
   blossomPuff(g, 0xd89c62, 0.95, 0.42, 1.2, 0.85, 0.52, 0.8, 1.9, -0.12)
-  return bake(g).geometry
-}
-
-function buildSakuraBushGeo() {
-  const g = new T.Group()
-  // Lush caldera hillside fern-moss cushion dotted with pink azalea & volcanic stone
-  blossomPuff(g, 0x588e4e, 0, 0.65, 0, 2.2, 0.85, 2.0, 0.2, 0.08)
-  blossomPuff(g, 0x6fa65c, -1.2, 0.55, 0.8, 1.6, 0.72, 1.5, 1.4, -0.1)
-  blossomPuff(g, 0xf3a4c0, 0.85, 1.1, -0.45, 1.2, 0.68, 1.15, 0.9, 0.1)
-  blossomPuff(g, 0xffd2e3, -0.35, 1.15, 0.55, 1.05, 0.58, 1.0, 2.1, -0.08)
-  blossomPuff(g, 0x656c78, 1.4, 0.45, 0.95, 0.95, 0.62, 0.9, 0.6, 0.15)
   return bake(g).geometry
 }
 
@@ -298,7 +167,7 @@ export function createChapter2World(scene: T.Scene) {
   }
   const pick = (a: number[]) => a[Math.floor(random() * a.length)]
 
-  const weather = climate(scene, ch2Extent)
+  const weather = climate(scene, ch2Extent, true, 'salt')
   const { uniforms, foliage } = weather
   const extent = ch2Extent
   const cells = extent / 5
@@ -338,6 +207,7 @@ export function createChapter2World(scene: T.Scene) {
     cursor += 9
   }
 
+  const shadeTerrain = reliefNormals(heights, extent)
   const terrain = group(scene)
   const terrainMat = landscape(uniforms, false)
   let first = 0
@@ -346,6 +216,7 @@ export function createChapter2World(scene: T.Scene) {
     const geometry = new T.BufferGeometry()
     geometry.setAttribute('position', new T.BufferAttribute(pos.subarray(first, cursor), 3))
     geometry.setAttribute('color', new T.BufferAttribute(rgb.subarray(first, cursor), 3))
+    shadeTerrain(geometry)
     const patch = new T.Mesh(geometry, terrainMat)
     patch.receiveShadow = true
     terrain.add(patch)
@@ -425,68 +296,29 @@ export function createChapter2World(scene: T.Scene) {
   // ==========================================================================
   const dummy = new T.Object3D()
 
-  // 1. South Sakura Caldera: ~1,550 lush multi-archetype swaying sakura trees blanketing the expanded caldera & valleys!
-  const sakuraGeos = [buildAncientSakuraGeo(), buildWeepingSakuraGeo(), buildMountainSakuraGeo()]
-  const sakuraBuckets: { x: number; y: number; z: number; rot: number; s: number }[][] = [[], [], []]
-  const canPlaceSakura = (x: number, z: number, h: number) => {
-    if (h < 1.8 || h > 124 || mirrorRoads.near(x, z, 11)) return false
-    // Keep clear of the grand waterfront Ryokan palace, the 178m red lake bridge, Hot Springs & central Islet shrine
-    if (hypot(x + 236, z - 1780) < 76) return false
-    if (x > -245 && x < -12 && abs(z - 1780) < 18) return false
-    // Tight custom footprint around the 9-pool Hot Springs amphitheater & 3-wing bathhouse so sakura frame it closely!
-    if (x > 224 && x < 372 && z > 1706 && z < 1810) return false
-    if (hypot(x, z - 1780) < 27) return false
-    return true
-  }
-  // 1a. Curated weeping & ancient sakura framing the central lake Torii islet outer shoreline (r = 27..41)
-  for (let i = 0; i < 20; i++) {
-    const a = (i * tau) / 20 + (random() - 0.5) * 0.2
-    // Leave front northern Water Torii approach AND western Red Bridge landing completely clear!
-    if (sin(a) < -0.55 && abs(cos(a)) < 0.6) continue
-    if (cos(a) < -0.72 && abs(sin(a)) < 0.52) continue
-    const r = 27 + random() * 14
-    const x = cos(a) * r
-    const z = 1780 + sin(a) * r
-    const h = ch2SurfaceHeight(x, z)
-    if (h > 1.2) {
-      sakuraBuckets[i % 2 === 0 ? 1 : 0].push({ x, y: h - 0.9, z, rot: random() * tau, s: 1.05 + random() * 0.42 })
-    }
-  }
-  // 1b. Dense inner caldera ring & lakeside blossom groves (950 trees around the grand volcanic bowl!)
-  for (let i = 0; i < 1650 && sakuraBuckets[0].length + sakuraBuckets[1].length + sakuraBuckets[2].length < 950; i++) {
-    const a = random() * tau
-    const r = 235 + random() * 340
-    const x = cos(a) * r * 1.06
-    const z = 1780 + sin(a) * r
-    const h = ch2SurfaceHeight(x, z)
-    if (!canPlaceSakura(x, z, h)) continue
-    // Favor weeping sakura near the lake shoreline, ancient & mountain sakura up the caldera walls!
-    const kind = r < 310 ? (random() < 0.55 ? 1 : 0) : Math.floor(random() * 3)
-    sakuraBuckets[kind].push({ x, y: h - 1.2, z, rot: random() * tau, s: 1.18 + random() * 0.85 })
-  }
-  // 1c. Outer southern valley & mountain foothill sakura forest (+600 trees stretching out to z = 2360!)
-  for (let i = 0; i < 1450 && sakuraBuckets[0].length + sakuraBuckets[1].length + sakuraBuckets[2].length < 1550; i++) {
-    const x = (random() - 0.5) * 1650
-    const z = 840 + random() * 1520
-    const h = ch2SurfaceHeight(x, z)
-    if (!canPlaceSakura(x, z, h)) continue
-    const kind = Math.floor(random() * 3)
-    sakuraBuckets[kind].push({ x, y: h - 1.2, z, rot: random() * tau, s: 1.12 + random() * 0.85 })
-  }
-  sakuraBuckets.forEach((list, idx) => {
-    const mesh = new T.InstancedMesh(sakuraGeos[idx], foliage, Math.max(1, list.length))
-    for (let i = 0; i < list.length; i++) {
-      const it = list[i]
-      dummy.position.set(it.x, it.y, it.z)
-      dummy.rotation.set(0, it.rot, 0)
-      dummy.scale.setScalar(it.s)
+  // Palm groves grow near water in irregular clusters, with sparse scrub higher up.
+  const palm = group()
+  datePalm(palm, 0, 0, 0, 1, 0)
+  const moonPlants = [bake(palm).geometry, buildOliveTreeGeo(), buildDesertScrubGeo()]
+  moonPlants.forEach((geo, kind) => {
+    const batch = new T.InstancedMesh(geo, foliage, [260, 130, 610][kind])
+    batch.count = 0
+    for (let i = 0; i < 3200 && batch.count < batch.instanceMatrix.count; i++) {
+      const a = random() * tau
+      const r = 209 + random() * [119, 148, 290][kind]
+      const x = cos(a) * r / 0.94, z = 1780 + sin(a) * r
+      if ((x < -188 && x > -388 && abs(z - 1780) < 211) || (x > 204 && abs(z - 1758) < 52)) continue
+      const y = ch2SurfaceHeight(x, z)
+      if (y < 0.6 || y > [14, 27, 76][kind] || mirrorRoads.near(x, z, 12)) continue
+      if (kind < 2 && sin(x * 0.044) + cos(z * 0.058) < -0.08) continue
+      dummy.position.set(x, y - 0.45, z)
+      dummy.rotation.set(0, random() * tau, 0)
+      dummy.scale.setScalar(0.66 + random() * 0.75)
       dummy.updateMatrix()
-      mesh.setMatrixAt(i, dummy.matrix)
+      batch.setMatrixAt(batch.count++, dummy.matrix)
     }
-    mesh.count = list.length
-    mesh.castShadow = true
-    mesh.receiveShadow = true
-    scene.add(mesh)
+    batch.castShadow = batch.receiveShadow = true
+    scene.add(batch)
   })
 
   // 2. East Crimson Cliffside Port & Flower Terraces: 620 slender Mediterranean cypresses
@@ -515,7 +347,8 @@ export function createChapter2World(scene: T.Scene) {
   cypressMesh.receiveShadow = true
   scene.add(cypressMesh)
 
-  // 3. North Golden Dune Sea: 115 genuinely unique wind-carved red-sandstone hoodoos, spires & yardangs (1 baked draw call!)
+  // North sandstone and west basalt share the architecture shader.
+  const arch = architecture(uniforms)
   const hoodooMat = new T.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, metalness: 0 })
   const hoodooRoot = group(scene)
   const sandPalette = [0x9e4b2c, 0xb85e36, 0xce7542, 0xdf9254, 0xebaf6e, 0x893e24]
@@ -601,7 +434,8 @@ export function createChapter2World(scene: T.Scene) {
     const x = (random() - 0.5) * 1560
     const z = -840 - random() * 1460
     const h = ch2SurfaceHeight(x, z)
-    if (mirrorRoads.near(x, z, 31) || h < 18 || hypot(x - 60, z + 1940) < 175 || hypot(x, z + 1420) < 115 || hypot(x + 260, z + 1660) < 255)
+    if (mirrorRoads.near(x, z, 31) || h < 18 || hypot(x - 60, z + 1940) < 175 || hypot(x, z + 1420) < 115
+      || trackDistance(x, z) < 55 || villageDistance(x, z) < 55 || (abs(x) < 86 && abs(z + 1320) < 350))
       continue
     hoodooCount++
 
@@ -700,7 +534,8 @@ export function createChapter2World(scene: T.Scene) {
       rock.rotation.set(random(), random() * tau, random())
     }
   }
-  const bakedHoodoos = bake(hoodooRoot, hoodooMat)
+  const bakedHoodoos = bake(hoodooRoot, arch)
+  rockFinish(bakedHoodoos, 'sandstone')
   bakedHoodoos.castShadow = true
   bakedHoodoos.receiveShadow = true
 
@@ -893,7 +728,8 @@ export function createChapter2World(scene: T.Scene) {
       drum.rotation.set(0.9 + random() * 0.8, random() * tau, (random() - 0.5) * 0.8)
     }
   }
-  const bakedBasalt = bake(basaltRoot, hoodooMat)
+  const bakedBasalt = bake(basaltRoot, arch)
+  rockFinish(bakedBasalt, 'basalt')
   bakedBasalt.castShadow = true
   bakedBasalt.receiveShadow = true
 
@@ -931,17 +767,14 @@ export function createChapter2World(scene: T.Scene) {
     if (x < -550 && x > -855 && z > -170 && z < 140) return false // West Saltworks
     if (hypot(x - 60, z + 1940) < 165) return false // Oasis Palace & Lagoon
     if (hypot(x, z + 1420) < 92) return false // Dune Arch
-    if (hypot(x + 260, z + 1660) < 220) return false // Sand Skiff track
-    if (hypot(x + 236, z - 1780) < 78) return false // Waterside Ryokan
-    if (x > -245 && x < -12 && abs(z - 1780) < 22) return false // Red Lake Bridge
-    if (hypot(x, z - 1780) < 34) return false // Central Islet Shrine
-    if (x > 222 && x < 374 && z > 1704 && z < 1812) return false // Hot Springs
+    if (trackDistance(x, z) < 12 || villageDistance(x, z) < 10) return false // Sand Skiff track
+    if (z > 1000 && abs(x) < 860) return false // Dedicated dry caldera biome
     if (hypot(x, z) < 62) return false // Salt Windmill Islet
     if (hypot(x - 205, z - 150) < 115) return false // Clocktower Island Station
     return true
   }
 
-  // 6a. Wind-Bent Highland Pines (1,200 trees: West Basalt Plateau, Airship Port ring, Mirror Lake hills & Sakura accents!)
+  // 6a. Wind-Bent Highland Pines (1,200 trees: West Basalt Plateau, Airship Port ring, Mirror Lake hills!)
   const highlandPineMesh = new T.InstancedMesh(buildHighlandPineGeo(), foliage, 1200)
   highlandPineMesh.count = 0
   // Curated ring of wind-sculpted highland pines hugging the Airship Port cliff rim!
@@ -972,9 +805,8 @@ export function createChapter2World(scene: T.Scene) {
       x = cos(a) * r
       z = sin(a) * r
     } else {
-      // Dark-green pine accents mixed into the outer South Sakura Caldera & mountain slopes
-      x = (random() - 0.5) * 1900
-      z = 820 + random() * 1480
+      x = -760 - random() * 1450
+      z = 470 + random() * 570
     }
     const h = ch2SurfaceHeight(x, z)
     if (h < 7 || h > 152 || !isClearLandmark(x, z)) continue
@@ -1051,36 +883,25 @@ export function createChapter2World(scene: T.Scene) {
   // 6d. Desert Sage Scrub & Sandstone Boulder Clusters (1,400 ground formations across North Golden Dune Sea!)
   const desertScrubMesh = new T.InstancedMesh(buildDesertScrubGeo(), foliage, 1400)
   desertScrubMesh.count = 0
+  const up = new T.Vector3(0, 1, 0), slope = new T.Vector3()
   for (let i = 0; i < 3400 && desertScrubMesh.count < 1400; i++) {
     const x = (random() - 0.5) * 2400
     const z = -720 - random() * 1650
     const h = ch2SurfaceHeight(x, z)
     if (h < 5 || h > 158 || !isClearLandmark(x, z)) continue
-    dummy.position.set(x, h - 0.35, z)
-    dummy.rotation.set(0, random() * tau, 0)
-    dummy.scale.setScalar(0.95 + random() * 1.4)
+    const dx = ch2SurfaceHeight(x - 2, z) - ch2SurfaceHeight(x + 2, z)
+    const dz = ch2SurfaceHeight(x, z - 2) - ch2SurfaceHeight(x, z + 2)
+    if (hypot(dx, dz) > 3) continue
+    dummy.quaternion.setFromUnitVectors(up, slope.set(dx, 4, dz).normalize())
+    dummy.rotateY(random() * tau)
+    const scale = .95 + random() * 1.4
+    dummy.position.set(x, h - .26 * scale, z)
+    dummy.scale.setScalar(scale)
     dummy.updateMatrix()
     desertScrubMesh.setMatrixAt(desertScrubMesh.count++, dummy.matrix)
   }
   desertScrubMesh.receiveShadow = true
   scene.add(desertScrubMesh)
-
-  // 6e. Sakura Caldera Azalea Undergrowth & Fern Cushions (1,200 lush ground bushes between sakura trunks!)
-  const sakuraBushMesh = new T.InstancedMesh(buildSakuraBushGeo(), foliage, 1200)
-  sakuraBushMesh.count = 0
-  for (let i = 0; i < 3200 && sakuraBushMesh.count < 1200; i++) {
-    const x = (random() - 0.5) * 2100
-    const z = 780 + random() * 1600
-    const h = ch2SurfaceHeight(x, z)
-    if (h < 2.2 || h > 136 || !isClearLandmark(x, z)) continue
-    dummy.position.set(x, h - 0.35, z)
-    dummy.rotation.set(0, random() * tau, 0)
-    dummy.scale.setScalar(0.95 + random() * 1.35)
-    dummy.updateMatrix()
-    sakuraBushMesh.setMatrixAt(sakuraBushMesh.count++, dummy.matrix)
-  }
-  sakuraBushMesh.receiveShadow = true
-  scene.add(sakuraBushMesh)
 
   // 6f. Sculpted Volcanic Basalt & Mossy Highland Boulder Outcrops (950 clusters across West Plateau & ridges!)
   const boulderMesh = new T.InstancedMesh(buildMossyBoulderGeo(), hoodooMat, 950)
@@ -1158,62 +979,20 @@ export function createChapter2World(scene: T.Scene) {
   const water = createWater(heights, uniforms, [], true, ch2Extent)
   scene.add(water.surface)
 
-  const arch = architecture(uniforms)
   const wavers: Waver[] = []
-  const landmarks = buildChapter2Landmarks(scene, arch, foliage, ch2SurfaceHeight, wavers)
+  const landmarks = buildChapter2Landmarks(scene, arch, foliage, ch2SurfaceHeight, wavers, uniforms)
   const thermals = createThermals(scene, ch2ThermalSites)
 
-  // Chapter 2 Exclusive Phenomena: Drifting Sakura Petals over Grand South Caldera
-  const petalCount = 420
-  const petalPos = new Float32Array(petalCount * 3)
-  const petalSeed = new Float32Array(petalCount)
-  for (let i = 0; i < petalCount; i++) {
-    const a = (i * 2.39996) % tau
-    const r = 80 + (i % 24) * 20
-    petalPos[i * 3] = cos(a) * r
-    petalPos[i * 3 + 1] = 24 + (i % 14) * 9
-    petalPos[i * 3 + 2] = 1780 + sin(a) * r
-    petalSeed[i] = i * 0.37
+  // Windborne grains travel across the dry saddle, clear of the lake.
+  const dustPos = new Float32Array(320 * 3)
+  for (let i = 0; i < dustPos.length; i += 3) {
+    const x = (random() - 0.5) * 390, z = 1240 + random() * 200
+    dustPos.set([x, ch2SurfaceHeight(x, z) + 3 + random() * 25, z], i)
   }
-  const petalGeo = new T.BufferGeometry()
-  petalGeo.setAttribute('position', new T.BufferAttribute(petalPos, 3))
-  petalGeo.setAttribute('aSeed', new T.BufferAttribute(petalSeed, 1))
-  const phenomUniforms = { clock: { value: 0 }, daylight: { value: 1 } }
-  const petals = new T.Points(
-    petalGeo,
-    new T.ShaderMaterial({
-      transparent: true,
-      depthWrite: false,
-      uniforms: phenomUniforms,
-      vertexShader: `
-        attribute float aSeed;
-        uniform float clock;
-        varying float vAlpha;
-        void main() {
-          vec3 p = position;
-          float fall = fract(aSeed * 0.13 - clock * 0.045);
-          p.y = 16.0 + fall * 136.0;
-          p.x += sin(clock * 0.9 + aSeed) * 18.0;
-          p.z += cos(clock * 0.75 + aSeed * 1.3) * 15.0;
-          vec4 mv = modelViewMatrix * vec4(p, 1.0);
-          float distFade = 1.0 - smoothstep(240.0, 580.0, -mv.z);
-          vAlpha = sin(fall * 3.14159) * distFade * 0.9;
-          gl_Position = projectionMatrix * mv;
-          gl_PointSize = clamp(860.0 / max(1.0, -mv.z), 2.0, 9.5);
-        }
-      `,
-      fragmentShader: `
-        varying float vAlpha;
-        void main() {
-          float d = length(gl_PointCoord - 0.5);
-          if (d > 0.5) discard;
-          gl_FragColor = vec4(1.0, 0.78, 0.86, vAlpha * (1.0 - smoothstep(0.2, 0.5, d)));
-        }
-      `,
-    }),
-  )
-  petals.frustumCulled = false
-  scene.add(petals)
+  const dustGeo = new T.BufferGeometry()
+  dustGeo.setAttribute('position', new T.BufferAttribute(dustPos, 3))
+  const dust = driftingPoints(dustGeo,uniforms)
+  scene.add(dust)
 
   const phenomena: PhenomenaLevels = { rainbow: 0, meteors: 0, lanterns: 0, aurora: 0 }
   const flocks = {
@@ -1237,6 +1016,10 @@ export function createChapter2World(scene: T.Scene) {
     return best
   }
 
+  const updateGrass=meadow(scene,uniforms,ch2SurfaceHeight,(x,z)=>abs(z)<920 && isClearLandmark(x,z),true)
+  shrubBelt(scene,foliage,'salt',heights,ch2SurfaceHeight,(x,z)=>isClearLandmark(x,z))
+  finishGrounding(scene,uniforms,1)
+  const updateGroves = prepareGroves(scene,foliage)
   return {
     items: landmarks.items,
     flocks,
@@ -1249,8 +1032,10 @@ export function createChapter2World(scene: T.Scene) {
     dynamicMailTargets: landmarks.dynamicMailTargets,
     animate(t: number, camera: T.Camera, planePos?: T.Vector3) {
       const { dark, cloud, step } = weather.update(t, camera)
-      phenomUniforms.clock.value = t
-      phenomUniforms.daylight.value = 1 - dark
+      updateGrass(camera.position)
+      updateGroves(camera.position)
+      dust.position.set(28 * sin(t * 0.23), 2 * sin(t * 0.6), 6 * cos(t * 0.28))
+      dust.visible = dark < 0.99 && uniforms.rain.value < 0.99
       thermals.animate(t, 1 - dark, !!planePos)
       landmarks.animate(t)
       animateWavers(wavers, t, planePos)
@@ -1263,9 +1048,9 @@ export function createChapter2World(scene: T.Scene) {
       clouds.scale.y = cloudsLow.scale.y = 1 - 0.19 * cloud
       wisps.scale.y = 1 - 0.32 * cloud
 
-      const nearSakura = camera.position.z > 820 ? 1 : 0
+      const nearMoonLake = camera.position.z > 820 ? 1 : 0
       const isNight = dark > 0.55 ? 1 : 0
-      phenomena.lanterns = nearSakura * 0.45 + isNight * 0.4
+      phenomena.lanterns = nearMoonLake * 0.45 + isNight * 0.4
       phenomena.rainbow = (1 - dark) * (1 - cloud) * (camera.position.z < -820 ? 0.35 : 0)
       phenomena.aurora = 0
       phenomena.meteors = isNight * (1 - cloud) * 0.25

@@ -1,7 +1,10 @@
+import { frontage,stairs,treePit,facingZ } from './frontage'
+import { lantern,mark } from './grounding'
 import * as T from 'three'
 import { box, group, tube, rod, oval, ring, extrude, bake, type Parent } from './shapes'
 import { finish } from './surfaces'
 import { addPalmTree } from './trees'
+import { portLevels, portPlain } from './chapter2_terrain'
 import { timetable, yardY } from './chapter2_line'
 
 const white = 0xf7e6c4,
@@ -187,6 +190,7 @@ function warehouse(parent: Parent, x: number, y: number, z: number, w: number, h
   const plinthH = 0.7 - plinthBottom
   finish(box(g, stone, 0, plinthBottom + plinthH * 0.5, 0, w + 1.1, plinthH, depth + 1.1), 'stone')
   finish(box(g, stoneLight, 0, 0.75, 0, w + 1.35, 0.32, depth + 1.35), 'stone')
+  frontage(facingZ(g),depth/2,.3,w/2)
   // Middle Eastern caravanserai vaulted freight warehouse with crenellated parapet & 3 domes!
   finish(box(g, wall, 0, h * 0.5 + 0.4, 0, w, h, depth), 'plaster')
   addParapet(g, h + 0.4, w, depth, sandWarm, true)
@@ -218,9 +222,12 @@ function townHouse(
   wall: number,
   domeCol: number,
   height?: HeightFn,
+  yaw=0,
+  compact=false,
 ) {
   const seed = hash2d(x, z)
-  const archetype = seed % 5
+  // The L-wing needs a wider side yard than the narrow bazaar lots provide.
+  const archetype = compact && seed%5===2 ? (seed%2?0:3) : seed%5
   const depthRatio = 0.7 + ((seed >>> 3) % 5) * 0.045
   const depth = w * depthRatio
   const frameCol = [cobalt, teal, wood, cobalt][(seed >>> 6) % 4]
@@ -235,7 +242,7 @@ function townHouse(
   const hasAnnex = archetype === 2
   const annexSide = (seed >>> 18) % 2 === 0 ? 1 : -1
   const groundSpanZ = hasAnnex ? depth + 10.4 : depth + 1.4
-  const { floorY, minH } = footprintRange(x, y, z, w + 1.4, groundSpanZ, height)
+  const { floorY, minH } = footprintRange(x,y,z,yaw?groundSpanZ:w+1.4,yaw?w+1.4:groundSpanZ,height)
 
   const g = group(parent, x, floorY, z)
 
@@ -273,7 +280,12 @@ function townHouse(
   }
 
   // Pointed-arch harbor-facing carved doorway portal + glowing brass wall lantern
-  const doorY = plinthTop + 1.95
+  g.rotation.y=yaw
+  const doorY = plinthTop + 2.13
+  frontage(g,w/2+.56,.36,depth/2+.55)
+  stairs(g,height ?? (()=>y),w/2+.65,.98,3.85,2.27,false,.24)
+  stairs(facingZ(g),height ?? (()=>y),depth/2+.65,.98,2.82,1.83)
+  lantern(g,w/2+.28,doorY+1.25,1.95,.32)
   box(g, frameCol, w * 0.5 + 0.08, doorY + 0.35, 0, 0.26, 4.2, 3.4)
   oval(g, iron, w * 0.5 + 0.12, doorY + 1.9, 0, 0.26, 1.05, 1.35, 10)
   box(g, wood, w * 0.5 + 0.14, doorY, 0, 0.24, 3.6, 2.5)
@@ -434,16 +446,59 @@ function breakwater(p: Parent, points: number[][], color: number, tall: boolean)
     tube(beacon, iron, 3 * Math.cos(i * Math.PI / 4), 29, 3 * Math.sin(i * Math.PI / 4), 0.15, 0.15, 6, 5)
 }
 
-function ship(root: Parent, x: number, z: number, color: number, size: number) {
+function ship(root: Parent, arch:T.MeshStandardMaterial, x: number, z: number, color: number, size: number) {
   const boat = group(root, x, 0, z)
   const hull = new T.Shape()
-  hull.moveTo(-39, -7).lineTo(-31, -9).lineTo(25, -9).lineTo(37, -5)
-    .lineTo(45, 0).lineTo(37, 5).lineTo(25, 9).lineTo(-31, 9).lineTo(-39, 7).closePath()
-  for (const [y, h, tint, scale] of [[-1, 3.6, tile, 0.97], [2.65, 4.1, color, 1], [4.9, 0.55, white, 1.01], [5.2, 0.32, wood, 0.95]]) {
-    const layer = extrude(boat, tint, hull, h, 0, 0, y, 0)
-    layer.rotation.x = -Math.PI / 2
-    layer.scale.set(scale, scale, 1)
+  boat.name=size<.5?'salt-cutter':'salt-freighter'
+  hull.moveTo(-39,0).quadraticCurveTo(-39,-9,-30,-9).lineTo(21,-9)
+    .quadraticCurveTo(34,-9,45,0).quadraticCurveTo(34,9,21,9)
+    .lineTo(-30,9).quadraticCurveTo(-39,9,-39,0).closePath()
+  // Contiguous waterline, flared topsides, gunwale and inset teak deck.
+  for (const [bottom,top,tint,scale,tag] of [
+    [-2.8,.61,tileDark,.97,14],[.61,1.02,iron,.99,14],[1.02,4.59,color,1,14],
+    [4.59,4.98,white,1.006,14],[4.98,5.41,wood,.975,4],
+  ]) {
+    const layer=extrude(boat,tint,hull,top-bottom,0,0,(bottom+top)/2,0)
+    const pos=layer.geometry.attributes.position
+    const tex=new Float32Array(pos.count*3)
+    for(let i=0;i<pos.count;i++){
+      const u=pos.getX(i),v=pos.getY(i),h=pos.getZ(i)+(top+bottom)/2
+      pos.setY(i,v*(1-.055*Math.max(0,1-h)))
+      tex.set([u,tag===4?v:h,tag],3*i)
+    }
+    layer.geometry.computeVertexNormals()
+    layer.geometry.setAttribute('finish',new T.BufferAttribute(tex,3))
+    layer.rotation.x=-Math.PI/2
+    layer.scale.set(scale,scale,1)
   }
+  const cutter=size<.5
+  for(const s of [-1,1]){
+    // Follow the narrowing foredeck. Leave a boarding gap aft.
+    const line=[[ -32,8],[-25,8.35],[-18,8.35],[-11,8.35],[-4,8.35],[3,8.35],
+      [10,8.35],[17,8.35],[23,8.25],[29,7.35],[35,5.42],[40,2.52],[43,0]]
+    for(const [i,[u,v]] of line.entries()){
+      tube(boat,iron,u,6.16,s*v,.115,.14,1.62,5)
+      if(!i || i===3)continue
+      const [last,w]=line[i-1]
+      for(const h of [6.18,6.94]) rod(boat,white,.095,[last,h,s*w],[u,h,s*v])
+    }
+    for(const u of [-27,-14,1,16]){
+      ring(boat,iron,u,3.45,s*9.14,1.05,.32,5,12)
+      rod(boat,wood,.095,[u,4.4,s*9.2],[u,5.45,s*8.4])
+    }
+    for(let i=0;i<5;i++){
+      const u=-26+i*3.35
+      ring(boat,gold,u,3.35,s*9.03,.43,.095,4,10)
+      tube(boat,0x16262b,u,3.35,s*9.04,.38,.38,.09,10).rotation.x=Math.PI/2
+    }
+    const cx=cutter?-8:-24
+    ring(boat,0xe5572d,cx,8.04,s*(cutter?7.15:7.65),.88,.24,6,16)
+    for(const dx of [-.86,.86]) box(boat,white,cx+dx,8.04,s*(cutter?7.15:7.65),.47,.26,.51)
+    finish(tube(boat,s>0?0x31b691:0xff5141,cx+8,cutter?19.4:12.66,s*6.6,.31,.38,.92,8),'lit')
+  }
+  // Foredeck anchor windlass and mooring bits.
+  tube(boat,iron,36,6.08,0,.8,.8,4,12).rotation.x=Math.PI/2
+  for(const v of [-2,2]) tube(boat,gold,36,6.08,v,.98,.98,.26,12).rotation.x=Math.PI/2
   if (size < 0.5) {
     // Small fishing cutters with a high wheelhouse and twin net booms.
     box(boat, white, -8, 11, 0, 21, 12, 14)
@@ -454,7 +509,15 @@ function ship(root: Parent, x: number, z: number, color: number, size: number) {
       rod(boat, wood, 0.6, [9, 10, 0], [20, 22, s * 11])
       rod(boat, iron, 0.3, [9, 33, 0], [20, 22, s * 11])
     }
-    const bakedBoat = bake(boat)
+    for(const side of [-1,1]){
+      for(let i=-2;i<=2;i++) box(boat,cream,-8+i*4,14,side*7.21,.42,4.2,.32)
+      for(const v of [-4,0,4]) box(boat,cream,-8+side*10.69,14,v,.42,4.2,.42)
+      rod(boat,iron,.19,[20,22,side*11],[24,7,side*5])
+      for(let j=0;j<3;j++) finish(box(boat,j%2?teal:gold,-30+j*4,6.67,side*3,3.8,2.6,5),'wood')
+    }
+    tube(boat,white,-11,21,0,.19,.27,5,7)
+    box(boat,iron,-11,23,0,.55,.45,6.2)
+    const bakedBoat = bake(boat,arch)
     bakedBoat.castShadow = bakedBoat.receiveShadow = true
     boat.scale.setScalar(size)
     return boat
@@ -467,18 +530,31 @@ function ship(root: Parent, x: number, z: number, color: number, size: number) {
   for (const s of [-1, 1]) {
     for (let k = -3; k <= 3; k++) {
       box(boat, white, -24 + k * 2.4, 10.1, s * 7.6, 0.32, 2.2, 0.4)
-      tube(boat, iron, k * 8, 6.1, s * 8, 0.16, 0.18, 1.7, 5)
     }
-    box(boat, white, 0, 6.9, s * 8, 49, 0.22, 0.22)
+    for(const v of [-5,-2.5,0,2.5,5]) box(boat,cream,-24+s*8.65,10.1,v,.34,2.23,.29)
+    for(let i=0;i<5;i++) box(boat,iron,-29,13.2+i*.91,s*2.53,1.1,.11,.25)
+    rod(boat,iron,.084,[32,17,0],[25,5.5,s*7.7])
+    for(const u of [-22,-19]) tube(boat,iron,u,13.2,4*s,.49,.61,2.1,10)
   }
+  ring(boat,cream,-29,16,0,2.34,.19).rotation.x=Math.PI/2
+  tube(boat,0x181b1b,-29,19,0,1.93,1.93,.1,16)
+  tube(boat,white,-20,16,0,.12,.21,8,8)
+  box(boat,iron,-20,19,0,.52,.3,4.7)
+  finish(tube(boat,0xffdb85,-20,20.2,0,.24,.3,.58,7),'lit')
+  rod(boat,iron,.07,[-20,19.8,0],[32,20.8,0])
   for (const a of [-4, 17]) {
     box(boat, iron, a, 5.75, 0, 18, 1.1, 13)
-    for (let k = -2; k <= 2; k++) box(boat, teal, a + k * 3.35, 6.5, 0, 3.1, 0.65, 12.4)
+    for (let k = -2; k <= 2; k++) {
+      const u=a+k*3.35
+      finish(box(boat,size<.9?0x527c85:teal,u,6.5,0,3.26,.65,12.4),'steel')
+      box(boat,0x344849,u+1.4,6.88,0,.22,.16,12.61)
+      for(const v of [-5.87,5.87]) box(boat,gold,u+1.4,6.96,v,.52,.18,.37)
+    }
   }
   tube(boat, gold, 32, 13, 0, 0.26, 0.52, 16, 7)
   rod(boat, iron, 0.12, [32, 20, 0], [6, 7.5, 0])
   box(boat, tile, 29, 20, 0, 6, 2.8, 0.25)
-  const bakedShip = bake(boat)
+  const bakedShip = bake(boat,arch)
   bakedShip.castShadow = bakedShip.receiveShadow = true
   boat.scale.setScalar(size)
   return boat
@@ -513,13 +589,14 @@ function crane(root: Parent, x: number) {
   }
 }
 
-export const portTower = { x: 915, y: 14.9, z: 6 }
+export const portTower = { x: 915, y: portLevels.civic, z: 6 }
 
 const asphalt = 0x525a62
 const roadLine = 0xf4ead0
 const lawn = 0x6c9a52
 
 function addStreetLamp(p: Parent, x: number, y: number, z: number) {
+  lantern(p,x,y+5.72,z,y)
   tube(p, iron, x, y + 2.7, z, 0.12, 0.2, 5.4, 6)
   box(p, iron, x, y + 5.35, z, 0.85, 0.14, 0.14)
   finish(box(p, 0xffd878, x, y + 5.72, z, 0.56, 0.68, 0.56), 'lit')
@@ -541,6 +618,15 @@ function addRoadStrip(
   finish(box(p, stone, x, y - 0.85, z, w + 1.5, 1.9, d + 1.5), 'stone')
   box(p, stoneLight, x, y + 0.08, z, w + 1.7, 0.22, d + 1.7)
   box(p, asphalt, x, y + 0.16, z, w, 0.16, d)
+  // Keep the connecting streets and roundabout mouths clear.
+  if(alongZ && len>200) for(let dz=-len/2+10;dz<len/2-8;dz+=4){
+    if([-12,61,134,196].some(cross=>Math.abs(z+dz-cross)<6)) continue
+    const edge=x-width/2
+    finish(box(p,stoneLight,edge-1.7,y-.16,z+dz,2.57,.96,3.99),'stone')
+    box(p,stone,edge-.49,y+.23,z+dz,.29,.29,3.99)
+    box(p,iron,edge-.18,y+.21,z+dz,.3,.022,3.99)
+    mark(p,edge-.18,y+.22,z+dz,.68,3,.33,0,.93)
+  }
   // Dashed cream road centerlines
   const dashStep = 10
   const count = Math.max(1, Math.floor((len - 6) / dashStep))
@@ -890,6 +976,34 @@ function createRoadTrack(waypoints: [number, number][], y: number): RoadTrack {
   }
 }
 
+export function portParcels(){
+  const parcels:{x:number;z:number;w:number;h:number;yaw:number;design:number}[]=[]
+  const blocks=[[-56,-17],[-7,56],[66,129],[139,191],[201,228]]
+  function row(axis:number,reverse:boolean,spans:number[][],base:number){
+    for(const [lo,hi] of spans){
+      const count=Math.floor((hi-lo)/13.25)
+      const span=(hi-lo)/count
+      for(let i=0;i<count;i++){
+        const design=hash2d(axis,lo+i*27)
+        const x=axis+1.04*Math.sin(lo+i*2.53)
+        const z=lo+(i+.5)*span+.38*Math.sin(design)
+        const w=Math.min(10.4+(design%21)*.13,(span-3.15)/.88)
+        const h=base+((design>>>8)%9)*.92
+        const yaw=(reverse?Math.PI:0)+.068*Math.cos(design*.77)
+        parcels.push({x,z,w,h,yaw,design})
+      }
+    }
+  }
+  row(950,false,[...blocks.slice(0,3),[139,165]],9)
+  row(912,false,[blocks[0],blocks[2],blocks[4]],10)
+  row(895,true,[blocks[0],blocks[2],blocks[4]],8)
+  row(866,false,[blocks[0],blocks[1],[66,84],blocks[3],blocks[4]],8)
+  row(847,true,[blocks[0],blocks[1],[66,84],blocks[3],blocks[4]],9)
+  row(812,false,[[-9,45],[76,129],blocks[3],blocks[4]],9)
+  row(791,false,blocks.slice(1),7)
+  return parcels
+}
+
 export function buildPort(root: T.Group, arch: T.MeshStandardMaterial, height?: HeightFn) {
   const p = group(root)
   // North bulk quay, extended West fish-market quay, and new South Bayview Esplanade quay wall
@@ -920,7 +1034,7 @@ export function buildPort(root: T.Group, arch: T.MeshStandardMaterial, height?: 
   for (const x of [1080, 1094, 1108]) silo(p, x, -150)
 
   // ============================================================================
-  // PAVED ROAD NETWORK, ROUNDABOUTS & CIVIC PIAZZAS (3 connected street tiers!)
+  // PAVED ROAD NETWORK, ROUNDABOUTS & CIVIC PIAZZAS (coastal plain)
   // ============================================================================
   // 1. Coastal Harbor Waterfront Boulevard (x = 968.8, z = -54..171) + South Bayview Promenade (z = 171, x = 968.8..1122)
   addRoadStrip(p, 968.8, yardY, 58.5, 226, 9.0, true, true)
@@ -933,87 +1047,74 @@ export function buildPort(root: T.Group, arch: T.MeshStandardMaterial, height?: 
   addCrosswalk(p, 1036, yardY, 171, 8.8, false)
   addCrosswalk(p, 1084, yardY, 171, 8.8, false)
 
-  // 2. Mid-Town Clocktower Civic Avenue (x = 931.5, y = yardY + 10, z = -50..216)
-  addRoadStrip(p, 931.5, yardY + 10, 83, 266, 7.8, true, true)
-  addRoundabout(p, 931.5, yardY + 10, -50, 6.4, 1.8, false)
-  addRoundabout(p, 931.5, yardY + 10, 216, 7.2, 2.8, true)
-  addCrosswalk(p, 931.5, yardY + 10, 20, 7.6, true)
-  addCrosswalk(p, 931.5, yardY + 10, 96, 7.6, true)
-  addCrosswalk(p, 931.5, yardY + 10, 162, 7.6, true)
+  // 2. Mid-Town Clocktower Civic Avenue (x = 931.5, y = portLevels.civic, z = -50..216)
+  addRoadStrip(p, 931.5, portLevels.civic, 83, 266, 7.8, true, true)
+  addRoundabout(p, 931.5, portLevels.civic, -50, 6.4, 1.8, false)
+  addRoundabout(p, 931.5, portLevels.civic, 216, 7.2, 2.8, true)
+  addCrosswalk(p, 931.5, portLevels.civic, 20, 7.6, true)
+  addCrosswalk(p, 931.5, portLevels.civic, 96, 7.6, true)
+  addCrosswalk(p, 931.5, portLevels.civic, 162, 7.6, true)
 
-  // 3. South Bayview Garden Avenue (z = 211, y = yardY + 5, x = 974..1122)
-  addRoadStrip(p, 1048, yardY + 5, 211, 148, 7.4, false, true)
-  addRoundabout(p, 974, yardY + 5, 211, 6.0, 1.8, false)
-  addRoundabout(p, 1122, yardY + 5, 211, 6.4, 2.2, false)
-  addCrosswalk(p, 1044, yardY + 5, 211, 7.2, false)
+  // 3. South Bayview Garden Avenue (z = 211, y = portLevels.garden, x = 974..1122)
+  addRoadStrip(p, 1048, portLevels.garden, 211, 148, 7.4, false, true)
+  addRoundabout(p, 974, portLevels.garden, 211, 6.0, 1.8, false)
+  addRoundabout(p, 1122, portLevels.garden, 211, 6.4, 2.2, false)
+  addCrosswalk(p, 1044, portLevels.garden, 211, 7.2, false)
 
-  // 4. Stepped Hillside Retaining Walls, Overlook Lanes & 4 Cross-Town Grand Stone Stairways
-  for (const [rx, ry, z0, z1, skirt] of [
-    [937.2, yardY + 10, -60, 224, 10.6],
-    [886.0, yardY + 22, -48, 224, 12.6],
-    [834.0, yardY + 33, -14, 222, 11.6],
-  ]) {
-    const len = z1 - z0
-    const mid = (z0 + z1) * 0.5
-    finish(box(p, stone, rx, ry - skirt * 0.5, mid, 3.8, skirt, len), 'stone')
-    box(p, stoneLight, rx, ry + 0.14, mid, 4.2, 0.28, len + 0.4)
-    // Low Mediterranean stone parapet railing overlooking the terrace below
-    for (let pz = z0 + 4; pz < z1 - 4; pz += 14) {
-      box(p, stoneLight, rx + 1.75, ry + 0.85, pz, 0.48, 1.1, 11.2)
-    }
-  }
-  // Upper scenic neighborhood avenue (Tier 2 drivable street + Tier 3 hillside lane)
-  addRoadStrip(p, 881.5, yardY + 22, 88, 260, 6.2, true, true)
-  addRoundabout(p, 881.5, yardY + 22, -42, 5.2, 1.2, false)
-  addRoundabout(p, 881.5, yardY + 22, 218, 5.4, 1.4, false)
-  addRoadStrip(p, 830.5, yardY + 33, 104, 224, 4.6, true, true)
-  // Four wide stone stairways stitching all 4 terraces together along community cross-streets!
-  for (const stairZ of [-12, 61, 134, 196]) {
-    for (const [xStart, yHigh, drop, span] of [
-      [938, yardY + 10, 10, 22],
-      [888, yardY + 22, 12, 24],
-      [836, yardY + 33, 11, 24],
-    ]) {
-      if (stairZ === -12 && xStart < 850) continue
-      for (let k = 0; k <= span; k++) {
-        const top = yHigh - (k * drop) / span
-        box(p, white, xStart + k, top - 1.5, stairZ, 1.15, 3.6, 5.8)
+  // School and west lanes
+  addRoadStrip(p, 881.5, portLevels.school, 88, 260, 6.2, true, true)
+  addRoundabout(p, 881.5, portLevels.school, -42, 5.2, 1.2, false)
+  addRoundabout(p, 881.5, portLevels.school, 218, 5.4, 1.4, false)
+  addRoadStrip(p, 830.5, portLevels.west, 104, 224, 4.6, true, true)
+  // Stone lanes between the avenues, following the triangulated ground.
+  for(const z of [-12,61,134,196]){
+    for(const [start,end] of [[833,878],[885,927],[936,z===196?971:964]]){
+      if(z===-12 && start===833)continue
+      for(let x=start;x<end;){
+        const next=Math.min(end,x+5)
+        const a=height?.(x,z)??portPlain(x), b=height?.(next,z)??portPlain(next)
+        const slab=finish(box(p,stoneLight,(x+next)/2,(a+b)/2-.11,z,Math.hypot(next-x,b-a)+.015,.57,4.2),'stone')
+        slab.rotation.z=Math.atan2(b-a,next-x)
+        x=next
       }
     }
   }
+  const link=group(p,968.8,yardY,176)
+  addRoadStrip(link,0,0,5,10,6.4,true,false)
+  const ramp=group(p,968.8,(yardY+portLevels.garden)/2,196)
+  ramp.rotation.x=-Math.atan2(portLevels.garden-yardY,20)
+  addRoadStrip(ramp,0,0,0,20,6.4,true,false)
 
   // ============================================================================
-  // 5 DISTINCT MIDDLE EASTERN PORT NEIGHBORHOODS (~74 VARIED SANDSTONE & DOMED BUILDINGS!)
+  // 5 DISTINCT MIDDLE EASTERN PORT NEIGHBORHOODS (VARIED SANDSTONE & DOMED BUILDINGS!)
   // ============================================================================
   const wallPalette = [white, 0xedd09c, cream, 0xe4b882, 0xdca276, 0xf2d9b0, 0xe8cfb0]
   const roofPalette = [teal, cobalt, white, teal, gold]
 
-  // --- DISTRICT A: Clocktower Civic Piazza (x = 900..927, z = -10..+46, y = yardY + 10) ---
-  finish(box(p, stone, 913.5, yardY + 9.2, 18, 28, 2.0, 58), 'stone')
-  box(p, stoneLight, 913.5, yardY + 10.16, 18, 27.6, 0.22, 57.6)
+  // --- DISTRICT A: Clocktower Civic Piazza (x = 900..927, z = -10..+46, y = portLevels.civic) ---
+  finish(box(p, stone, 913.5, portLevels.civic - .8, 18, 28, 2.0, 58), 'stone')
+  box(p, stoneLight, 913.5, portLevels.civic + .16, 18, 27.6, 0.22, 57.6)
   // Central octagonal marble piazza fountain + benches + café parasols!
-  finish(tube(p, stoneLight, 918.5, yardY + 10.9, 25, 3.4, 3.9, 1.2, 8), 'stone')
-  tube(p, 0x35b8c8, 918.5, yardY + 11.45, 25, 2.85, 2.85, 0.2, 8)
-  tube(p, stoneLight, 918.5, yardY + 12.4, 25, 0.68, 1.05, 1.9, 8)
-  oval(p, 0xd4fcff, 918.5, yardY + 13.6, 25, 1.15, 0.65, 1.15, 7)
+  finish(tube(p, stoneLight, 918.5, portLevels.civic + .9, 25, 3.4, 3.9, 1.2, 8), 'stone')
+  tube(p, 0x35b8c8, 918.5, portLevels.civic + 1.45, 25, 2.85, 2.85, 0.2, 8)
+  tube(p, stoneLight, 918.5, portLevels.civic + 2.4, 25, 0.68, 1.05, 1.9, 8)
+  oval(p, 0xd4fcff, 918.5, portLevels.civic + 3.6, 25, 1.15, 0.65, 1.15, 7)
   for (const [cx, cz, col] of [
     [923.5, 15, tile],
     [923.5, 23, teal],
     [923.5, 31, gold],
     [913.5, 39, tile],
   ]) {
-    addPlazaCafe(p, cx, yardY + 10.22, cz, col)
+    addPlazaCafe(p, cx, portLevels.civic + .22, cz, col)
   }
   // Municipal Town Hall & Harbor Post Office anchoring the south side of the Civic Piazza
-  addTownHall(p, 905, yardY + 10, 32, height)
+  addTownHall(p, 905, portLevels.civic, 32, height)
 
-  // --- DISTRICT B: Harborfront Shop-Houses & Market Promenade (Tier 0, x = 951, z = -44..+156) ---
-  for (let i = 0; i < 10; i++) {
-    const z = -46 + i * 22
-    if (Math.abs(z + 12) < 9 || Math.abs(z - 61) < 9 || Math.abs(z - 134) < 9) continue
-    const wall = wallPalette[(i * 3 + 1) % wallPalette.length]
-    const roof = roofPalette[i % roofPalette.length]
-    townHouse(p, 951.5, yardY, z, 12.6 + (i % 3) * 1.1, 9.2 + ((i * 5) % 8), wall, roof, height)
+  // Divide the usable lengths between crossings, leaving the larger civic plots open.
+  for(const parcel of portParcels()){
+    const {x,z,w,h,yaw,design}=parcel
+    townHouse(p,x,portPlain(x),z,w,h,wallPalette[design%wallPalette.length],
+      roofPalette[(design>>>5)%roofPalette.length],height,yaw,true)
   }
   // Colorful harborside fish-market & craft stalls right along the quay promenade (x = 978.5)
   for (const z of [-44, -22, 16, 36, 74, 96, 118, 142]) {
@@ -1025,85 +1126,37 @@ export function buildPort(root: T.Group, arch: T.MeshStandardMaterial, height?: 
       box(stall, i % 2 ? white : z > 20 ? teal : tile, 0, 4.5, i * 1.15, 5.4, 0.42, 1.15).rotation.z = -0.18
   }
 
-  // --- DISTRICT C: Mid-Town & Hillside Residential Neighborhood Blocks (Tiers 1 & 2, z = -54..+224) ---
-  // Tier 1 houses west of Clocktower Civic Avenue (skip Civic Piazza -10..+46 and cross-streets)
-  for (let i = 0; i < 13; i++) {
-    const z = -52 + i * 22.5
-    if (z > -16 && z < 48) continue // Civic Piazza + Town Hall + Clocktower
-    if (Math.abs(z - 61) < 9 || Math.abs(z - 134) < 9 || Math.abs(z - 196) < 9) continue
-    if (z > 145 && z < 178) continue // Neighborhood Pocket Park at z = 162!
-    const wall = wallPalette[(i * 5 + 2) % wallPalette.length]
-    const roof = roofPalette[(i * 2 + 1) % roofPalette.length]
-    townHouse(p, 909.5, yardY + 10, z, 13.0 + (i % 4) * 1.0, 9.4 + ((i * 7) % 9), wall, roof, height)
+  addPocketPark(p,909.5,portLevels.civic,162,22,24,'pergola')
+  addCommunitySchool(p,864,portLevels.school,104,height)
+  addPocketPark(p,811.5,portLevels.west,61,18,18,'fountain')
+  // Small west-side service lane joining the homes to Cypress Street.
+  for(const [a,b] of [[-8,61],[61,134],[134,196],[196,218]]){
+    finish(box(p,stoneLight,801,portLevels.west-.21,(a+b)/2,4.6,.72,b-a),'stone')
+    if(b!==218 && b!==61)finish(box(p,stoneLight,814,portLevels.west-.23,b,27,.72,3.7),'stone')
   }
-  // Neighborhood Pocket Park (South Mid-Town Community Square at x = 909, z = 162)
-  addPocketPark(p, 909.5, yardY + 10, 162, 22, 24, 'pergola')
-
-  // Tier 2 residential blocks + Community Schoolhouse (x = 864, y = yardY + 22)
-  addCommunitySchool(p, 864, yardY + 22, 104, height)
-  for (let i = 0; i < 13; i++) {
-    const z = -44 + i * 22
-    if (Math.abs(z + 12) < 9 || Math.abs(z - 61) < 9 || Math.abs(z - 134) < 9 || Math.abs(z - 196) < 9) continue
-    if (z > 88 && z < 120) continue // Community Schoolhouse & courtyard
-    const wall = wallPalette[(i * 4 + 3) % wallPalette.length]
-    const roof = roofPalette[(i * 3) % roofPalette.length]
-    townHouse(p, 864.5, yardY + 22, z, 13.4 + (i % 3) * 1.15, 9.8 + ((i * 5) % 9), wall, roof, height)
-  }
-  // Secondary back courtyard houses on Tier 2 west lane (x = 845) forming cozy walled neighborhood clusters!
-  for (const z of [-30, 8, 34, 78, 152, 178, 214]) {
-    const idx = Math.abs(Math.round(z / 13))
-    townHouse(
-      p,
-      845.5,
-      yardY + 22,
-      z,
-      12.8 + (idx % 3) * 1.0,
-      9.2 + ((idx * 3) % 7),
-      wallPalette[idx % wallPalette.length],
-      roofPalette[(idx + 1) % roofPalette.length],
-      height,
-    )
-  }
-
-  // --- DISTRICT D: Upper Cypress Villa Heights (Tier 3, x = 812, y = yardY + 33, z = -6..+220) ---
-  for (let i = 0; i < 10; i++) {
-    const z = -4 + i * 24.5
-    if (Math.abs(z - 61) < 10 || Math.abs(z - 134) < 10) continue
-    const wall = wallPalette[(i * 3 + 4) % wallPalette.length]
-    const roof = roofPalette[(i + 2) % roofPalette.length]
-    townHouse(p, 811.5, yardY + 33, z, 14.8 + (i % 3) * 1.25, 11.4 + (i % 4) * 2.4, wall, roof, height)
-  }
-  // Upper hillside overlook pocket garden & fountain at (812, 61)
-  addPocketPark(p, 811.5, yardY + 33, 61, 18, 18, 'fountain')
-
   // --- DISTRICT E: South Bayview Harbor Peninsula Community (x = 978..1122, z = 166..240) ---
   // North Bayfront Row (facing north across Coastal Promenade z = 171 toward the harbor!)
   for (let i = 0; i < 6; i++) {
     const x = 988 + i * 23
     const wall = wallPalette[(i * 2 + 1) % wallPalette.length]
     const roof = roofPalette[(i + 1) % roofPalette.length]
-    const hMesh = townHouse(p, x, yardY, 189, 13.6 + (i % 3) * 1.1, 9.6 + ((i * 5) % 7), wall, roof, height)
-    hMesh.rotation.y = Math.PI / 2 // face harbor north!
+    townHouse(p, x, yardY, 189, 13.6 + (i % 3) * 1.1, 9.6 + ((i * 5) % 7), wall, roof, height, Math.PI/2)
   }
-  // Retaining wall stepping up +5m between Bayfront Row (z = 189) and South Garden Avenue (z = 211)
-  finish(box(p, stone, 1048, yardY + 2.4, 202.5, 152, 5.4, 3.2), 'stone')
-  box(p, stoneLight, 1048, yardY + 5.15, 202.5, 153, 0.25, 3.5)
-  // South Garden Residential Row + Community Recreation Bocce Park (z = 229, y = yardY + 5)
-  addPocketPark(p, 1044, yardY + 5, 230, 26, 20, 'bocce')
+  // South Garden Residential Row + Community Recreation Bocce Park (z = 229, y = portLevels.garden)
+  addPocketPark(p, 1044, portLevels.garden, 230, 26, 20, 'bocce')
   for (const x of [984, 1006, 1024, 1068, 1090, 1112]) {
     const idx = Math.round(x / 17)
-    const hMesh = townHouse(
+    townHouse(
       p,
       x,
-      yardY + 5,
+      portLevels.garden,
       230,
       13.2 + (idx % 3) * 1.1,
       9.4 + ((idx * 5) % 8),
       wallPalette[idx % wallPalette.length],
       roofPalette[(idx + 2) % roofPalette.length],
-      height,
+      height, Math.PI/2,
     )
-    hMesh.rotation.y = Math.PI / 2
   }
   // Charming waterfront cafés lining the South Bayview Esplanade (z = 162)
   for (const [cx, col] of [
@@ -1120,13 +1173,15 @@ export function buildPort(root: T.Group, arch: T.MeshStandardMaterial, height?: 
     const z = -44 + i * 24
     for (const [x, y] of [
       [961.5, yardY],
-      [924.5, yardY + 10],
-      [877.5, yardY + 22],
-      [825.5, yardY + 33],
+      [924.5, portLevels.civic],
+      [877.5, portLevels.school],
+      [825.5, portLevels.west],
     ]) {
+      if ([-12,61,134,196].some(lane=>Math.abs(z-lane)<3)) continue
       if (x === 924.5 && z > -10 && z < 46) continue
       if (x === 825.5 && z < -12) continue
-      const ty = height ? Math.min(y, height(x, z)) : y
+      const ty = height ? height(x,z) : y
+      treePit(p,x,Math.max(ty,y+.29),z)
       if (i % 2 === 0) {
         addPalmTree(p, x, ty - 0.4, z, 0.78 + ((i + Math.round(x)) % 3) * 0.14, i * 0.9 + x * 0.1)
       } else {
@@ -1136,20 +1191,20 @@ export function buildPort(root: T.Group, arch: T.MeshStandardMaterial, height?: 
     }
   }
   for (const x of [988, 1018, 1052, 1084, 1110]) {
-    const ty = yardY + 5
+    const ty = portLevels.garden
     addPalmTree(p, x, ty - 0.3, 219.5, 0.72 + (x % 3) * 0.12, x * 0.2)
   }
 
   // Parked neighborhood cars neatly tucked along Piazza curb & side avenues
-  addParkedCar(p, 926.0, yardY + 10.22, -2, 0, tile, 'coupe')
-  addParkedCar(p, 926.0, yardY + 10.22, 12, Math.PI, cream, 'coupe')
-  addParkedCar(p, 926.0, yardY + 10.22, 42, 0, teal, 'coupe')
+  addParkedCar(p, 926.0, portLevels.civic + .22, -2, 0, tile, 'coupe')
+  addParkedCar(p, 926.0, portLevels.civic + .22, 12, Math.PI, cream, 'coupe')
+  addParkedCar(p, 926.0, portLevels.civic + .22, 42, 0, teal, 'coupe')
   addParkedCar(p, 962.4, yardY + 0.22, -28, Math.PI, gold, 'coupe')
   addParkedCar(p, 962.4, yardY + 0.22, 84, 0, blue, 'postvan')
   addParkedCar(p, 1012, yardY + 0.22, 177.2, Math.PI / 2, tile, 'coupe')
   addParkedCar(p, 1076, yardY + 0.22, 177.2, -Math.PI / 2, olive, 'coupe')
-  addParkedCar(p, 1002, yardY + 5.22, 216.2, Math.PI / 2, cream, 'coupe')
-  addParkedCar(p, 1082, yardY + 5.22, 216.2, -Math.PI / 2, tile, 'truck')
+  addParkedCar(p, 1002, portLevels.garden + .22, 216.2, Math.PI / 2, cream, 'coupe')
+  addParkedCar(p, 1082, portLevels.garden + .22, 216.2, -Math.PI / 2, tile, 'truck')
 
   // Iconic Middle Eastern Minaret Clocktower overlooking the Civic Piazza!
   const belfry = group(p, portTower.x, portTower.y, portTower.z)
@@ -1198,19 +1253,19 @@ export function buildPort(root: T.Group, arch: T.MeshStandardMaterial, height?: 
   // Harbor Breakwaters, Cargo Ships, Fishing Piers & South Bayview Marina Pier
   breakwater(p, [[1235, -90], [1330, -90], [1390, -26]], tile, true)
   breakwater(p, [[1190, 176], [1280, 120], [1320, 89]], teal, false)
-  const boats = [ship(root, 1140, -52, iron, 1), ship(root, 1048, -54, blue, 0.74)]
+  const boats = [ship(root, arch, 1140, -52, iron, 1), ship(root, arch, 1048, -54, blue, 0.74)]
   for (const z of [0, 48, 96]) {
     box(p, wood, 1004, 2.15, z, 48, 1, 4.8)
     box(p, wood, 986, 3.65, z, 10, 0.52, 4.6).rotation.z = -0.22
     for (let i = 0; i < 6; i++) tube(p, wood, 984 + i * 8, -2, z, 0.52, 0.65, 10, 6)
-    for (const s of [-1, 1]) boats.push(ship(root, 1003, z + 6.5 * s, s > 0 ? teal : tile, 0.24))
+    for (const s of [-1, 1]) boats.push(ship(root, arch, 1003, z + 6.5 * s, s > 0 ? teal : tile, 0.24))
   }
   // South Bayview wooden boat pier extending north from the South Esplanade Quay
   box(p, wood, 1068, 2.15, 134, 5.0, 1.0, 38)
   box(p, wood, 1068, 3.65, 148, 4.8, 0.52, 10).rotation.x = 0.22
   for (let i = 0; i < 5; i++) tube(p, wood, 1068, -2, 118 + i * 7.5, 0.5, 0.62, 10, 6)
   for (const s of [-1, 1]) {
-    const b = ship(root, 1068 + s * 7.2, 132, s > 0 ? gold : teal, 0.24)
+    const b = ship(root, arch, 1068 + s * 7.2, 132, s > 0 ? gold : teal, 0.24)
     b.rotation.y = Math.PI / 2
     boats.push(b)
   }
@@ -1258,7 +1313,7 @@ export function buildPort(root: T.Group, arch: T.MeshStandardMaterial, height?: 
       [931.5, -54.4],
       [927.2, -50],
     ],
-    yardY + 10.22,
+    portLevels.civic + .22,
   )
   // Track 3: South Bayview Garden Avenue (neighborhood residential loop!)
   const gardenTrack = createRoadTrack(
@@ -1270,9 +1325,9 @@ export function buildPort(root: T.Group, arch: T.MeshStandardMaterial, height?: 
       [978, 209.3],
       [970.0, 211.0],
     ],
-    yardY + 5.22,
+    portLevels.garden + .22,
   )
-  // Track 4: Upper Hillside Neighborhood Avenue (Tier 2 two-way loop past Community School!)
+  // Track 4: School Neighborhood Avenue (Tier 2 two-way loop past Community School!)
   const hillsideTrack = createRoadTrack(
     [
       [880.1, -38],
@@ -1286,7 +1341,7 @@ export function buildPort(root: T.Group, arch: T.MeshStandardMaterial, height?: 
       [881.5, -45.6],
       [877.8, -42],
     ],
-    yardY + 22.22,
+    portLevels.school + .22,
   )
 
   const traffic: { mesh: T.Group; track: RoadTrack; speed: number; offset: number }[] = [

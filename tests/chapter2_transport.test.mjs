@@ -12,7 +12,25 @@ const { ch2SurfaceHeight: height, ch2Extent } = await vite.ssrLoadModule('/src/c
 const { junction, terminal, railEnd, railY, yardZ, siding, trackZ, railPoint, trainDistance, timetable, saltLoad } =
   await vite.ssrLoadModule('/src/chapter2_line.ts')
 const { createChapter2World } = await vite.ssrLoadModule('/src/chapter2.ts')
+const { Ch2StampTracker } = await vite.ssrLoadModule('/src/chapter.ts')
+const { mirrorRoads } = await vite.ssrLoadModule('/src/roads.ts')
+const { buildWindQuarter } = await vite.ssrLoadModule('/src/chapter2_caravan.ts')
+const { portParcels } = await vite.ssrLoadModule('/src/chapter2_port.ts')
 await vite.close()
+
+test('dense port blocks keep pedestrian crossings and the civic square open', () => {
+  const lots = portParcels()
+  assert.ok(lots.length >= 70)
+  for (const { x, z, w } of lots) {
+    const reach = w * .44 + .5
+    if (x > 833) {
+      for (const crossing of [-12, 61, 134, 196]) {
+        assert.ok(Math.abs(z - crossing) > reach + 2.1)
+      }
+    }
+    if (x > 890 && x < 922) assert.ok(z + reach < -10 || z - reach > 47)
+  }
+})
 
 test('harbour entrance, turning basin, both berths and sea arch connect to eastern water', () => {
   for (let z = 9; z <= 55; z += 2) {
@@ -84,6 +102,18 @@ test('opposing trains keep separate blocks, dwell at both terminals and only cha
 test('carriages follow the rail curves individually and the express remains the moving mail target', () => {
   const scene = new T.Scene(), camera = new T.PerspectiveCamera()
   const world = createChapter2World(scene)
+  for(const [name,count] of [['salt-freighter',2],['salt-cutter',8]]){
+    const boats=scene.getObjectsByProperty('name',name)
+    assert.equal(boats.length,count)
+    for(const boat of boats){
+      assert.equal(boat.children.length,1)
+      const tex=boat.children[0].geometry.attributes.finish
+      assert.ok(tex.array.every(Number.isFinite))
+      const tags=new Set()
+      for(let i=0;i<tex.count;i+=3)tags.add(tex.getZ(i))
+      assert.ok(tags.has(14) && tags.has(4))
+    }
+  }
   const express = scene.getObjectsByProperty('name', 'mirror-express')
   const freight = scene.getObjectsByProperty('name', 'salt-freight')
   assert.equal(express.length, 5)
@@ -103,4 +133,78 @@ test('carriages follow the rail curves individually and the express remains the 
   const ray = new T.Raycaster(new T.Vector3(ch2Extent + 200, 40, 32), new T.Vector3(0, -1, 0))
   water.updateMatrixWorld()
   assert.ok(ray.intersectObject(water).length)
+})
+
+test('the port plain has a gentle continuous rise from the quay to the west lane',()=>{
+  for(const z of [0,45,90,135,170]){
+    const rise=height(810,z)-height(969,z)
+    assert.ok(rise>1 && rise<2.5)
+    for(let x=795;x<969;x+=2){
+      assert.ok(Math.abs(height(x+2,z)-height(x,z))<.16)
+    }
+  }
+})
+
+test('dune stamp checks the crossing point in both directions and rejects rock and flags', () => {
+  for (const dir of [-1, 1]) {
+    function fly(x, y, endX = x) {
+      const tracker = new Ch2StampTracker()
+      tracker.step(.1, new T.Vector3(x, y, -1420 - dir*10), 33)
+      return tracker.step(.1, new T.Vector3(endX, y, -1420 + dir*10), 33).includes('ch2_dune_arch')
+    }
+    assert.ok(fly(0, 58))
+    assert.ok(fly(-30, 58, 30))
+    assert.ok(!fly(54, 58, 0))
+    assert.ok(!fly(0, 84))
+    assert.ok(!fly(0, 38))
+    assert.ok(!fly(29, 52))
+  }
+})
+
+test('skiffs follow the dunes through a complete lap and the approach clears both wings', () => {
+  const scene = new T.Scene(), camera = new T.PerspectiveCamera()
+  const world = createChapter2World(scene)
+  const skiffs = scene.getObjectsByProperty('name', 'sand-skiff')
+  const target = world.items.find(item => item.id === 'sandskiff').point
+  assert.equal(skiffs.length, 3)
+  for (let i = 0; i <= 180; i++) {
+    world.animate(i * Math.PI / 90 / .068, camera)
+    assert.ok(Math.abs(target.distanceTo(skiffs[0].position) - 7) < .001)
+    for (const boat of skiffs) {
+      for (const side of [-3.1, 3.1]) for (const z of [-5.4, 0, 4.6]) {
+        const p = boat.localToWorld(new T.Vector3(side, .07, z))
+        assert.ok(Math.abs(p.y - height(p.x, p.z)) < .1, 'runner clearance at ' + p.toArray())
+      }
+    }
+  }
+  const staticMesh = scene.getObjectByName('mirror-landmarks')
+  staticMesh.updateWorldMatrix(true, false)
+  for (const x of [-5.6, 0, 5.6]) {
+    for (let z = -1050; z >= -1600; z -= 5) assert.ok(height(x, z) < 48)
+    const ray = new T.Raycaster(new T.Vector3(x, 58, -1050), new T.Vector3(0, 0, -1), 0, 550)
+    assert.equal(ray.intersectObject(staticMesh).length, 0)
+    ray.ray.origin.y = 84
+    assert.ok(ray.intersectObject(staticMesh).length > 0)
+  }
+})
+
+test('oasis homes stand clear of the graded streets and the boats float over deep water', () => {
+  const quarter = new T.Group()
+  buildWindQuarter(quarter, height)
+  assert.equal(quarter.children.length, 10)
+  for (const {position: {x, y, z}} of quarter.children) {
+    assert.equal(height(x, z), y)
+    assert.ok(!mirrorRoads.near(x, z, 11))
+  }
+  for (const road of mirrorRoads.roads.filter(r => r.style === 'desert')) {
+    road.stations.forEach((p, i, stations) => {
+      const b = stations[i+1] ?? stations[i-1]
+      const yaw = Math.atan2(b.x-p.x, b.z-p.z)
+      for (const side of [-4, 0, 4]) {
+        const clearance = p.y - height(p.x + side*Math.cos(yaw), p.z - side*Math.sin(yaw))
+        assert.ok(clearance > 0 && clearance < 1.5)
+      }
+    })
+  }
+  for (const x of [47, 57]) for (const z of [-1971, -1959]) assert.ok(height(x,z) < -3)
 })

@@ -19,7 +19,7 @@ export const springs: Pool[] = [
 export function buildSprings(parent: T.Group, root: T.Group, water: T.Material, falls: T.Material) {
   const surfaces: T.BufferGeometry[] = [], curtains: T.BufferGeometry[] = []
   const origins: T.Vector3[] = []
-  const stone = 0x9b907e, cream = 0xefe0c8, wood = 0x72432d
+  const stone = 0x9b907e, cream = 0xefe0c8, wood = 0x775039
   const steps = 36
   for (const [index, [x,z,y,rx,rz,drain]] of springs.entries()) {
     const below = springs[drain]
@@ -38,7 +38,7 @@ export function buildSprings(parent: T.Group, root: T.Group, water: T.Material, 
     surfaces.push(disc)
     // Undercut rock, mineral shelves and a low irregular lip with a spill notch.
     const bands = [[1.22,-17],[1.12,-2.1],[1.15,-1.45],[1.08,-0.8],[1.1,0.24],[0.97,0.24],[0.94,-0.4]]
-    const colors = [0x826f60,0xbfa88c,0xd3b998,0xe1c9a6,cream,0xbacbb6]
+    const colors = [0xb09278,0xcbb398,0xdac8ac,0xede2c8,0xf4ead7,0xbacebc]
     for (let k=0;k<bands.length-1;k++) {
       const vertices: number[] = []
       const vertex = (i: number, band: number) => {
@@ -81,9 +81,9 @@ export function buildSprings(parent: T.Group, root: T.Group, water: T.Material, 
       if (cos(a-angle)>0.84 || sin(k*7+index)<-0.45) continue
       const p=point(a,1.065)
       const size=1.18+0.64*cos(k*3+index)
-      const rock=oval(parent,k%2?0x645d58:0x827770,p.x,y+0.12,p.z,1.25*size,size,1.65*size,7)
+      const rock=oval(parent,k%2?0xeccca5:0xf2e4cb,p.x,y+0.12,p.z,1.25*size,size,1.65*size,7)
       rock.rotation.y=-a
-      if (k%3===0) oval(parent,0x61924e,p.x,y+size*0.88,p.z,size,0.44,size*1.24,6)
+      if (k%3===0) oval(parent,0xfaf0d9,p.x,y+size*0.88,p.z,size,0.44,size*1.24,6)
     }
     origins.push(point(1+index,0.45,0.22))
   }
@@ -97,7 +97,7 @@ export function buildSprings(parent: T.Group, root: T.Group, water: T.Material, 
   // The stair and changing decks descend between the two chains of baths.
   for (let i=0;i<32;i++) {
     const x=312-i*1.13, y=34.8-i*0.4
-    finish(box(parent,wood,x,y-0.3,1758,1.16,0.6,4.6),'wood')
+    finish(box(parent,cream,x,y-4,1758,1.16,8,4.6),'stone')
     if (i%4===0 || i===31) for (const side of [-1,1]) {
       const z=1758+side*2.1
       box(parent,wood,x,y-5,z,0.36,13.5,0.36)
@@ -107,7 +107,7 @@ export function buildSprings(parent: T.Group, root: T.Group, water: T.Material, 
       }
     }
   }
-  for (const z of [1755.9,1760.1]) rod(parent,0xbc4a29,0.15,[312,36.35,z],[277,23.95,z])
+  for (const z of [1755.9,1760.1]) rod(parent,0x96703b,0.15,[312,36.35,z],[277,23.95,z])
   finish(box(parent,wood,275,21.9,1758,6,0.55,8),'wood')
   for (const x of [273,277]) for (const z of [1755,1761]) tube(parent,wood,x,16,z,0.28,0.38,12,7)
   for (const side of [-1,1]) {
@@ -115,12 +115,10 @@ export function buildSprings(parent: T.Group, root: T.Group, water: T.Material, 
     for (let i=0;i<6;i++) {
       const x=255+i*10, y=12+i*2.35
       const lantern=group(parent,x,y,z+side*2*sin(i))
-      finish(box(lantern,stone,0,-4.5,0,2,10,2),'stone')
-      tube(lantern,stone,0,1.42,0,0.45,0.65,2,6)
-      box(lantern,cream,0,2.4,0,1.7,0.4,1.7)
-      finish(box(lantern,0xffc569,0,3.1,0,1.1,1.18,1.1),'lit')
-      tube(lantern,0x485051,0,4,0,0.44,1.54,0.82,6)
-      oval(lantern,stone,0,4.66,0,0.32,0.48,0.32,6)
+      finish(box(lantern,stone,0,-3.5,0,1.4,9,1.4),'stone')
+      tube(lantern,wood,0,1.55,0,0.22,0.36,1.6,6)
+      finish(tube(lantern,0xffc569,0,2.86,0,0.66,0.52,1.42,6),'lit')
+      tube(lantern,0x906035,0,3.84,0,0.08,0.86,0.68,6)
     }
   }
   return origins
