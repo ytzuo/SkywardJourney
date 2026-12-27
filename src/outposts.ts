@@ -575,19 +575,9 @@ export function outposts(
   }
   crossing(rock, east, 984, height, wavers)
   crossing(rock, east, 1462, height, wavers)
-  for (let i = 0; i < 105; i++) {
-    const x = 860 + rand() * 900,
-      z = gorge(x) + (i % 2 ? 1 : -1) * (103 + rand() * 221),
-      y = height(x, z)
-    const size = 6 + rand() * 18,
-      h = 12 + rand() * 39
-    if ((abs(x - 984) < 22 || abs(x - 1462) < 22 || abs(x - 1235) < 28) && abs(z - gorge(x)) < 154) continue
-    // Stepped stratified terracotta-ochre mesa formations
-    finish(tube(rock, 0xa84d2c, x, y + h * 0.2, z, size * 0.88, size * 1.08, h * 0.44, 15),'sandstone')
-    finish(tube(rock, 0xc76338, x, y + h * 0.56, z, size * 0.68, size * 0.84, h * 0.36, 15),'sandstone')
-    finish(tube(rock, 0xe39054, x, y + h * 0.82, z, size * 0.78, size * 0.64, h * 0.16, 15),'sandstone')
-    finish(tube(rock, 0xf0b274, x, y + h * 0.94, z, size * 0.72, size * 0.76, 2.6, 15),'sandstone')
-  }
+  // The mesas now belong to the terrain. Keep the subsequent vegetation
+  // and particle streams stable after removing the decorative rock meshes.
+  for (let i = 0; i < 105 * 4; i++) rand()
   for (const [x, z] of [
     [-965, 103],
     [-1240, -50],

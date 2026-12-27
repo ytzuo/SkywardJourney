@@ -188,6 +188,19 @@ test('all departures clear visible terrain and return before leaving the mesh', 
   assert.ok(ground(-974, 24) < 0)
 })
 
+test('Danxia mesas overlook a continuous channel with solid bridge and arch landings', () => {
+  for (let x = 840; x <= 1800; x += 5) assert.ok(surfaceHeight(x, gorge(x)) < 0)
+  for (const side of [-1, 1]) {
+    for (const x of [984, 1462]) {
+      assert.ok(surfaceHeight(x, gorge(x) + side * 115) >= 132)
+    }
+    assert.ok(surfaceHeight(1235, gorge(1235) + side * 68) > 52)
+  }
+  // A broad cap and a deeply incised tributary on opposite banks.
+  for (let x = 1113; x <= 1193; x += 10) assert.ok(surfaceHeight(x, -225) > 170)
+  assert.ok(surfaceHeight(1050, 188) < 55)
+})
+
 test('automatic time and weather cycle independently and can be pinned', () => {
   assert.equal(conditions(0, 0, 0).hour, conditions(cycle, 0, 0).hour)
   assert.equal(conditions(320, 0, 1).daylight, 0)

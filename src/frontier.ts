@@ -1,3 +1,4 @@
+import { danxiaHeight } from './danxia'
 import { Color, MathUtils } from 'three'
 
 export const radius = 1810
@@ -100,12 +101,7 @@ export function outerHeight(x: number, z: number, base: number) {
   } else if (sector === 2) {
     h=reefHeight(x,z)
   } else if (sector === 3) {
-    const d = abs(z - gorge(x)) + 4 * cos(x * 0.12 + z * 0.054)
-    h =
-      -5 +
-      17 * smoothstep(d, 12, 38) +
-      (101 + 16 * cos(x * 0.053) + 9 * sin(z * 0.098)) * smoothstep(d, 42, 77) +
-      33 * smoothstep(d, 93, 114)
+    h = danxiaHeight(x, z, gorge(x))
   } else {
     h = 48 + 17 * cos(x * 0.036) * sin(z * 0.033) + 13 * sin(x * 0.018 + z * 0.032)
     h -= 91 * exp(-((x + 1370) ** 2 / 16500 + (z - 18) ** 2 / 41500))
