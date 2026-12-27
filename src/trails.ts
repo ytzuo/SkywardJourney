@@ -147,29 +147,25 @@ export function addTerrainTrail(
     const rx = fz
     const rz = -fx
 
-    const hm = height(p.x, p.z)
-    const hL = height(p.x - rx * hw, p.z - rz * hw)
-    const hR = height(p.x + rx * hw, p.z + rz * hw)
-    const valid = !!road || (hm >= minHeight && Math.max(hL, hR) >= minHeight)
-
     // Lift slightly above the terrain mesh (and above the straight chord across 10m terrain grid cells!)
     const bedLift = 0.36
     const rutLift = style === 'moon' ? 0.39 : 0.43
     const edgeLift = 0.18
     const skirtDrop = style === 'moon' ? -0.35 : -1.65
 
-    // Keep the road crown smoothly above the straight chord between left & right terrain samples
-    const midY = road ? p.y : Math.max(hm, (hL + hR) * 0.5) + bedLift + 0.06
-    const bedL = samplePt(p.x, p.z, rx, rz, -hw, bedLift)
-    const bedR = samplePt(p.x, p.z, rx, rz, hw, bedLift)
+    // Surveyed roads already specify the finished grade. Only their skirts
+    // and roadside props need the natural ground height.
+    const crossSection = (off: number, lift: number, drop: number): [number, number, number] =>
+      road ? [p.x + rx * off, p.y - drop, p.z + rz * off] : samplePt(p.x, p.z, rx, rz, off, lift)
+    const bedL = crossSection(-hw, bedLift, 0.06)
+    const bedR = crossSection(hw, bedLift, 0.06)
+    const edgeL = crossSection(-edgeOut, edgeLift, 0.15)
+    const edgeR = crossSection(edgeOut, edgeLift, 0.15)
+    const hm = road ? p.y : height(p.x, p.z)
+    const valid = !!road || (hm >= minHeight && Math.max(bedL[1], bedR[1]) >= minHeight + bedLift)
+    const midY = road ? p.y : Math.max(hm + bedLift, (bedL[1] + bedR[1]) * 0.5) + 0.06
     const bedM: [number, number, number] = [p.x, midY, p.z]
 
-    const edgeL = samplePt(p.x, p.z, rx, rz, -edgeOut, edgeLift)
-    const edgeR = samplePt(p.x, p.z, rx, rz, edgeOut, edgeLift)
-    if (road) {
-      bedL[1] = bedR[1] = p.y - 0.06
-      edgeL[1] = edgeR[1] = p.y - 0.15
-    }
     const interpY = (off: number, extra: number) => {
       const t = Math.abs(off) / hw
       const surface = off < 0 ? midY * (1 - t) + bedL[1] * t : midY * (1 - t) + bedR[1] * t
@@ -208,6 +204,11 @@ export function addTerrainTrail(
   const edgeVerts: number[] = []
   const rutVerts: number[] = []
 
+  function guardPost([x, y, z]: Station['edgeL']) {
+    box(parent, pal.post, x, y+0.5, z, 0.26, 1.3, 0.26)
+    box(parent, 0xffdd94, x, y+1.2, z, 0.3, 0.24, 0.3)
+  }
+  let lastPost: Station['edgeL'] | undefined
   for (let i = 0; i < stations.length - 1; i++) {
     const a = stations[i]
     const b = stations[i + 1]
@@ -249,15 +250,17 @@ export function addTerrainTrail(
           wall.rotation.order = 'YXZ'
           wall.rotation.y = Math.atan2(dx,dz)
           wall.rotation.x = -Math.atan2(f[1]-e[1],len)
-          box(wall,0xb67748,0,0.33,0,0.56,0.88,len+0.13)
-          box(wall,0xf3ce91,0,0.84,0,0.66,0.19,len+0.12)
+          const span = Math.hypot(len, f[1]-e[1])
+          box(wall,0xb67748,0,0.33,0,0.56,0.88,span+0.13)
+          box(wall,0xf3ce91,0,0.84,0,0.66,0.19,span+0.12)
         }
       } else if (Math.abs(turn) > 0.13) {
         const e = turn > 0 ? a.edgeR : a.edgeL
         const f = turn > 0 ? b.edgeR : b.edgeL
         rod(parent, 0x68452c, 0.12, [e[0],e[1]+1,e[2]], [f[0],f[1]+1,f[2]])
-        box(parent, pal.post, e[0], e[1]+0.5, e[2], 0.26, 1.3, 0.26)
-        box(parent, 0xffdd94, e[0], e[1]+1.2, e[2], 0.3, 0.24, 0.3)
+        if (lastPost !== e) guardPost(e)
+        guardPost(f)
+        lastPost = f
         continue
       }
     }
