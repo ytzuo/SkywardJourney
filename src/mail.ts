@@ -1,3 +1,4 @@
+import { campSite } from './lakeside'
 import * as T from 'three'
 import { gorge } from './frontier'
 import { box, group, rod } from './shapes'
@@ -116,9 +117,9 @@ export const airMailMissions: AirMailMission[] = [
     from: '云端风车浮岛',
     to: '晨曦湖畔露营旅人',
     regionName: '晨曦山谷',
-    target: new T.Vector3(112, 12, 248),
+    target: new T.Vector3(campSite.x, campSite.y + 7.4, campSite.z),
     dropRadius: 135,
-    brief: '浮岛清晨采下的云露茶叶，带回晨曦山谷东岸湖湾，空投给篝火旁歇脚的旅人。',
+    brief: '沿风车牧场门前的小路向南，在东岸湖湾寻找一黄一绿两顶帐篷。把云露茶空投到红白旗旁，旅人正等着烧水。',
     reply: '正围着篝火煮湖水，天上就飘下了一盒带着高空清香的云露茶！这大概是我们在山谷里喝过最温柔的一壶茶了，祝你一路顺风！',
     replySign: '—— 湖畔营地 · 远行旅人',
     color: '#c98a18',

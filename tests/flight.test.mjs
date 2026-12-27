@@ -134,6 +134,17 @@ test('paint can be applied and restored without changing geometry', () => {
 test('building finishes survive batching with finite UVs and one finish per triangle', () => {
   const scene = new T.Scene()
   valley(scene)
+  for(const name of ['snow-scrub','snow-spruce']){
+    const batches=scene.getObjectsByProperty('name',name)
+    assert.ok(batches.some(b=>b.count>0))
+    const geo=batches[0].geometry
+    for(const model of [geo,geo.userData.distant]){
+      const color=model.attributes.color
+      let white=0
+      for(let i=0;i<color.count;i++) if(color.getX(i)>.52 && color.getZ(i)>.72) white++
+      assert.ok(white>color.count*.1 && white<color.count*.9)
+    }
+  }
   const kinds = new Set()
   scene.traverse((o) => {
     const finish = o.geometry?.attributes.finish
@@ -147,7 +158,7 @@ test('building finishes survive batching with finite UVs and one finish per tria
       kinds.add(id)
     }
   })
-  assert.deepEqual(kinds, new Set([0, 1, 2, 3, 4, 5, 6]))
+  assert.deepEqual(kinds, new Set([0, 1, 2, 3, 4, 5, 6, 12]))
 })
 
 test('all departures clear visible terrain and return before leaving the mesh', () => {
@@ -885,4 +896,120 @@ test('seaplane (Volmer VJ-22) builds cleanly, paints reversibly, unlocks via Cha
   for (let i = 0; i < 60 * 3; i++) fl.step(1 / 60, 0, -1, 0)
   assert.equal(fl.onWater, false, 'does not water-taxi on dry land')
   assert.ok(fl.pos.y >= 27, `maintains land clearance (got ${fl.pos.y})`)
+})
+
+test('realistic yet approachable turning physics: speed/tan(roll), bank-and-yank, roll inertia, aileron rollout, barrel roll & water rudder', () => {
+  const flatGround = () => -10
+  const openSky = () => -10
+
+  // 1. Speed-dependent turning & superlinear tan(roll) turn rate on the same aircraft (biplane)
+  const slowTurn = new Flight(openSky, undefined, 'biplane')
+  const fastTurn = new Flight(openSky, undefined, 'biplane')
+  slowTurn.setThrottle(0.15)
+  fastTurn.setThrottle(1)
+  for (let i = 0; i < 60 * 6; i++) {
+    slowTurn.step(1 / 60, 0, 0, 0)
+    fastTurn.step(1 / 60, 0, 0, 0)
+  }
+  const slowYaw0 = slowTurn.yaw
+  const fastYaw0 = fastTurn.yaw
+  for (let i = 0; i < 90; i++) {
+    slowTurn.step(1 / 60, 1, 0, 0)
+    fastTurn.step(1 / 60, 1, 0, 0)
+  }
+  const slowDyaw = Math.abs(slowTurn.yaw - slowYaw0)
+  const fastDyaw = Math.abs(fastTurn.yaw - fastYaw0)
+  assert.ok(fastDyaw < slowDyaw, `higher speed turns slower in rad/s (fast ${fastDyaw.toFixed(3)} vs slow ${slowDyaw.toFixed(3)})`)
+  const slowRadius = (slowTurn.speed * 1.5) / slowDyaw
+  const fastRadius = (fastTurn.speed * 1.5) / fastDyaw
+  assert.ok(fastRadius > slowRadius * 1.8, `higher speed carves a much wider turning radius (${fastRadius.toFixed(1)} vs ${slowRadius.toFixed(1)})`)
+
+  // Full bank turns superlinearly faster than half bank (tan(roll) vs linear roll)
+  const halfBank = new Flight(openSky, undefined, 'biplane')
+  const fullBank = new Flight(openSky, undefined, 'biplane')
+  for (let i = 0; i < 60 * 4; i++) {
+    halfBank.step(1 / 60, 0.5, 0, 0)
+    fullBank.step(1 / 60, 1.0, 0, 0)
+  }
+  const hbYaw0 = halfBank.yaw
+  const fbYaw0 = fullBank.yaw
+  const hbRatio = Math.abs(fullBank.roll) / Math.abs(halfBank.roll)
+  for (let i = 0; i < 60; i++) {
+    halfBank.step(1 / 60, 0.5, 0, 0)
+    fullBank.step(1 / 60, 1.0, 0, 0)
+  }
+  const hbDyaw = Math.abs(halfBank.yaw - hbYaw0)
+  const fbDyaw = Math.abs(fullBank.yaw - fbYaw0)
+  assert.ok(fbDyaw / hbDyaw > hbRatio * 1.15, `tan(roll) yields superlinear turn rate ratio (${(fbDyaw / hbDyaw).toFixed(2)} vs roll ratio ${hbRatio.toFixed(2)})`)
+
+  // 2. Roll-pitch coupling: hands-off bank loses altitude; bank-and-yank tightens turn and projects less climb vertically
+  const levelStraight = new Flight(openSky, undefined, 'biplane')
+  const bankHandsOff = new Flight(openSky, undefined, 'biplane')
+  const bankAndYank = new Flight(openSky, undefined, 'biplane')
+  const wingsLevelClimb = new Flight(openSky, undefined, 'biplane')
+  for (const f of [levelStraight, bankHandsOff, bankAndYank, wingsLevelClimb]) {
+    f.pos.set(0, 120, 0)
+    f.setThrottle(0.75)
+    for (let i = 0; i < 60 * 4; i++) f.step(1 / 60, 0, 0, 0)
+  }
+  for (let i = 0; i < 120; i++) {
+    levelStraight.step(1 / 60, 0, 0, 0)
+    bankHandsOff.step(1 / 60, 1, 0, 0)
+    bankAndYank.step(1 / 60, 1, 1, 0)
+    wingsLevelClimb.step(1 / 60, 0, 1, 0)
+  }
+  assert.ok(bankHandsOff.pos.y < levelStraight.pos.y - 1, `hands-off bank loses altitude (${bankHandsOff.pos.y.toFixed(1)} vs ${levelStraight.pos.y.toFixed(1)})`)
+  assert.ok(Math.abs(bankAndYank.yaw) > Math.abs(bankHandsOff.yaw) * 1.25, `bank-and-yank turns tighter (${Math.abs(bankAndYank.yaw).toFixed(2)} vs ${Math.abs(bankHandsOff.yaw).toFixed(2)})`)
+  assert.ok(bankAndYank.pos.y < wingsLevelClimb.pos.y - 1, `banked climb gains less vertical height than wings-level climb (${bankAndYank.pos.y.toFixed(1)} vs ${wingsLevelClimb.pos.y.toFixed(1)})`)
+
+  // 3. 2nd-order roll inertia & gentle dihedral self-leveling
+  const fRoll = new Flight(openSky, undefined, 'biplane')
+  for (let i = 0; i < 90; i++) fRoll.step(1 / 60, -1, 0, 0) // establish left bank (roll > 0)
+  const banked = fRoll.roll
+  assert.ok(banked > 0.5)
+  for (let i = 0; i < 10; i++) fRoll.step(1 / 60, 0, 0, 0)
+  assert.ok(fRoll.roll > banked * 0.5, `roll does not snap to 0 immediately (after 10 frames: ${fRoll.roll.toFixed(3)})`)
+  assert.ok(fRoll.rollRate < 0, `rollRate opposes positive bank during self-leveling (${fRoll.rollRate.toFixed(3)})`)
+  for (let i = 0; i < 150; i++) fRoll.step(1 / 60, 0, 0, 0)
+  assert.ok(Math.abs(fRoll.roll) < 0.08, `dihedral self-leveling returns smoothly near level (${fRoll.roll.toFixed(3)})`)
+
+  // 4. Aileron direction on rollout (left bank rolling right back to level)
+  const craft = biplane()
+  craft.animate(0, 0, 0.6, 0, 24, 0, 0.6, { steerCmd: 0, liftCmd: 0, rollRate: -1.2, flap: 0 })
+  assert.ok(craft.controlReadout.leftAileron > 0.1, `left aileron deflects DOWN while rolling right to level (${craft.controlReadout.leftAileron.toFixed(3)})`)
+  assert.ok(craft.controlReadout.rightAileron < -0.1, `right aileron deflects UP while rolling right to level (${craft.controlReadout.rightAileron.toFixed(3)})`)
+
+  // 5. Barrel roll direction fix (Three.js +Z aft -> +rotation.z rolls LEFT, -rotation.z rolls RIGHT)
+  const fLeft = new Flight(openSky, undefined, 'biplane')
+  assert.equal(fLeft.triggerRoll(-1), true)
+  fLeft.step(0.25, 0, 0, 0)
+  assert.ok(fLeft.visualRoll > fLeft.roll, `left barrel roll Q increases rotation.z (${fLeft.visualRoll} vs ${fLeft.roll})`)
+  assert.ok(fLeft.steerCmd < 0, `left barrel roll Q sets negative steerCmd (${fLeft.steerCmd})`)
+
+  const fRight = new Flight(openSky, undefined, 'biplane')
+  assert.equal(fRight.triggerRoll(1), true)
+  fRight.step(0.25, 0, 0, 0)
+  assert.ok(fRight.visualRoll < fRight.roll, `right barrel roll E decreases rotation.z (${fRight.visualRoll} vs ${fRight.roll})`)
+  assert.ok(fRight.steerCmd > 0, `right barrel roll E sets positive steerCmd (${fRight.steerCmd})`)
+
+  // 6. Water taxi speed-coupled rudder
+  const idleTaxi = new Flight(flatGround, undefined, 'seaplane')
+  const midTaxi = new Flight(flatGround, undefined, 'seaplane')
+  for (const [f, th] of [[idleTaxi, 0], [midTaxi, 0.5]]) {
+    f.pos.set(0, 0.72, 0)
+    f.setThrottle(th)
+    for (let i = 0; i < 60 * 6; i++) f.step(1 / 60, 0, 0, 0)
+  }
+  assert.equal(idleTaxi.onWater, true)
+  assert.equal(midTaxi.onWater, true)
+  const iYaw0 = idleTaxi.yaw
+  const mYaw0 = midTaxi.yaw
+  for (let i = 0; i < 60; i++) {
+    idleTaxi.step(1 / 60, 1, 0, 0)
+    midTaxi.step(1 / 60, 1, 0, 0)
+  }
+  assert.ok(
+    Math.abs(idleTaxi.yaw - iYaw0) < Math.abs(midTaxi.yaw - mYaw0),
+    `idle water taxi turns slower than mid-speed taxi (${Math.abs(idleTaxi.yaw - iYaw0).toFixed(3)} vs ${Math.abs(midTaxi.yaw - mYaw0).toFixed(3)})`,
+  )
 })

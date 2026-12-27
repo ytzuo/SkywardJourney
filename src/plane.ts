@@ -1,3 +1,4 @@
+import { navigationDials } from './cockpit'
 import * as T from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { group, oval, box, rod, taperRod, tube, ring, mesh, tau, type Parent } from './shapes'
@@ -7,6 +8,7 @@ export type AircraftId = 'biplane' | 'monoplane' | 'seaplane'
 export type ControlInputs = {
   steerCmd?: number // +1 right stick, -1 left stick
   liftCmd?: number // +1 pull up, -1 push down
+  rollRate?: number // rad/s; + rolling left, - rolling right
   flap?: number // 0..1 high-lift inboard flap deployment
   dt?: number // frame delta for smooth mechanical actuator damping
   homeShowcase?: boolean // gentle pre-flight surface check on Home menu
@@ -597,7 +599,12 @@ function createControlSolver(minSpeed: number, maxSpeed: number, maxFlapRad: num
 
       // 1. Differential Ailerons:
       //    Left bank (steerCmd < 0, roll > 0) -> rollDrive < 0 -> Left aileron UP (rot.x < 0), Right aileron DOWN (rot.x > 0)
-      const rollDrive = T.MathUtils.clamp(steerCmd * 0.78 - roll * 0.42, -1, 1)
+      //    When rolling back toward level (rollRate opposes roll), ailerons deflect opposite to bank and relax at steady bank.
+      const targetRoll = -steerCmd * 0.85
+      const rollDrive =
+        controls?.rollRate !== undefined
+          ? T.MathUtils.clamp(-controls.rollRate * 0.48 + steerCmd * 0.18, -1, 1)
+          : T.MathUtils.clamp((roll - targetRoll) * 1.15 + steerCmd * 0.22, -1, 1)
       const leftTarget = (rollDrive < 0 ? rollDrive * 0.48 : rollDrive * 0.35) * qScale + flutter
       const rightTarget = (-rollDrive < 0 ? -rollDrive * 0.48 : -rollDrive * 0.35) * qScale - flutter
 
@@ -609,7 +616,10 @@ function createControlSolver(minSpeed: number, maxSpeed: number, maxFlapRad: num
 
       // 3. Coordinated Rudder (Yaw):
       //    Left turn (steerCmd < 0, roll > 0) -> yawDrive < 0 -> trailing edge LEFT (rot.y < 0)
-      const yawDrive = T.MathUtils.clamp(steerCmd * 0.55 - roll * 0.68, -1, 1)
+      const yawDrive =
+        controls?.rollRate !== undefined
+          ? T.MathUtils.clamp(-controls.rollRate * 0.34 - roll * 0.46 + steerCmd * 0.2, -1, 1)
+          : T.MathUtils.clamp(steerCmd * 0.55 - roll * 0.68, -1, 1)
       const rudTarget = yawDrive * 0.44 * qScale + Math.cos(t * 17.7) * 0.005 * speedNorm
 
       // 4. Inboard High-Lift Flaps (trailing edge DOWN: rot.x > 0)
@@ -634,42 +644,175 @@ function createControlSolver(minSpeed: number, maxSpeed: number, maxFlapRad: num
   }
 }
 
-function buildCockpitInstruments(plane: T.Group, panelY: number, panelFaceZ: number) {
-  const dialTickGeo = new T.CircleGeometry(0.062, 32)
-  const makeDialOverlay = (compass: boolean) =>
-    new T.ShaderMaterial({
-      transparent: true,
-      depthWrite: false,
-      vertexShader: `varying vec2 vP; void main(){ vP = position.xy / 0.062; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
-      fragmentShader: `
-        varying vec2 vP;
-        void main() {
-          float r = length(vP);
-          if (r > 1.0 || r < 0.72) discard;
-          float ang = atan(vP.x, vP.y);
-          float seg = abs(fract(ang / 0.523598775 + 0.5) - 0.5) * 0.523598775;
-          float major = step(0.8, r) * step(seg, 0.045);
-          float north = ${compass ? 'step(0.75, r) * step(abs(ang), 0.11)' : '0.0'};
-          if (major < 0.5 && north < 0.5) discard;
-          vec3 col = north > 0.5 ? vec3(0.76, 0.2, 0.14) : vec3(0.24, 0.22, 0.19);
-          gl_FragColor = vec4(col, 0.85);
-        }
-      `,
-    })
-  const speedTicks = new T.Mesh(dialTickGeo, makeDialOverlay(false))
-  speedTicks.position.set(-0.195, panelY, panelFaceZ)
-  const compassTicks = new T.Mesh(dialTickGeo, makeDialOverlay(true))
-  compassTicks.position.set(0, panelY, panelFaceZ)
+// Sweep the skin around the opening. The sill, inner lining and skin use the
+// same rim points so the taper of the fuselage never leaves a gap at the seat.
+function openCockpit(body: T.Group, color: number, radius: (z: number) => number, racer: boolean) {
+  const start = racer ? -1.93 : -0.18
+  const end = racer ? 1.85 : 1.84
+  const segments = racer ? 36 : 32
+  const centre = racer ? 0.59 : 0.61
+  const half = racer ? 0.74 : 0.72
+  const front = centre - half, rear = centre + half
+  const skin: number[] = [], faces: number[] = []
+  const right: T.Vector3[] = [], left: T.Vector3[] = []
+  function station(z: number, width: number, opening: boolean) {
+    const r = radius(z)
+    const a = Math.asin(width / r)
+    const base = skin.length / 3
+    for (let i = 0; i <= segments; i++) {
+      const theta = a + (tau - 2 * a) * i / segments
+      const pt = new T.Vector3(r * Math.sin(theta), r * Math.cos(theta), z)
+      skin.push(pt.x, pt.y, pt.z)
+      if (opening && i === 0) right.push(pt)
+      if (opening && i === segments) left.push(pt)
+      if (base && i) {
+        const k = base + i, prev = k - segments - 1
+        faces.push(prev - 1, k - 1, k, prev - 1, k, prev)
+      }
+    }
+  }
+  const lead = racer ? 12 : 1
+  for (let i = 0; i < lead; i++) station(T.MathUtils.lerp(start, front, i / lead), 0, false)
+  for (let i = 0; i <= 28; i++) {
+    const u = -Math.cos(i * Math.PI / 28)
+    station(centre + half * u, (racer ? 0.404 : 0.425) * Math.sqrt(1 - u ** 4), true)
+  }
+  for (let i = 1; i <= 5; i++) station(T.MathUtils.lerp(rear, end, i / 5), 0, false)
+  const geo = new T.BufferGeometry()
+  geo.setAttribute('position', new T.Float32BufferAttribute(skin, 3))
+  geo.setIndex(faces)
+  geo.computeVertexNormals()
+  tag(mesh(body, geo, color), racer ? 'lacquer' : 'fabric')
+  const rim = right.concat(left.slice(1, -1).reverse())
+  const lip = new T.CatmullRomCurve3(rim, true)
+  tag(mesh(body, new T.TubeGeometry(lip, 72, racer ? 0.028 : 0.047, 8, true),
+    racer ? 0x222a32 : 0x623421), 'leather')
+  const tub: T.Vector3[] = []
+  const floor = (p: T.Vector3) => new T.Vector3(p.x * 0.87, 0.08, p.z)
+  rim.forEach((a, i) => {
+    const b = rim[(i + 1) % rim.length]
+    tub.push(a, b, floor(b), a, floor(b), floor(a), floor(a), floor(b), new T.Vector3(0, 0.08, centre))
+  })
+  tag(mesh(body, new T.BufferGeometry().setFromPoints(tub), racer ? 0x303c42 : 0x47261a), 'leather', true)
+}
 
-  const needleGeo = new T.BoxGeometry(0.011, 0.048, 0.006)
-  needleGeo.translate(0, 0.018, 0)
-  const needleMat = new T.MeshBasicMaterial({ color: 0xb92c1e })
-  const speedNeedle = new T.Mesh(needleGeo, needleMat)
-  speedNeedle.position.set(-0.195, panelY, panelFaceZ + 0.0035)
-  const compassNeedle = new T.Mesh(needleGeo, needleMat)
-  compassNeedle.position.set(0, panelY, panelFaceZ + 0.0035)
+// All cabin furniture except the pivoting control column is baked once.
+function flightDeck(plane: T.Group, body: T.Group, id: AircraftId) {
+  const marine = id === 'seaplane', racer = id === 'monoplane'
+  const trim = marine ? 0xc3cdd0 : racer ? 0x88979e : 0xe0aa59
+  const metal = marine || racer ? 'steel' : 'brass'
+  const hide = marine ? 0x844b34 : racer ? 0x3d322e : 0x874321
+  const inset = marine ? 0xcd9661 : racer ? 0x634736 : 0xae6233
+  const frame = 0x263038
+  const cabin = group(body, 0, marine ? 0.09 : 0.08, marine ? -1.1 : 0.61)
+  const width = marine ? 0.198 : 0.274
+  const height = marine ? 0.57 : racer ? 0.75 : 0.81
+  const base = marine ? 0.12 : racer ? 0.17 : 0.27
+  for (const x of marine ? [-0.25, 0.25] : [0]) {
+    const seat = group(cabin, x, base, 0.095)
+    tag(box(seat, frame, 0, -base / 2, 0, width * 1.66, base, 0.4), 'iron')
+    tag(oval(seat, hide, 0, 0, 0, width, 0.076, 0.26, 16), 'leather')
+    const back = group(seat, 0, 0, 0.206)
+    back.rotation.x = 0.14
+    const h = height - base
+    tag(oval(back, hide, 0, h * 0.5, 0, width, h * 0.61, 0.085, 16), 'leather')
+    for (let i = -2; i <= 2; i++) {
+      tag(oval(back, inset, i * width * 0.3, h * 0.51, -0.062,
+        width * 0.163, h * (0.5 - 0.045 * Math.abs(i)), 0.035, 10), 'leather')
+    }
+    if (racer) {
+      tag(oval(back, hide, 0, h + 0.05, 0, 0.17, 0.132, 0.07, 14), 'leather')
+    }
+    for (const side of [-1, 1]) {
+      const u = side * width * 0.53
+      tag(box(back, racer ? 0xb44c2b : 0xc4a16c, u, h * 0.5, -0.095, 0.043, h * 0.72, 0.012), 'fabric')
+      tag(box(back, trim, u, h * 0.38, -0.11, 0.054, 0.042, 0.013), metal)
+      const pedal = group(cabin, x + side * 0.094, 0.09, -0.45)
+      pedal.rotation.x = -0.4
+      tag(rod(cabin, trim, 0.013, [x + side * 0.094, 0, -0.515], [x + side * 0.094, 0.09, -0.45]), metal)
+      tag(box(pedal, frame, 0, 0, 0, 0.107, 0.16, 0.024), 'rubber')
+      for (const y of [-0.04, 0, 0.04]) tag(box(pedal, trim, 0, y, 0.014, 0.088, 0.009, 0.005), metal)
+    }
+  }
+  const sill = marine ? 0.3 : 0.45
+  for (const side of [-1, 1]) {
+    const x = side * (marine ? 0.578 : 0.35)
+    tag(box(cabin, frame, x, sill / 2, -0.08, 0.065, sill, 0.78), 'iron')
+    tag(box(cabin, hide, x, sill, -0.08, 0.083, 0.037, 0.77), 'leather')
+    if (marine) {
+      tag(rod(cabin, trim, 0.013, [x,0.29,-0.14], [x,0.29,0.08]), metal)
+      tag(box(cabin, 0x315668, x, 0.18, 0, 0.095, 0.14, 0.4), 'fabric')
+    }
+  }
+  const throttleX = marine ? 0 : -0.33
+  const throttleY = marine ? 0.285 : racer ? 0.54 : 0.59
+  tag(box(cabin, frame, throttleX, throttleY / 2, -0.35, 0.105, throttleY, 0.24), 'iron')
+  for (const i of [-1, 1]) {
+    const x = throttleX + 0.024 * i
+    tag(box(cabin, trim, x, throttleY, -0.35, 0.024, 0.01, 0.192), metal)
+    tag(rod(cabin, trim, 0.009, [x, throttleY, -0.35], [x, throttleY + 0.105, -0.35 + i * 0.05]), metal)
+    tag(oval(cabin, i > 0 ? 0xbf3c21 : 0x1b2025, x, throttleY + 0.11, -0.35 + i * 0.05, 0.024, 0.024, 0.032, 10), 'lacquer')
+  }
+  // Close the space under the gauges without blocking the footwell.
+  tag(box(cabin, frame, 0, marine ? 0.29 : 0.49, -0.648, marine ? 1.12 : 0.6, 0.31, 0.065), 'iron')
+  for (const side of [-1, 1]) {
+    const x = side * (marine ? 0.53 : 0.279)
+    const high = marine ? 0.32 : 0.54
+    tag(box(cabin, frame, x, high / 2, -0.635, 0.044, high, 0.087), 'iron')
+    tag(rod(cabin, trim, 0.015, [x, high, -0.61], [side * (marine ? 0.578 : 0.35), sill, -0.38]), metal)
+  }
+  const column = group(plane, marine ? -0.25 : 0, marine ? 0.105 : 0.09, marine ? -1.408 : 0.276)
+  column.name = 'control-column'
+  const top = marine ? 0.325 : racer ? 0.494 : 0.562
+  tag(tube(column, frame, 0, 0.053, 0, 0.033, 0.078, 0.106, 12), 'rubber')
+  tag(rod(column, trim, 0.018, [0,0,0], [0,top,0]), metal)
+  if (marine) {
+    tag(rod(column, frame, 0.02, [-0.127,top,0], [0.127,top,0]), 'iron')
+    for (const x of [-0.127, 0.127]) tag(rod(column, hide, 0.023, [x,top,0], [x,top+0.111,0]), 'leather')
+  } else if (racer) {
+    tag(rod(column, frame, 0.033, [0,top-0.036,0], [0,top+0.085,0.028]), 'rubber')
+    tag(oval(column, 0xd34f29, 0, top+0.092, 0.028, 0.02, 0.015, 0.02, 8), 'lacquer')
+  } else {
+    tag(ring(column, hide, 0, top, 0, 0.078, 0.016, 8, 24), 'leather')
+    tag(rod(column, trim, 0.012, [-0.078,top,0], [0.078,top,0]), metal)
+  }
+  bakeAircraft(column)
+  return (controls?: ControlInputs) => {
+    column.rotation.x = (controls?.liftCmd ?? 0) * 0.17
+    column.rotation.z = -(controls?.steerCmd ?? 0) * 0.21
+  }
+}
 
-  // Right gauge: Real aircraft Attitude Indicator (Artificial Horizon) showing live bank (roll) & pitch ladder
+// Static trim is baked into the fuselage, including the recessed dial sockets.
+function dashboard(body: T.Group, id: AircraftId, y: number, z: number) {
+  const vintage = id === 'biplane'
+  const marine = id === 'seaplane'
+  const width = marine ? 0.84 : 0.68
+  const trim = vintage ? 0xe8b966 : marine ? 0xcad8dc : 0x82919b
+  const finish = vintage ? 'brass' : 'steel'
+  const paint = vintage ? 0x71371d : marine ? 0x215463 : 0x29343c
+  tag(box(body, paint, 0, y - 0.015, z - 0.085, width, 0.22, 0.12), vintage ? 'wood' : 'iron', true)
+  for (const x of [-0.195, 0, 0.195]) {
+    tag(ring(body, 0x191c20, x, y, z - 0.013, 0.072, 0.014, 8, 36), 'rubber')
+    tag(ring(body, trim, x, y, z - 0.006, 0.068, 0.007, 8, 36), finish)
+  }
+  for (const side of [-1, 1]) {
+    const x = side * (width / 2 - 0.024)
+    for (const dy of [-0.097, 0.067]) {
+      tag(oval(body, trim, x, y + dy, z - 0.024, 0.007, 0.007, 0.004, 8), finish)
+    }
+    // Side-mounted switches on the wide marine console, knurled knobs on the narrow panels.
+    const u = side * (marine ? 0.33 : 0.303)
+    for (const dy of marine ? [-0.046, 0.022] : [-0.018]) {
+      tag(ring(body, trim, u, y + dy, z - 0.021, 0.016, 0.004, 6, 16), finish)
+      tag(rod(body, trim, 0.007, [u,y+dy,z-0.024], [u,y+dy+0.009,z+0.006]), finish)
+      tag(oval(body, side < 0 ? 0xa8371d : 0xe8dabc, u, y+dy+0.009, z+0.006, 0.012, 0.012, 0.01, 10), 'lacquer')
+    }
+  }
+}
+
+function buildCockpitInstruments(plane: T.Group, id: AircraftId, panelY: number, panelFaceZ: number) {
+  const updateNavigation = navigationDials(plane, id, panelY, panelFaceZ)
   const horizonUniforms = {
     uRoll: { value: 0 },
     uPitch: { value: 0 },
@@ -708,7 +851,7 @@ function buildCockpitInstruments(plane: T.Group, panelY: number, panelFaceZ: num
           float bar10 = (1.0 - smoothstep(0.015, 0.028, abs(abs(hY) - 0.22))) * step(ax, 0.22);
           float bar20 = (1.0 - smoothstep(0.015, 0.028, abs(abs(hY) - 0.44))) * step(ax, 0.36);
           float bar5  = (1.0 - smoothstep(0.012, 0.024, abs(abs(hY) - 0.11))) * step(ax, 0.11);
-          float ladder = clamp(bar10 + bar20 + bar5, 0.0, 1.0) * smoothstep(0.86, 0.72, r);
+          float ladder = clamp(bar10 + bar20 + bar5, 0.0, 1.0) * (1.0 - smoothstep(0.72, 0.86, r));
           col = mix(col, vec3(0.96, 0.96, 0.92), ladder * 0.9);
 
           if (vP.y > 0.25 && r > 0.82 && r < 0.96) {
@@ -746,9 +889,10 @@ function buildCockpitInstruments(plane: T.Group, panelY: number, panelFaceZ: num
       `,
     }),
   )
-  horizonDisc.position.set(0.195, panelY, panelFaceZ)
-  plane.add(speedTicks, compassTicks, speedNeedle, compassNeedle, horizonDisc)
-  return { speedNeedle, compassNeedle, horizonUniforms }
+  horizonDisc.name = 'attitude'
+  horizonDisc.position.set(0, panelY, panelFaceZ)
+  plane.add(horizonDisc)
+  return { updateNavigation, horizonUniforms }
 }
 
 function buildPilot(plane: T.Group, yOff: number, zOff: number, scarfColor: number, withScarf: boolean) {
@@ -823,7 +967,7 @@ export function biplane(): AircraftCraft {
   tag(rearCollar, 'brass')
   // Forward cowling (brushed satin lacquer) & riveted side cooling louvers
   fuselageBand(body, red, 'lacquer', -1.91, -0.18, biRadius, 12, 32)
-  fuselageBand(body, ruby, 'fabric', -0.18, 1.84, biRadius, 14, 32)
+  openCockpit(body, ruby, biRadius, false)
   fuselageBand(body, ivory, 'lacquer', 1.84, 2.14, biRadius, 4, 32)
   fuselageBand(body, red, 'lacquer', 2.14, 2.36, biRadius, 3, 32)
   fuselageBand(body, ivory, 'lacquer', 2.36, 2.5, biRadius, 3, 32)
@@ -1045,29 +1189,9 @@ export function biplane(): AircraftCraft {
   }
 
   // 6. Tufted Saddle-Leather Cockpit Rim, Mahogany Dashboard, Brass Windscreen & Controls
-  const coaming = ring(body, leather, 0, 0.65, 0.58, 0.48, 0.075, 12, 28)
-  coaming.rotation.x = Math.PI / 2
-  coaming.scale.set(0.96, 1.38, 0.88)
-  tag(coaming, 'leather')
-  tag(oval(body, iron, 0, 0.62, 0.58, 0.44, 0.14, 0.59, 18), 'iron')
-  // Varnished mahogany instrument panel with padded leather glare-shield
-  tag(box(body, wood, 0, 0.85, -0.08, 0.66, 0.22, 0.14), 'wood', true)
+  const moveStick = flightDeck(plane, body, 'biplane')
+  dashboard(body, 'biplane', 0.865, 0.0155)
   tag(oval(body, leather, 0, 0.965, -0.08, 0.35, 0.046, 0.112, 16), 'leather')
-  // Brass throttle lever on left cockpit wall
-  tag(rod(body, brass, 0.011, [-0.34, 0.68, 0.16], [-0.32, 0.82, 0.12]), 'brass')
-  tag(oval(body, leather, -0.32, 0.835, 0.12, 0.028, 0.028, 0.028, 10), 'leather')
-  for (const dx of [-0.195, 0, 0.195]) {
-    const bezel = ring(body, brass, dx, 0.865, -0.002, 0.07, 0.012, 10, 22)
-    tag(bezel, 'brass')
-    if (dx < 0.1) {
-      const face = tube(body, ivory, dx, 0.865, 0.004, 0.062, 0.062, 0.01, 20)
-      face.rotation.x = Math.PI / 2
-      tag(face, 'lacquer')
-      const pin = tube(body, brass, dx, 0.865, 0.013, 0.012, 0.012, 0.01, 10)
-      pin.rotation.x = Math.PI / 2
-      tag(pin, 'brass')
-    }
-  }
   // Faceted brass aero windscreen frame (center + angled winglet sides)
   for (const s of [-1, 1]) {
     tag(rod(body, brass, 0.013, [s * 0.31, 0.95, -0.08], [s * 0.27, 1.07, 0.01]), 'brass')
@@ -1096,7 +1220,7 @@ export function biplane(): AircraftCraft {
   glassPane.rotation.x = -0.62
   plane.add(glassPane)
 
-  const { speedNeedle, compassNeedle, horizonUniforms } = buildCockpitInstruments(plane, 0.865, 0.0155)
+  const { updateNavigation, horizonUniforms } = buildCockpitInstruments(plane, 'biplane', 0.865, 0.0155)
   const { pilot, scarf } = buildPilot(plane, 0, 0, 0xffb325, true)
 
   // Sculpted laminated mahogany 2-blade carved propeller with flush brass tip sheathing
@@ -1176,7 +1300,7 @@ export function biplane(): AircraftCraft {
   return {
     id: 'biplane',
     plane,
-    cockpitEye: [0, 1.14, 0.5],
+    cockpitEye: [0, 1.14, 0.61],
     cockpitLookY: 0.34,
     wingCamOffset: [6.45, 2.28, 1.28],
     smokeTips: [
@@ -1220,8 +1344,8 @@ export function biplane(): AircraftCraft {
       lowerAilerons[1].rotation.x = cs.rightAileron
       elevator.rotation.x = cs.elevator
       rudder.rotation.y = cs.rudder
-      speedNeedle.rotation.z = 2.1 - T.MathUtils.clamp((speed - 10) / 33, 0, 1) * 4.2
-      compassNeedle.rotation.z = yaw
+      moveStick(controls)
+      updateNavigation(speed, yaw)
       horizonUniforms.uRoll.value = visualRoll
       horizonUniforms.uPitch.value = pitch
       if (pilot.visible) {
@@ -1254,7 +1378,6 @@ export function monoplane(): AircraftCraft {
     chrome = 0xcfd9e0,
     tire = 0x1f2125,
     brass = 0xdc9a42,
-    wood = 0x6b3522,
     leather = 0x4a291b,
     navy = 0x1a4256
 
@@ -1330,7 +1453,7 @@ export function monoplane(): AircraftCraft {
   }
 
   // 2. Silky Smooth Riveted Teardrop Monocoque Fuselage + Dorsal Spine & Side Speed Spears
-  fuselageBand(body, skin, 'lacquer', -1.93, 1.85, monoRadius, 22, 36)
+  openCockpit(body, skin, monoRadius, true)
   fuselageBand(body, accent, 'lacquer', 1.85, 2.08, monoRadius, 4, 36)
   fuselageBand(body, cream, 'lacquer', 2.08, 2.24, monoRadius, 3, 36)
   fuselageBand(body, skin, 'lacquer', 2.24, 4.68, monoRadius, 16, 36, false, true)
@@ -1482,28 +1605,10 @@ export function monoplane(): AircraftCraft {
     tag(oval(body, accent, s * 0.071, 0.66, 3.96, 0.01, 0.075, 0.075, 20), 'lacquer')
   }
 
-  // 6. Leather Cockpit Coaming, Varnished Mahogany 3-Gauge Panel & Framed Canopy Arch
-  const monoCoaming = ring(body, leather, 0, 0.6, 0.64, 0.45, 0.068, 12, 28)
-  monoCoaming.rotation.x = Math.PI / 2
-  monoCoaming.scale.set(0.98, 1.5, 0.85)
-  tag(monoCoaming, 'leather')
-  tag(oval(body, iron, 0, 0.58, 0.64, 0.43, 0.13, 0.66, 18), 'iron')
-  tag(box(body, wood, 0, 0.78, -0.14, 0.66, 0.22, 0.14), 'wood', true)
+  // 6. Leather Cockpit Coaming, Gunmetal 3-Gauge Panel & Framed Canopy Arch
+  const moveStick = flightDeck(plane, body, 'monoplane')
+  dashboard(body, 'monoplane', 0.795, -0.0445)
   tag(oval(body, leather, 0, 0.895, -0.14, 0.35, 0.045, 0.11, 16), 'leather')
-  // Side sliding-canopy brass guide rails + throttle lever
-  tag(rod(body, brass, 0.011, [-0.34, 0.62, 0.12], [-0.32, 0.76, 0.08]), 'brass')
-  tag(oval(body, leather, -0.32, 0.775, 0.08, 0.026, 0.026, 0.026, 10), 'leather')
-  for (const dx of [-0.195, 0, 0.195]) {
-    tag(ring(body, brass, dx, 0.795, -0.062, 0.07, 0.012, 10, 22), 'brass')
-    if (dx < 0.1) {
-      const face = tube(body, cream, dx, 0.795, -0.056, 0.062, 0.062, 0.01, 20)
-      face.rotation.x = Math.PI / 2
-      tag(face, 'lacquer')
-      const pin = tube(body, brass, dx, 0.795, -0.047, 0.012, 0.012, 0.01, 10)
-      pin.rotation.x = Math.PI / 2
-      tag(pin, 'brass')
-    }
-  }
   // Curved brushed-steel & brass teardrop canopy bows hugging the glass bubble contour
   // (Front arch sits cleanly ABOVE cockpit eye height y=1.06 for an unobstructed forward horizon!)
   function addCanopyArch(zPos: number, color: number, finish: AircraftFinish, tubeR = 0.014) {
@@ -1553,7 +1658,7 @@ export function monoplane(): AircraftCraft {
   canopyGlass.position.set(0, 0.6, 0.62)
   plane.add(canopyGlass)
 
-  const { speedNeedle, compassNeedle, horizonUniforms } = buildCockpitInstruments(plane, 0.795, -0.0445)
+  const { updateNavigation, horizonUniforms } = buildCockpitInstruments(plane, 'monoplane', 0.795, -0.0445)
   const { pilot } = buildPilot(plane, -0.33, 0.02, 0xd96b27, false)
 
   // Pointed Ogive Polished Brass Spinner Cone + 3-Blade Twisted Brushed-Metal Constant-Speed Propeller
@@ -1679,7 +1784,7 @@ export function monoplane(): AircraftCraft {
   return {
     id: 'monoplane',
     plane,
-    cockpitEye: [0, 1.06, 0.44],
+    cockpitEye: [0, 1.06, 0.55],
     cockpitLookY: 0.36,
     wingCamOffset: [6.85, 1.35, 1.4],
     smokeTips: [
@@ -1724,8 +1829,8 @@ export function monoplane(): AircraftCraft {
       monoFlaps[1].rotation.x = cs.flap
       elevator.rotation.x = cs.elevator
       rudder.rotation.y = cs.rudder
-      speedNeedle.rotation.z = 2.1 - T.MathUtils.clamp((speed - 10) / 44, 0, 1) * 4.2
-      compassNeedle.rotation.z = yaw
+      moveStick(controls)
+      updateNavigation(speed, yaw)
       horizonUniforms.uRoll.value = visualRoll
       horizonUniforms.uPitch.value = pitch
     },
@@ -1755,7 +1860,6 @@ export function seaplane(): AircraftCraft {
   const chrome = 0xcad4dc
   const brass = 0xd69f42
   const cream = 0xfff3dc
-  const wood = 0x5c3620
   const interior = 0x332b24
   const seatLeather = 0x6b4128
 
@@ -1791,6 +1895,7 @@ export function seaplane(): AircraftCraft {
         const prev = rows[i-1], z = frames[i][0]
         for (let j = 0; j < row.length-1; j++) {
           if (!main && j >= 3 && j <= 5) continue
+          if (main && j >= 7 && z > -1.8 && z <= -0.48) continue
           const color = j < 2 ? hullBottom : !main ? skin :
             z <= -3.13 || j === 3 || j === 5 ? accent :
             j >= 7 && (z <= -2.28 || z >= 0.88) ? 0xa9b0b2 : skin
@@ -1817,30 +1922,16 @@ export function seaplane(): AircraftCraft {
     [3.92,0.086,0.105,0.135,0.205,0.46],
   ],true)
 
-  // 2. Angular Panoramic 2-Seat Cabin, Varnished Mahogany 3-Gauge Dashboard & Leather Coaming
-  //    Interior tub & twin side-by-side seat backs
-  tag(box(body, interior, 0, 0.18, -1.28, 1.24, 0.12, 1.5), 'leather', true)
-  for (const s of [-0.22, 0.22]) {
-    tag(box(body, seatLeather, s, 0.42, -0.69, 0.34, 0.44, 0.12), 'leather', true).rotation.x = -0.16
+  for (const side of [-1, 1]) {
+    tag(box(body, interior, side * 0.644, 0.235, -1.14, 0.1, 0.35, 1.32), 'leather')
   }
-  // Varnished mahogany 3-gauge instrument panel, stitched leather glareshield & throttle lever
-  // Leave clearance between the leather brow and the raked windshield.
+  for (const z of [-1.8, -0.48]) tag(box(body, interior, 0, 0.265, z, 1.36, 0.35, 0.032), 'leather')
+  // 2. Angular Panoramic 2-Seat Cabin, Marine Dashboard & Leather Coaming
+  const moveStick = flightDeck(plane, body, 'seaplane')
+  tag(box(body, interior, 0, 0.05, -1.14, 1.24, 0.08, 1.32), 'leather', true)
   const panelZ = -1.775
-  tag(box(body, wood, 0, 0.56, panelZ, 0.84, 0.22, 0.12), 'wood', true)
+  dashboard(body, 'seaplane', 0.575, panelZ + 0.086)
   tag(oval(body, seatLeather, 0, 0.675, panelZ, 0.44, 0.04, 0.095, 16), 'leather')
-  tag(rod(body, brass, 0.011, [-0.34, 0.44, -1.67], [-0.32, 0.58, -1.71]), 'brass')
-  tag(oval(body, seatLeather, -0.32, 0.595, -1.71, 0.025, 0.025, 0.025, 10), 'leather')
-  for (const dx of [-0.195, 0, 0.195]) {
-    tag(ring(body, brass, dx, 0.575, panelZ + 0.068, 0.07, 0.012, 10, 22), 'brass')
-    if (dx < 0.1) {
-      const face = tube(body, cream, dx, 0.575, panelZ + 0.074, 0.062, 0.062, 0.01, 20)
-      face.rotation.x = Math.PI / 2
-      tag(face, 'lacquer')
-      const pin = tube(body, brass, dx, 0.575, panelZ + 0.083, 0.012, 0.012, 0.01, 10)
-      pin.rotation.x = Math.PI / 2
-      tag(pin, 'brass')
-    }
-  }
   // Split windshield, two side lights and the sloping rear fairing use common seams.
   const canopyMat = createGlassMaterial(0.48)
   canopyMat.color.setHex(0x648395)
@@ -2009,7 +2100,7 @@ export function seaplane(): AircraftCraft {
     return indices
   })
 
-  const { speedNeedle, compassNeedle, horizonUniforms } = buildCockpitInstruments(plane, 0.575, panelZ + 0.086)
+  const { updateNavigation, horizonUniforms } = buildCockpitInstruments(plane, 'seaplane', 0.575, panelZ + 0.086)
   const { pilot } = buildPilot(plane, 0, 0, 0xc63226, false)
   pilot.scale.setScalar(0.69)
   pilot.position.set(-0.25,-0.155,-1.48)
@@ -2114,7 +2205,7 @@ export function seaplane(): AircraftCraft {
   return {
     id: 'seaplane',
     plane,
-    cockpitEye: [0, 0.815, -1.1],
+    cockpitEye: [0, 0.84, -1.1],
     cockpitLookY: 0.48,
     wingCamOffset: [6.45, 1.75, 1.25],
     smokeTips: [
@@ -2159,8 +2250,8 @@ export function seaplane(): AircraftCraft {
       flaps[1].rotation.x = cs.flap
       elevator.rotation.x = cs.elevator
       rudder.rotation.y = cs.rudder
-      speedNeedle.rotation.z = 2.1 - T.MathUtils.clamp((speed - 8) / 38, 0, 1) * 4.2
-      compassNeedle.rotation.z = yaw
+      moveStick(controls)
+      updateNavigation(speed, yaw)
       horizonUniforms.uRoll.value = visualRoll
       horizonUniforms.uPitch.value = pitch
     },

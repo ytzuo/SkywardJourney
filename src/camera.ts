@@ -6,7 +6,7 @@ export type AppMode = 'home' | 'flight' | 'photo'
 
 export const flightViews: { id: FlightView; label: string; short: string }[] = [
   { id: 'third', label: '追尾视角', short: '追尾' },
-  { id: 'cockpit', label: '敞篷座舱', short: '座舱' },
+  { id: 'cockpit', label: '驾驶舱', short: '座舱' },
   { id: 'wing', label: '翼尖机位', short: '翼尖' },
 ]
 
@@ -51,6 +51,7 @@ export type CameraPoseArgs = {
   wingCamOffset?: [number, number, number]
   headYaw?: number
   headPitch?: number
+  camYaw?: number
 }
 
 // Pure camera & aircraft placement helper for Home, 3 Flight Views, and 2 Photo Views.
@@ -72,6 +73,7 @@ export function applyCameraPose(args: CameraPoseArgs) {
     wingCamOffset = [6.45, 2.28, 1.28],
     headYaw = 0,
     headPitch = 0,
+    camYaw,
   } = args
 
   if (mode === 'home') {
@@ -94,7 +96,7 @@ export function applyCameraPose(args: CameraPoseArgs) {
 
   if (mode === 'flight') {
     if (flightView === 'cockpit') {
-      // Pilot eye: sits cleanly behind the mahogany 3-gauge dashboard with smooth arrow-key head look.
+      // Pilot eye: sits cleanly behind the three-instrument dashboard with smooth arrow-key head look.
       euler.set(flight.pitch, flight.yaw, flight.visualRoll, 'YXZ')
       localQuat.setFromEuler(euler)
       offset.set(cockpitEye[0], cockpitEye[1], cockpitEye[2]).applyQuaternion(localQuat)
@@ -115,11 +117,13 @@ export function applyCameraPose(args: CameraPoseArgs) {
       cam.lookAt(lookTarget)
       cam.up.set(0, 1, 0)
     } else {
+      const followYaw = camYaw ?? flight.yaw
+      const yawSlip = Math.atan2(Math.sin(flight.yaw - followYaw), Math.cos(flight.yaw - followYaw))
       const d = cam.aspect < 1 ? 17 / cam.aspect : 16.5
-      offset.set(-flight.roll * 2.2, 5.85 - flight.pitch * 8, d).applyAxisAngle(axisY, flight.yaw)
+      offset.set(-flight.roll * 2.0, 5.85 - flight.pitch * 8, d).applyAxisAngle(axisY, followYaw)
       cam.position.copy(flight.pos).add(offset)
       cam.position.y = Math.max(cam.position.y, clearanceAt(cam.position.x, cam.position.z) + 3, 3)
-      cam.rotation.set(flight.pitch * 0.68 - 0.14, flight.yaw, flight.roll * 0.145, 'YXZ')
+      cam.rotation.set(flight.pitch * 0.68 - 0.14, followYaw + yawSlip * 0.45, flight.roll * 0.145, 'YXZ')
     }
     return
   }

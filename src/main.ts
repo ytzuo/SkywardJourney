@@ -103,6 +103,7 @@ let readout = 0
 let guideTime = 0
 let lookX = 0
 let lookY = 0
+let chaseYaw = 0
 let cockpitHeadYaw = 0
 let cockpitHeadPitch = 0
 let zoom = 1
@@ -132,6 +133,7 @@ function disposeScene(oldScene: T.Scene) {
       !hangar.monoplane.plane.getObjectById(obj.id) &&
       !hangar.seaplane.plane.getObjectById(obj.id)
     ) {
+      if (m instanceof T.InstancedMesh) m.dispose()
       m.geometry.dispose()
     }
   })
@@ -300,6 +302,7 @@ function mountChapter(id: ChapterId, startFlight = false, sector = 0) {
     const dep = chapterSpec.departures[0]
     flight.pos.set(dep.x, dep.y, dep.z)
     flight.yaw = dep.yaw
+    chaseYaw = flight.yaw
     setMode('home')
   }
 }
@@ -505,6 +508,7 @@ function draw() {
     wingCamOffset: craft.wingCamOffset,
     headYaw: cockpitHeadYaw,
     headPitch: cockpitHeadPitch,
+    camYaw: chaseYaw,
   })
   craft.animate(
     time,
@@ -516,7 +520,13 @@ function draw() {
     mode === 'home' ? 0 : flight.visualRoll,
     mode === 'home'
       ? { homeShowcase: true, dt: frameDt }
-      : { steerCmd: flight.steerCmd, liftCmd: flight.liftCmd, flap: flight.flap, dt: frameDt },
+      : {
+          steerCmd: flight.steerCmd,
+          liftCmd: flight.liftCmd,
+          rollRate: flight.rollRate,
+          flap: flight.flap,
+          dt: frameDt,
+        },
   )
   const step = world.animate(time, cam, mode === 'home' ? undefined : flight.pos)
   const mist = mode === 'flight' ? world.cloudMist(cam.position) : 0
@@ -627,6 +637,7 @@ function setMode(next: AppMode) {
   }
   syncPhotoUI()
   syncFlightButtons()
+  if (mode === 'flight') chaseYaw = flight.yaw
   projection()
   draw()
   if (mode === 'photo') focus()
@@ -659,6 +670,7 @@ function start(index = 0) {
   flight = new Flight(chapterSpec.clearance, chapterSpec.scenicWaypoints, store.aircraft, chapterSpec.radius)
   flight.pos.set(dep.x, dep.y, dep.z)
   flight.yaw = dep.yaw
+  chaseYaw = flight.yaw
   flightFov = targetFlightFov(flight.speed, store.flightView)
   time = 0
   showThrottle()
@@ -801,6 +813,9 @@ function tick(now: number) {
     const thermal = world.thermalAt(flight.pos.x, flight.pos.y, flight.pos.z)
     inThermal = thermal.strength
     flight.step(dt, clamp(x, -1, 1), clamp(y, -1, 1), th, inThermal)
+    const yawDelta = Math.atan2(Math.sin(flight.yaw - chaseYaw), Math.cos(flight.yaw - chaseYaw))
+    const clampedDelta = clamp(yawDelta, -0.28, 0.28)
+    chaseYaw = flight.yaw - T.MathUtils.damp(clampedDelta, 0, 9.5, dt)
     const groundH = chapterSpec.surfaceHeight(flight.pos.x, flight.pos.z)
 
     const unlockedStamps =

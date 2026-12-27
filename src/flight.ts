@@ -12,8 +12,13 @@ export type FlightProfile = {
   propSpinRate: number
   rollSpinTime: number
   maxRoll: number
-  rollDamp: number
-  turnRate: number
+  rollGain: number
+  levelGain: number
+  maxRollRate: number
+  rollInertiaDamp: number
+  turnG: number
+  cornerSpeed: number
+  turnDrag: number
   maxPitch: number
   pitchDamp: number
   baseSpeed: number
@@ -30,9 +35,14 @@ export const flightProfiles: Record<AircraftId, FlightProfile> = {
     engineDamp: 7,
     propSpinRate: 37,
     rollSpinTime: 0.92,
-    maxRoll: 0.79,
-    rollDamp: 4.4,
-    turnRate: 1.18,
+    maxRoll: 0.84,
+    rollGain: 5.2,
+    levelGain: 2.1,
+    maxRollRate: 2.4,
+    rollInertiaDamp: 10.5,
+    turnG: 22.0,
+    cornerSpeed: 17.5,
+    turnDrag: 1.5,
     maxPitch: 0.61,
     pitchDamp: 3.7,
     baseSpeed: 11,
@@ -46,9 +56,14 @@ export const flightProfiles: Record<AircraftId, FlightProfile> = {
     engineDamp: 10.5,
     propSpinRate: 46,
     rollSpinTime: 0.68,
-    maxRoll: 0.88,
-    rollDamp: 5.8,
-    turnRate: 0.84,
+    maxRoll: 0.9,
+    rollGain: 6.4,
+    levelGain: 1.9,
+    maxRollRate: 3.1,
+    rollInertiaDamp: 12.0,
+    turnG: 20.5,
+    cornerSpeed: 20.0,
+    turnDrag: 1.4,
     maxPitch: 0.65,
     pitchDamp: 4.5,
     baseSpeed: 12.5,
@@ -62,9 +77,14 @@ export const flightProfiles: Record<AircraftId, FlightProfile> = {
     engineDamp: 8.2,
     propSpinRate: 40,
     rollSpinTime: 0.96,
-    maxRoll: 0.74,
-    rollDamp: 4.8,
-    turnRate: 1.08,
+    maxRoll: 0.78,
+    rollGain: 4.8,
+    levelGain: 2.3,
+    maxRollRate: 2.15,
+    rollInertiaDamp: 9.5,
+    turnG: 21.0,
+    cornerSpeed: 16.0,
+    turnDrag: 1.6,
     maxPitch: 0.58,
     pitchDamp: 4.0,
     baseSpeed: 9.5,
@@ -93,6 +113,7 @@ export class Flight {
   yaw = 0
   pitch = 0
   roll = 0
+  rollRate = 0
   speed = 23
   turnBack = false
   onWater = false
@@ -126,6 +147,7 @@ export class Flight {
   setProfile(aircraft: AircraftId) {
     this.profile = flightProfiles[aircraft]
     this.onWater = false
+    this.rollRate = 0
   }
 
   setThrottle(value: number) {
@@ -148,7 +170,7 @@ export class Flight {
     if (!this.isRolling) return this.roll
     const u = this.rollSpin
     const eased = u * u * (3 - 2 * u)
-    return this.roll + this.rollDir * Math.PI * 2 * eased
+    return this.roll - this.rollDir * Math.PI * 2 * eased
   }
 
   triggerRoll(dir: -1 | 1 = 1) {
@@ -197,9 +219,10 @@ export class Flight {
       const delta = Math.atan2(this.pos.x, this.pos.z) - this.yaw
       steer = -clamp(Math.atan2(Math.sin(delta), Math.cos(delta)) * 2, -1, 1)
       lift = clamp((105 - this.pos.y) / 24, -0.5, 0.55)
+      if (Math.abs(steer) > 0.75 && this.pos.y < ceiling - 30) lift = Math.max(lift, 0.25)
     }
     // Track smoothed control-surface commands & automatic speed/climb-scheduled flaps
-    const effectiveSteer = this.isRolling ? -this.rollDir * 0.95 : steer
+    const effectiveSteer = this.isRolling ? this.rollDir * 0.95 : steer
     this.steerCmd = damp(this.steerCmd, clamp(effectiveSteer, -1, 1), 13, dt)
     this.liftCmd = damp(this.liftCmd, clamp(lift, -1, 1), 13, dt)
 
@@ -210,8 +233,14 @@ export class Flight {
     const wantsTakeoff = lift > 0.18 && this.speed >= 14.5
     if (overWater && this.pos.y <= waterY + 0.45 && !wantsTakeoff && !this.isRolling) {
       this.onWater = true
-      this.roll = damp(this.roll, -steer * 0.06, 8.5, dt)
-      this.yaw += -steer * 0.95 * dt
+      const waterSpeedFactor = clamp((this.speed - 1.5) / 8.5, 0.28, 1.0)
+      const highSpeedSpread = 1 / (1 + Math.max(0, this.speed - 11) * 0.06)
+      const waterYawRate = -steer * 1.05 * waterSpeedFactor * highSpeedSpread
+      this.yaw += waterYawRate * dt
+      this.rollRate = 0
+      // Subtle realistic outward heel from centrifugal force on water
+      const targetWaterRoll = clamp(-waterYawRate * this.speed * 0.008, -0.075, 0.075)
+      this.roll = damp(this.roll, targetWaterRoll, 6.5, dt)
       const planingPitch = 0.03 + clamp((this.speed - 4) / 18, 0, 1) * 0.08 + Math.max(0, lift) * 0.16
       this.pitch = damp(this.pitch, planingPitch, 5.5, dt)
       const minW = p.minWaterSpeed ?? 3.5
@@ -231,8 +260,23 @@ export class Flight {
     }
     this.onWater = false
 
-    this.roll = damp(this.roll, -steer * p.maxRoll, p.rollDamp, dt)
-    this.yaw += this.roll * p.turnRate * dt
+    const vEff = Math.max(this.speed, p.minSpeed)
+    const aeroAuth = clamp((vEff - p.minSpeed * 0.45) / (p.cornerSpeed - p.minSpeed * 0.45), 0.55, 1)
+    // 2nd-order roll dynamics with gentle dihedral self-leveling
+    const targetRoll = -steer * p.maxRoll
+    const activeSteer = Math.abs(steer) > 0.01
+    const gain = activeSteer ? p.rollGain : p.levelGain
+    const rollAuth = activeSteer ? 0.65 + 0.35 * aeroAuth : 1
+    const desiredRollRate = clamp((targetRoll - this.roll) * gain, -p.maxRollRate * rollAuth, p.maxRollRate * rollAuth)
+    this.rollRate = damp(this.rollRate, desiredRollRate, p.rollInertiaDamp, dt)
+    this.roll = clamp(this.roll + this.rollRate * dt, -p.maxRoll * 1.06, p.maxRoll * 1.06)
+    // Coordinated banked turn + Bank-and-Yank
+    const cosRoll = Math.max(0.45, Math.cos(this.roll))
+    const sinRoll = Math.sin(this.roll)
+    const tanRoll = sinRoll / cosRoll
+    const liftPull = lift >= 0 ? lift : lift * 0.35
+    const yawRate = ((p.turnG * aeroAuth) / vEff) * (tanRoll + 0.62 * liftPull * sinRoll)
+    this.yaw += yawRate * dt
     // Ease out of dives and climbs before the hard clearance limits.
     const minY = overWater ? waterY : Math.max(5, groundH + 7)
     const margin = lift < 0 ? this.pos.y - minY : ceiling - this.pos.y
@@ -240,11 +284,22 @@ export class Flight {
       overWater && lift > 0 && this.pos.y < waterY + 2
         ? 1
         : clamp(margin / (0.45 * this.speed), 0, 1)
+    const diveAuth = clamp((this.pos.y - minY) / (0.45 * this.speed), 0, 1)
     const climb = lift > 0 ? 0.45 + Math.min(this.engine, cruise) * 1.1 : 1
-    this.pitch = damp(this.pitch, lift * p.maxPitch * authority * climb, p.pitchDamp, dt)
-    // Retain a safe gliding speed at idle. Banking costs a little airspeed.
+    const bankLoss = 1 - Math.cos(this.roll)
+    const bankSink = -bankLoss * 0.26 * diveAuth
+    const climbProjection = lift > 0 ? cosRoll : 1
+    const targetPitch = lift * p.maxPitch * authority * climb * climbProjection + bankSink
+    this.pitch = damp(this.pitch, clamp(targetPitch, -p.maxPitch, p.maxPitch), p.pitchDamp, dt)
+    // Retain a safe gliding speed at idle. Induced drag grows with load factor in banked turns.
+    const loadFactor = 1 / cosRoll + Math.max(0, lift) * Math.abs(sinRoll) * 0.38
+    const inducedDrag = Math.max(0, loadFactor * loadFactor - 1) * p.turnDrag + (this.isRolling ? 1.5 : 0)
     const target =
-      p.baseSpeed + p.throttleSpeed * this.engine - this.pitch * (this.pitch > 0 ? 10 : 14) - this.roll ** 2 * 2 + updraft * 4.5
+      p.baseSpeed +
+      p.throttleSpeed * this.engine -
+      this.pitch * (this.pitch > 0 ? 10 : 14) -
+      inducedDrag +
+      updraft * 4.5
     this.speed = damp(this.speed, clamp(target, p.minSpeed, p.maxSpeed), p.speedDamp, dt)
     // High-lift inboard flaps extend smoothly at slow/approach speeds or low-throttle glide, retract cleanly at cruise+
     const speedSpan = Math.max(1, p.maxSpeed - p.minSpeed)
