@@ -33,7 +33,7 @@ export function createFlightTrails(scene: T.Scene) {
         idx.push(a, b, c, b, d, c)
       }
     }
-    geo.setAttribute('position', new T.BufferAttribute(pos, 3))
+    geo.setAttribute('position', new T.BufferAttribute(pos, 3).setUsage(T.DynamicDrawUsage))
     geo.setAttribute('uv', new T.BufferAttribute(uvs, 2))
     geo.setIndex(idx)
     const uniforms = {
@@ -96,6 +96,7 @@ export function createFlightTrails(scene: T.Scene) {
     })
     const mesh = new T.Mesh(geo, mat)
     mesh.frustumCulled = false
+    mesh.visible = false
     scene.add(mesh)
     const pts = Array.from({ length: N }, () => new T.Vector3())
     const halfs = new Float32Array(N)
@@ -115,6 +116,7 @@ export function createFlightTrails(scene: T.Scene) {
   // Fine multi-sized low-altitude water-skimming spray mist (layered foam and glints)
   const sprayCount = 144
   const sprayMesh = plume('sprayMesh', sprayCount, 0.79, 0xf4fbff, 0.86, true)
+  sprayMesh.visible = false
   scene.add(sprayMesh)
   const sprayData = Array.from({ length: sprayCount }, () => ({
     pos: new T.Vector3(0, -50, 0),
@@ -127,7 +129,12 @@ export function createFlightTrails(scene: T.Scene) {
   let sprayCursor = 0
   let sprayTimer = 0
 
+  let liveSpray = 0
+  let trailSamples = 0
+
   function reset() {
+    liveSpray = trailSamples = sprayCursor = 0
+    sprayMesh.visible = false
     initialized = false
     sprayTimer = 0
     sampleAccum = 0
@@ -135,16 +142,9 @@ export function createFlightTrails(scene: T.Scene) {
       r.mesh.visible = false
       r.halfs.fill(0)
     }
-    for (let i = 0; i < sprayCount; i++) {
-      sprayData[i].age = 9
-      sprayMesh.age.setX(i,1)
-      dummy.scale.setScalar(0.0001)
-      dummy.position.set(0, -50, 0)
-      dummy.updateMatrix()
-      sprayMesh.setMatrixAt(i, dummy.matrix)
-    }
+    for (const sp of sprayData) sp.age = sp.maxAge
+    sprayMesh.age.array.fill(1)
     sprayMesh.age.needsUpdate = true
-    sprayMesh.instanceMatrix.needsUpdate = true
   }
 
   function setColor(hex: number) {
@@ -176,8 +176,8 @@ export function createFlightTrails(scene: T.Scene) {
       return
     }
     clock += dt
-    plane.updateMatrixWorld(true)
-    rightAxis.set(1, 0, 0).transformDirection(plane.matrixWorld).normalize()
+    plane.updateWorldMatrix(true, false)
+    rightAxis.set(1, 0, 0).transformDirection(plane.matrixWorld)
 
     const vortex =
       T.MathUtils.smoothstep(abs(roll), 0.24, 0.65) * 0.65 +
@@ -185,7 +185,17 @@ export function createFlightTrails(scene: T.Scene) {
     const strength = smokeOn ? 1 : min(1, vortex)
     const width = smokeOn ? 0.62 : 0.3 * strength
 
-    if (!initialized) {
+    // Let the last nonzero sample travel to the tail before sleeping.
+    sampleAccum += dt
+    const shift = sampleAccum >= 0.022
+    if (shift) sampleAccum = 0
+    if (width > 0) trailSamples = N
+    else if (shift && trailSamples) trailSamples--
+
+    if (!trailSamples) {
+      for (const r of ribbons) r.mesh.visible = false
+      initialized = false
+    } else if (!initialized) {
       initialized = true
       ribbons.forEach((r, s) => {
         tipWorld.copy(localTips[s]).applyMatrix4(plane.matrixWorld)
@@ -197,12 +207,8 @@ export function createFlightTrails(scene: T.Scene) {
       })
     }
 
-    sampleAccum += dt
-    const shift = sampleAccum >= 0.022
-    if (shift) sampleAccum = 0
-
     curColor.copy(smokeOn ? smokeTint : white)
-    ribbons.forEach((r, s) => {
+    if (trailSamples) ribbons.forEach((r, s) => {
       r.mesh.visible = true
       r.uniforms.tint.value.copy(curColor)
       r.uniforms.opacity.value = smokeOn ? 0.68 : 0.42
@@ -240,7 +246,6 @@ export function createFlightTrails(scene: T.Scene) {
     })
 
     // Fine delicate water-skimming spray droplets when flying low over open lake/sea or taxiing on water
-    sprayMesh.visible = true
     const skimming = onWater || (groundH < -0.2 && plane.position.y < 17.5)
     if (skimming && speed > 1.5) {
       sprayTimer += dt
@@ -252,6 +257,7 @@ export function createFlightTrails(scene: T.Scene) {
         const speedBoost = onWater ? T.MathUtils.clamp(speed / 14, 0.35, 1.55) : 1
         for (let burst = 0; burst < burstCount; burst++) {
           const sp = sprayData[sprayCursor]
+          if (sp.age >= sp.maxAge) liveSpray++
           sprayCursor = (sprayCursor + 1) % sprayCount
           const jitter = ((sprayCursor * 17) % 11) / 11 - 0.5
           if (onWater && burst === 2) {
@@ -287,19 +293,22 @@ export function createFlightTrails(scene: T.Scene) {
         }
       }
     }
+    sprayMesh.visible = liveSpray > 0
+    if (!liveSpray) return
     for (let i = 0; i < sprayCount; i++) {
       const sp = sprayData[i]
+      if (sp.age >= sp.maxAge) continue
       sp.age += dt
       if (sp.age >= sp.maxAge) {
-        dummy.position.set(0, -50, 0)
-        dummy.scale.setScalar(0.0001)
+        liveSpray--
+        sprayMesh.age.setX(i, 1)
+        continue
       } else {
         const u = sp.age / sp.maxAge
         sp.pos.addScaledVector(sp.vel, dt)
         sp.vel.y -= 8.5 * dt
         dummy.position.copy(sp.pos)
         dummy.position.y = max(0.12, dummy.position.y)
-        dummy.rotation.set(u * 2.1, i * 0.7, u * 1.6)
         dummy.scale.setScalar(sp.size * (0.5 + 1.25 * sin(u * Math.PI)) * (1 - u * 0.35))
       }
       dummy.updateMatrix()
@@ -307,6 +316,7 @@ export function createFlightTrails(scene: T.Scene) {
       sprayMesh.setMatrixAt(i, dummy.matrix)
     }
     sprayMesh.age.needsUpdate = true
+    sprayMesh.visible = liveSpray > 0
     sprayMesh.instanceMatrix.needsUpdate = true
   }
 

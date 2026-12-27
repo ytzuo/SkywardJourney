@@ -186,3 +186,27 @@ test('clear morning light keeps directional contrast without midday sky fill',()
     assert.ok(fill.intensity<morning)
   }
 })
+
+test('idle cruise stops trail uploads, wakes on demand and drains water spray', () => {
+  const scene = new T.Scene(), plane = new T.Group()
+  const trails = createFlightTrails(scene)
+  const spray = scene.getObjectByName('sprayMesh')
+  const ribbons = scene.children.filter(o => o !== spray)
+  const versions = () => [spray.age.version, spray.instanceMatrix.version,
+    ...ribbons.map(o => o.geometry.attributes.position.version)]
+  const tick = active => trails.update(1/30, plane, 22, 0, 0, active, true, active)
+  const idle = versions()
+  tick(false)
+  assert.deepEqual(versions(), idle)
+  for (let pass = 0; pass < 2; pass++) {
+    for (let i = 0; i < 60; i++) tick(true)
+    tick(false)
+    assert.ok(scene.children.every(o => o.visible))
+    for (let i = 0; i < 60; i++) tick(false)
+    assert.ok(scene.children.every(o => !o.visible))
+    assert.ok(spray.age.array.every(t => t === 1))
+    const drained = versions()
+    tick(false)
+    assert.deepEqual(versions(), drained)
+  }
+})
