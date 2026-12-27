@@ -11,6 +11,7 @@ const vite = await createServer({
 const { valley, surfaceHeight } = await vite.ssrLoadModule('/src/world.ts')
 const { extent, gorge } = await vite.ssrLoadModule('/src/frontier.ts')
 const { reflectionSize } = await vite.ssrLoadModule('/src/water.ts')
+const { sailingCourse, sloopCycle } = await vite.ssrLoadModule("/src/southBay.ts")
 await vite.close()
 
 const scene = new T.Scene()
@@ -130,4 +131,38 @@ test('looking up skips the reflection render pass', () => {
     },
   }
   water.onBeforeRender(renderer, scene, cam, geometry, material, null)
+})
+
+test('the sloop clears the berth and reefs over its round trip', () => {
+  let farthest = 0
+  assert.deepEqual(sailingCourse(0), sailingCourse(sloopCycle))
+  for (let t = 0; t < sloopCycle; t += .25) {
+    const { x, z, yaw } = sailingCourse(t)
+    farthest = Math.max(farthest, z)
+    const c = Math.cos(yaw), s = Math.sin(yaw)
+    for (const a of [-19, -12, -5, 0, 8, 15, 21]) {
+      for (const b of [-6.5, 0, 6.5]) {
+        const px = x + a*c + b*s, pz = z - a*s + b*c
+        assert.ok(surfaceHeight(px, pz) < -4.5, 'insufficient depth at ' + t)
+        if (pz > 554 && pz < 610) assert.ok(px < 3, 'pier contact at ' + t)
+      }
+    }
+  }
+  assert.ok(farthest > 950)
+})
+
+test('deep water connects the salt wharf to the open sea', () => {
+  const queue = [[0, 580]]
+  const seen = new Set()
+  for (const [x, z] of queue) {
+    if (z >= 1940) return
+    for (const [dx, dz] of [[10, 0], [-10, 0], [0, 10], [0, -10]]) {
+      const u = x + dx, v = z + dz
+      const key = u + ',' + v
+      if (Math.abs(u) > 500 || v < 580 || seen.has(key)) continue
+      seen.add(key)
+      if (surfaceHeight(u, v) < -4) queue.push([u, v])
+    }
+  }
+  assert.fail('no sea passage')
 })

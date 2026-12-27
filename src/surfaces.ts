@@ -1,3 +1,4 @@
+import { detailTexture, reliefShader, groundRelief, buildingRelief } from './detailTexture'
 import * as T from 'three'
 import { matte } from './shapes'
 
@@ -52,26 +53,77 @@ function pigment() {
 
 const grain = pigment()
 type Sky = Record<string, T.IUniform>
-function painted(uniforms: Sky, key: string, vertex: 'position' | 'finish', fragment: string) {
+function painted(uniforms: Sky, key: string, vertex: 'position' | 'finish', fragment: string, farm = false) {
   const m = matte.clone()
   m.customProgramCacheKey = () => key
   m.onBeforeCompile = (shader) => {
-    Object.assign(shader.uniforms, uniforms)
+    Object.assign(shader.uniforms,{streetIndex:{value:null},streetMap:{value:null},
+      streetInfo:{value:new T.Vector2()}},uniforms)
+    shader.uniforms.detailTex = { value: detailTexture }
     shader.uniforms.pigment = { value: grain }
     const attribute = vertex === 'finish' ? 'attribute vec3 finish;\n' : ''
     shader.vertexShader =
-      attribute +
-      'varying vec3 vSurface;\n' +
+      (farm ? 'attribute vec3 farm; varying vec3 vFarm;\n' : '') + attribute +
+      'varying vec3 vSurface,vAirPoint;\n' +
       shader.vertexShader.replace(
         '#include <begin_vertex>',
-        '#include <begin_vertex>\nvSurface = ' + vertex + ';',
+        '#include <begin_vertex>\nvAirPoint=(modelMatrix*\n#ifdef USE_INSTANCING\ninstanceMatrix*\n#endif\nvec4(position,1.)).xyz;\nvSurface = ' + vertex + ';' + (farm ? 'vFarm=farm;' : ''),
       )
     shader.fragmentShader =
-      'varying vec3 vSurface; uniform sampler2D pigment; uniform float windTime,rain,daylight,cloud;\n' +
-      shader.fragmentShader.replace('#include <color_fragment>', '#include <color_fragment>\n' + fragment)
+      (farm ? 'varying vec3 vFarm;\n' : '') +
+      'varying vec3 vSurface,vAirPoint; uniform sampler2D pigment,detailTex,streetIndex,streetMap; uniform vec2 streetInfo; uniform float windTime,rain,daylight,cloud,sunset; uniform vec3 sunDir;\n' +
+      shader.fragmentShader
+        .replace('#include <color_fragment>', '#include <color_fragment>\n' + fragment +
+          (vertex === 'finish' ? buildingRelief : groundRelief))
+        .replace('#include <opaque_fragment>', `
+          vec2 district=vAirPoint.xz/30.;
+          vec3 slot=texture2D(streetIndex,(floor(district)+96.5)/192.).rgb;
+          if(slot.b>.5 && streetInfo.x>0.){
+            vec2 st=(floor(slot.rg*255.+.5)*64.+2.+fract(district)*60.)/(streetInfo.x*64.);
+            vec4 contact=texture2D(streetMap,st);
+            float rise=abs(vAirPoint.y-(contact.a*255.-8.));
+            float low=1.-smoothstep(.65,2.35,rise);
+            float grit=texture2D(detailTex,vAirPoint.xz*.077+vAirPoint.y*.037).g;
+            vec3 patina=streetInfo.y<.5 ? vec3(.74,.64,.51) :
+              (streetInfo.y<1.5 ? vec3(.99,.76,.56) : vec3(.44,.54,.49));
+            outgoingLight*=mix(vec3(1.),patina,low*contact.b*(.35+grit*.61));
+            outgoingLight*=1.-low*(.78*contact.r+.14*rain*contact.b);
+            float evening=1.-smoothstep(.015,.54,daylight);
+            outgoingLight+=vec3(.34,.146,.041)*evening*contact.g*(1.-smoothstep(.6,3.8,rise))
+              *(.75+.4*grit)*(1.-.68*contact.r)*(.44+diffuseColor.rgb);
+          }
+          // Soft moving cloud shadows and low-altitude in-scattering.
+          vec2 drift=vAirPoint.xz*.00135+windTime*vec2(.0028,.0008);
+          float shade=smoothstep(.42,.73,texture2D(detailTex,drift).r);
+          outgoingLight*=1.-shade*daylight*(.155+.19*cloud);
+          vec3 ray=vAirPoint-cameraPosition;
+          float path=length(ray);
+          float forward=pow(max(0.,dot(ray/max(path,.001),sunDir)),5.);
+          float veil=(1.-exp(-path*.00058))*exp(-max(0.,vAirPoint.y)*.008);
+          vec3 air=mix(vec3(.32,.52,.72),vec3(1.,.62,.32),forward);
+          outgoingLight=mix(outgoingLight,air,daylight*veil*(.42+.53*forward)*mix(.14,1.,smoothstep(35.,315.,path)));
+          #include <opaque_fragment>
+        `)
+        .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n' + reliefShader)
   }
   return m
 }
+
+// World-space bedding continues across the terrain, free-standing mesas and arch.
+const sandstone = `
+      vec3 q=vAirPoint;
+      vec2 plane=q.xz+q.y*vec2(.28,-.42);
+      vec4 erosion=texture2D(detailTex,plane/47.);
+      vec4 gritRock=texture2D(detailTex,plane/6.);
+      float bed=q.y+.035*q.x+2.6*sin(q.z*.033+q.x*.014)+.85*sin(q.x*.08)+1.55*erosion.r;
+      float band=sin(bed*.37+.6*sin(bed*.18))+.47*sin(.92*bed+1.2);
+      float fineBed=sin(3.15*bed+2.*erosion.b)*(1.-smoothstep(.3,1.1,fwidth(bed)));
+      float ochre=smoothstep(.64,1.33,band);
+      float incision=smoothstep(.65,.84,erosion.b+.13*gritRock.r);
+      vec3 strataColor=mix(vec3(.81,.60,.64),vec3(1.08,1.11,1.),smoothstep(-1.,.6,band));
+      strataColor=mix(strataColor,vec3(1.28,1.47,1.61),ochre*.74);
+      strataColor*=1.+.068*fineBed+.34*(erosion.r-.5)+.22*(gritRock.g-.5)-.26*incision;
+`
 
 export function landscape(uniforms: Sky, snowCap = true) {
   return painted(
@@ -94,33 +146,32 @@ export function landscape(uniforms: Sky, snowCap = true) {
     float hillShade=.86+.14*cos(p.x*.038+sin(p.y*.05));
     float patchField=sin(.04*p.x+.025*p.y)+cos(.034*p.y-.02*p.x)+(broad.r-.5)*.62+(fleck.r-.5)*.22;
     vec3 meadowBase=base;
-    meadowBase=mix(meadowBase,vec3(.084,.296,.117)*hillShade,smoothstep(-.18,-.92,patchField)*valleyMask);
+    meadowBase=mix(meadowBase,vec3(.084,.296,.117)*hillShade,(1.-smoothstep(-.92,-.18,patchField))*valleyMask);
     meadowBase=mix(meadowBase,vec3(.665,.468,.086)*hillShade,smoothstep(.20,.96,patchField)*valleyMask);
+    ${snowCap ? '' : `
+    float arid=smoothstep(750.,1050.,-p.y)*(1.-smoothstep(780.,1080.,abs(p.x)));
+    meadowBase=mix(meadowBase,base,arid);
+    float dunePhase=(p.x*.51+p.y*.81)+9.*broad.r+sin(p.y*.064)*2.;
+    float ripple=(1.-smoothstep(.65,2.1,fwidth(dunePhase)))*sin(dunePhase);
+    meadowBase*=1.+arid*.082*ripple;
+    `}
     vec3 meadow=meadowBase*(1.+mottling+.58*(fleck.b-.5)+.33*(fine.b-.5));
     meadow*=1.+.054*sin(.48*p.x+.29*p.y+windTime*2.2+fleck.r)*(.6+rain);
     meadow+=vec3(.064,.033,.002)*smoothstep(.65,.94,broad.r);
-    // Cultivated strips on the east bank, cut by the mill lane.
-    vec2 field=mat2(.96,.28,-.28,.96)*(p-vec2(151.,114.));
-    float edge=max(abs(field.x)-19.,abs(field.y)-44.)+fleck.r;
-    float row=.5+.5*cos(field.x*3.4+sin(field.y*.1+windTime*1.5));
-    float rows=mix(row,.5,smoothstep(.35,1.6,fwidth(field.x)));
-    vec3 crop=mix(vec3(.68,.395,.075),vec3(.29,.415,.075),step(0.,field.y));
-    float plot=(1.-smoothstep(-2.,0.,edge))*smoothstep(.65,1.6,abs(field.y));
-    meadow=mix(meadow,crop*(.81+.34*rows+mottling+.36*(fleck.b-.5)),plot*.92);
-    float track=abs(p.y-111.-7.*sin((p.x-86.)*.075));
-    float path=(1.-smoothstep(1.45,2.45,track+fleck.r*.65))*smoothstep(76.,87.,p.x)*(1.-smoothstep(216.,234.,p.x));
-    meadow=mix(meadow,vec3(.74,.48,.22)*(1.+mottling+.46*(fine.a-.5)),path);
+    // The mill rows and paths now have physical meshes. Keep their former
+    // painted footprints off the new village and the second chapter.
     vec3 sand=vec3(.79,.565,.282)*(1.+mottling+.55*(fleck.a-.5));
     float distanceFade=1.-smoothstep(200.,650.,length(vViewPosition));
     float strata=sin(height*.83+p.x*.15+1.7*broad.r)*(1.-smoothstep(.4,2.,fwidth(height)));
     vec3 rock=base*(1.+distanceFade*(mottling+.28*(fleck.a-.5)+.07*strata));
     diffuseColor.rgb=mix(mix(meadow,sand,shore),rock,stone);
-    float canyonMask=smoothstep(745.,845.,p.x)*(1.-smoothstep(525.,625.,abs(p.y)));
-    if(canyonMask>.001){
-      float layers=sin(height*.48+sin(p.x*.045)*1.6)+.35*sin(height*1.13);
-      diffuseColor.rgb*=1.+.14*layers*canyonMask;
-    }
     diffuseColor.rgb=mix(base,diffuseColor.rgb,1.-smoothstep(165.,215.,height));
+    ${snowCap ? `
+    float canyonMask=smoothstep(745.,845.,p.x)*(1.-smoothstep(525.,625.,abs(p.y)))*smoothstep(2.,9.,height);
+    if(canyonMask>.001){
+      ${sandstone}
+      diffuseColor.rgb=mix(diffuseColor.rgb,base*strataColor,canyonMask);
+    }` : ''}
     ${
       snowCap
         ? `if(p.y< -740. && abs(p.x)<708.){
@@ -132,17 +183,166 @@ export function landscape(uniforms: Sky, snowCap = true) {
     }
     // Soft drifting cloud shadows sweeping across sunlit hillsides and valleys.
     vec2 cloudUv=(p+vec2(-windTime*14.,windTime*7.5))/420.;
-    float c1=texture2D(pigment,cloudUv).r;
-    float c2=texture2D(pigment,cloudUv*.47+vec2(.31,-.19)).r;
+    float c1=texture2D(detailTex,cloudUv).b;
+    float c2=texture2D(detailTex,cloudUv*2.17+vec2(.31,-.19)).b;
     float cloudShadow=smoothstep(.46,.76,c1*.6+c2*.4)*daylight*(1.-cloud*.72)*(1.-rain*.8);
     diffuseColor.rgb*=1.-.22*cloudShadow;
   `,
   )
 }
 
+/**
+ * Dedicated Southeast Asian Archipelago terrain shader.
+ * Avoids Chapter 1's hardcoded valley farmland/road/canyon coordinates and adds
+ * wet-sand tidal bands, vertical karst limestone fluting, urban paving grain,
+ * volcanic ash/basalt roughness variation, and drifting tropical cloud shadows.
+ */
+export function archipelagoGround(uniforms: Sky, farm=false) {
+  return painted(
+    uniforms,
+    farm ? 'nanyang-paddies' : 'nanyang-archipelago-ground',
+    'position',
+    `
+    vec2 p=vSurface.xz;
+    float height=vSurface.y;
+    vec2 slope=p+vec2(.38,-.59)*height;
+    vec4 broad=texture2D(pigment,slope/142.);
+    vec4 fleck=texture2D(pigment,slope/27.);
+    vec4 fine=texture2D(pigment,slope/8.5);
+    float mottling=(broad.r-.5)*.20+(fleck.r-.5)*.16+(fine.g-.5)*.14;
+    float distFade=1.-smoothstep(240.,780.,length(vViewPosition));
+    vec3 base=diffuseColor.rgb;
+
+    // Wet tidal shoreline darkening just above sea level (h in [0.0, 2.3])
+    float wetBand=smoothstep(-0.3,0.4,height)*(1.-smoothstep(1.3,2.8,height+fleck.r*.6));
+    base=mix(base,base*vec3(.74,.71,.66),wetBand*.62);
+
+    // Subtle organic grain across coastal grasses, rainforest slopes & savanna
+    float grassMask=smoothstep(2.6,6.0,height)*(1.-smoothstep(74.,115.,height));
+    vec3 grassTex=base*(1.+mottling*1.28+.62*(fleck.b-.5)+.38*(fine.b-.5));
+    grassTex*=1.+.048*sin(.42*p.x+.31*p.y+windTime*2.0+fleck.r)*(.5+rain);
+    float slopeStrata=sin(height*.95+broad.r*2.4)*distFade;
+    grassTex=mix(grassTex,grassTex*vec3(.82,.78,.68)*(1.+.08*slopeStrata),smoothstep(.45,.92,abs(dFdy(height))*2.8)*grassMask*.35);
+    vec3 col=mix(base*(1.+mottling*.72),grassTex,grassMask);
+
+    // North Emerald Karst vertical limestone fluting & mossy streaks (z < -850)
+    float karstMask=smoothstep(860.,1020.,-p.y)*(1.-smoothstep(560.,740.,abs(p.x)))*smoothstep(5.5,14.,height)*(1.-smoothstep(52.,68.,height));
+    if(karstMask>.001){
+      float flutes=sin(p.x*.28+p.y*.22+2.1*broad.r)*.5+.5;
+      float strata=sin(height*.62+1.8*broad.r);
+      float moss=smoothstep(.58,.86,broad.r+.18*fleck.r)*karstMask;
+      col*=1.+.12*(flutes-.5)+.06*strata*distFade;
+      col=mix(col,vec3(.20,.37,.22)*(1.+mottling),moss*.48);
+    }
+
+    // Center Nanyang Port granite cobble/flagstone paving with crisp mortar seams & damp patches
+    float portMask=(1.-smoothstep(200.,265.,abs(p.y)))*smoothstep(-275.,-240.,p.x)*(1.-smoothstep(-34.,-22.,p.x))*smoothstep(2.0,3.0,height)*(1.-smoothstep(21.5,23.5,height));
+    float benchMask=(1.-smoothstep(4.6,5.8,height))+smoothstep(10.2,11.0,height)*(1.-smoothstep(12.6,13.6,height))+smoothstep(18.2,19.0,height)*(1.-smoothstep(21.2,22.4,height));
+    portMask*=clamp(benchMask,0.,1.);
+    if(portMask>.001){
+      vec2 tileUv=p/2.6;
+      vec2 cellId=floor(tileUv+vec2(0.,.5*mod(floor(tileUv.x),2.)));
+      vec2 tf=fract(tileUv+vec2(0.,.5*mod(floor(tileUv.x),2.)));
+      vec2 aa=fwidth(tileUv);
+      float seam=max(1.-smoothstep(.02,.08+aa.x*.5,min(tf.x,1.-tf.x)),1.-smoothstep(.02,.08+aa.y*.5,min(tf.y,1.-tf.y)));
+      float blockVar=fract(sin(dot(mod(cellId,256.),vec2(12.9898,78.233)))*43758.5453)-.5;
+      float damp=smoothstep(.56,.88,broad.r+.15*fleck.b);
+      vec3 stoneCol=col*mix(vec3(.92,.91,.90),vec3(1.06,1.01,.93),.5+blockVar);
+      stoneCol*=1.+.18*(fine.a-.5)+.14*(fleck.r-.5)+.16*blockVar*distFade-.24*seam*distFade;
+      stoneCol*=mix(1.,.80,damp*.55);
+      col=mix(col,stoneCol,portMask*.92);
+    }
+
+    ${farm ? `
+    // Continuous contour coordinates on the actual terrain. Keep water in the
+    // diffuse pass so the low sun and tree shadows still affect flooded plots.
+    float u=vFarm.x;
+    float bank=vFarm.z;
+    float rowAA=fwidth(u)*29.;
+    if(vFarm.y>.02){
+      float f=fract(u);
+      float tier=floor(u);
+      float cycle=sin(tier*2.3+step(-25.+34.*sin((p.x-1400.)*.012),p.y)*2.);
+      float crop=.5+.5*cycle;
+      vec3 rice=mix(vec3(.14,.39,.061),vec3(.61,.59,.117),smoothstep(.34,1.,crop));
+      float rowWave=.5+.5*cos(182.21*u+fine.r*.76+.22*sin(windTime+p.y*.35));
+      float stems=(rowWave-.5)*(1.-smoothstep(.12,.8,rowAA));
+      rice*=.97+.29*stems+.43*(fleck.b-.5)+.26*(broad.r-.5)+.24*(fine.g-.5);
+      float rows=sin(p.x*.74+p.y*1.39+windTime*1.2+fleck.r*2.);
+      float skyMix=pow(1.-clamp(normalize(cameraPosition-vSurface).y,0.,1.),2.);
+      vec3 flooded=mix(vec3(.057,.214,.16),vec3(.21,.41,.39),skyMix);
+      flooded*=.94+.28*(broad.r-.5)+.08*rows*distFade+.18*stems;
+      float wet=1.-smoothstep(-.38,-.17,cycle);
+      vec3 plot=mix(rice,flooded,wet);
+      float lip=smoothstep(.015,.065,f)*(1.-smoothstep(.086,.145,f));
+      float fieldTop=smoothstep(.085,.145,f)*(1.-smoothstep(.76,.815,f));
+      vec3 earth=mix(vec3(.069,.139,.034),vec3(.17,.26,.057),f);
+      earth*=.9+.37*(fleck.g-.5)+.43*(broad.r-.5);
+      vec3 strip=mix(earth,plot,fieldTop);
+      strip=mix(strip,vec3(.32,.425,.076)*(1.+mottling),lip*.95);
+      float margin=smoothstep(.1,4.2,bank);
+      vec3 edge=mix(vec3(.036,.17,.152)*(1.+.13*rows),earth,smoothstep(-.72,.65,bank));
+      col=mix(col,mix(edge,strip,margin),smoothstep(.925,.999,vFarm.y));
+    }
+    ` : ''}
+
+    // South Volcanic ash & basalt strata grain (z > 1050)
+    float volMask=smoothstep(1050.,1250.,p.y)*smoothstep(26.,42.,height);
+    if(volMask>.001){
+      float bed=height*.46+p.x*.037+p.y*.026+broad.r*2.4+fleck.r*.66;
+      float layer=smoothstep(.67,.98,sin(bed))*(1.-smoothstep(.6,2.,fwidth(bed)));
+      float veins=smoothstep(.46,.8,fleck.r+.12*fine.g)*layer;
+      col*=1.+volMask*(.21*layer+.3*(fine.g-.5)+.26*(fleck.r-.5));
+      col+=volMask*veins*vec3(.065,.036,.013)*smoothstep(57.,80.,height);
+    }
+
+    // Soft drifting tropical cloud shadows across islands and ridges
+    vec2 cloudUv=(p+vec2(-windTime*13.,windTime*7.2))/440.;
+    float c1=texture2D(detailTex,cloudUv).b;
+    float c2=texture2D(detailTex,cloudUv*2.17+vec2(.31,-.19)).b;
+    float cloudShadow=smoothstep(.46,.76,c1*.6+c2*.4)*daylight*(1.-cloud*.72)*(1.-rain*.8);
+    col*=1.-.21*cloudShadow;
+    diffuseColor.rgb=col;
+  `, farm,
+  )
+}
+
 // Keep local, metre-scaled UVs and a material ID through the static geometry merge.
-const finishes = { stone: 1, plaster: 2, tile: 3, wood: 4, panes: 5, lit: 6 }
+const finishes = { stone: 1, plaster: 2, tile: 3, wood: 4, panes: 5, lit: 6, sandstone: 12, basalt: 13, steel: 14 }
+// Rock strata use world coordinates, including on non-UV sculpted meshes.
+export function rockFinish(mesh: T.Mesh, kind: 'sandstone' | 'basalt') {
+  const geo = mesh.geometry
+  const attr = geo.getAttribute('finish') ?? new T.BufferAttribute(new Float32Array(geo.attributes.position.count * 3), 3)
+  for (let i = 0; i < attr.count; i++) attr.setZ(i, finishes[kind])
+  geo.setAttribute('finish', attr)
+}
+
 export function finish(mesh: T.Mesh<T.BoxGeometry | T.CylinderGeometry>, kind: keyof typeof finishes) {
+  // Profile actual clay ribs across the ridge. Only broad thin roof sheets
+  // receive extra segments. Gable ends, fascia and zinc sheets stay flat.
+  let acrossZ = false
+  if (kind === 'tile' && mesh.geometry instanceof T.BoxGeometry) {
+    const {width:w,height:h,depth:d}=mesh.geometry.parameters
+    if (Math.min(w,d)>1.4 && Math.max(w,d)>3 && h<1.25) {
+      acrossZ=d>w
+      const count=Math.min(48,Math.max(4,Math.round(Math.max(w,d)/0.68)))
+      const sheet=new T.BoxGeometry(w,h,d,acrossZ?1:count*4,1,acrossZ?count*4:1)
+      const {position,normal}=sheet.attributes
+      for(let i=0;i<position.count;i++) {
+        if(position.getY(i)<0) continue
+        const u=acrossZ ? position.getZ(i)/d : position.getX(i)/w
+        const angle=(u+.5)*count*Math.PI*2
+        position.setY(i,h*.5+.081*(1-Math.cos(angle)))
+        if(normal.getY(i)>.9) {
+          const slope=-.081*Math.sin(angle)*count*2*Math.PI/Math.max(w,d)
+          const len=Math.hypot(1,slope)
+          normal.setXYZ(i,acrossZ?0:slope/len,1/len,acrossZ?slope/len:0)
+        }
+      }
+      mesh.geometry.dispose()
+      mesh.geometry=sheet
+    }
+  }
   const geo = mesh.geometry
   const uv = geo.attributes.uv
   const detail = new Float32Array(uv.count * 3)
@@ -152,7 +352,7 @@ export function finish(mesh: T.Mesh<T.BoxGeometry | T.CylinderGeometry>, kind: k
     if (geo instanceof T.BoxGeometry) {
       const { width, height, depth } = geo.parameters
       const n = geo.attributes.normal
-      w = Math.abs(n.getX(i)) > 0.5 ? depth : width
+      w = Math.abs(n.getX(i)) > 0.99 ? depth : width
       h = Math.abs(n.getY(i)) > 0.5 ? depth : height
     } else {
       const { radiusTop, radiusBottom, height } = geo.parameters
@@ -161,6 +361,10 @@ export function finish(mesh: T.Mesh<T.BoxGeometry | T.CylinderGeometry>, kind: k
     }
     detail[3 * i] = uv.getX(i) * w
     detail[3 * i + 1] = uv.getY(i) * h
+    if (acrossZ && geo.attributes.normal.getY(i)>.5) {
+      detail[3*i] = uv.getY(i)*h
+      detail[3*i+1] = uv.getX(i)*w
+    }
     detail[3 * i + 2] = finishes[kind]
   }
   geo.setAttribute('finish', new T.BufferAttribute(detail, 3))
@@ -179,11 +383,11 @@ export function architecture(uniforms: Sky) {
     vec4 wash=texture2D(pigment,uv/19.+vec2(.17,.43));
     float value=1.;
     vec3 warmTint=vec3(1.);
-    if(kind>.5){
+    if(kind>.5 && kind<6.5){
       vec2 size=kind<1.5?vec2(2.65,1.24):kind<2.5?vec2(3.2,2.4):vec2(.68,.56);
       vec2 cell=uv/size;
       vec2 aa=fwidth(cell);
-      cell.x+=.5*mod(floor(cell.y),2.);
+      if(kind<1.5) cell.x+=.5*mod(floor(cell.y),2.);
       vec2 f=fract(cell);
       vec2 border=min(f,1.-f);
       float tint=fract(sin(dot(mod(floor(cell),256.),vec2(17.13,31.7)))*435.8)-.5;
@@ -191,20 +395,24 @@ export function architecture(uniforms: Sky) {
       float fade=1.-smoothstep(.28,1.,max(aa.x,aa.y));
       float grain=(dust.r-.5)*.085+(dust.g-.5)*.13;
       if(kind<1.5){
-        // Dressed ashlar masonry stone with subtle warm-cool block variation
-        value=1.+grain+fade*(tint*.28+.10*(f.y-.5))-.38*max(joint.x,joint.y);
-        warmTint=mix(vec3(.96,.95,.93),vec3(1.04,1.01,.96),.5+tint);
+        // Dressed ashlar masonry stone with deeper mortar joints & warm-cool block variation
+        value=1.+grain+fade*(tint*.34+.12*(f.y-.5))-.46*max(joint.x,joint.y);
+        warmTint=mix(vec3(.94,.93,.91),vec3(1.06,1.01,.94),.5+tint);
       }else if(kind<2.5){
-        // Painterly hand-troweled lime plaster / shikkui stucco (no harsh brick grid!)
-        float plasterWash=(wash.r-.5)*.12+(dust.r-.5)*.06+(dust.g-.5)*.06;
-        float basePatina=1.-smoothstep(0.,1.6,uv.y);
-        value=.98+plasterWash-.08*basePatina;
-        warmTint=mix(vec3(1.02,1.00,.97),vec3(.97,.95,.92),wash.b);
+        // Weathered tropical lime plaster with damp lower moss patina & rain streaking
+        float plasterWash=(wash.r-.5)*.18+(dust.r-.5)*.09+(dust.g-.5)*.08;
+        float rainStreak=sin(uv.x*1.7+wash.r*5.2)*.5+.5;
+        float streakMask=smoothstep(.45,.92,wash.g)*rainStreak;
+        float basePatina=1.-smoothstep(0.,2.2,uv.y);
+        value=.97+plasterWash-.22*basePatina-.09*streakMask;
+        warmTint=mix(vec3(1.02,1.00,.97),vec3(.88,.87,.78),basePatina*.65+streakMask*.28);
       }else if(kind<3.5){
-        // Sculpted overlapping barrel roof tiles with crisp ridge highlight & deep lap shadow
-        float barrel=.5+.5*cos(f.x*6.28318);
-        value=.91+grain+fade*(tint*.24+(barrel-.5)*.36+.34*(.5-f.y))-.48*joint.y-.16*joint.x;
-        warmTint=mix(vec3(.95,.96,.98),vec3(1.05,1.00,.94),.5+tint);
+        // Sculpted overlapping barrel roof tiles with crisp ridge highlight, deep lap shadow & mossy patina
+        float barrel=.5-.5*cos(f.x*6.28318);
+        float tileMoss=smoothstep(.60,.92,wash.r+.22*dust.r);
+        value=.90+grain+fade*(tint*.28+(barrel-.5)*.40+.38*(.5-f.y))-.56*joint.y-.20*joint.x;
+        warmTint=mix(vec3(.93,.95,.96),vec3(1.06,1.00,.92),.5+tint);
+        warmTint=mix(warmTint,vec3(.78,.82,.72),tileMoss*.32);
       }else if(kind<4.5){
         // Warm timber planks with organic grain streaks
         float band=uv.x*2.4;
@@ -224,10 +432,68 @@ export function architecture(uniforms: Sky) {
         value=mix(glowGrad,.38,muntin*.72);
       }
     }
-    if(kind>4.5){
+    if(kind>13.5){
+      vec2 plate=uv/vec2(5.4,1.55);
+      plate.x+=.5*mod(floor(plate.y),2.);
+      vec2 edge=min(fract(plate),1.-fract(plate));
+      float weld=1.-smoothstep(.008,.037,min(edge.x*3.,edge.y));
+      float rust=smoothstep(.61,.83,texture2D(detailTex,uv*vec2(.55,.095)).r+.17*dust.g);
+      value=1.+.27*(wash.r-.5)-.21*weld*(1.-smoothstep(.08,.4,fwidth(plate.y)));
+      warmTint=mix(vec3(1.),vec3(1.62,.74,.44),rust*.67);
+    }else if(kind>12.5){
+      vec2 face=vAirPoint.xz+vAirPoint.y*vec2(.64,-.32);
+      vec4 basalt=texture2D(detailTex,face/8.);
+      float tide=smoothstep(.52,3.15,vAirPoint.y+basalt.r);
+      value=(.61+.39*tide)*(1.+.45*(basalt.r-.5)+.26*(basalt.g-.5)+.085*sin(vAirPoint.y*5.+basalt.b*2.));
+      warmTint=mix(vec3(.69,.94,.91),vec3(1.05,1.,.93),tide);
+    }else if(kind>11.5){
+      ${sandstone}
+      warmTint=strataColor;
+      value=1.+.32*(erosion.r-.5)-.25*incision;
+    }else if(kind>8.5){
+      // Pisé lifts are continuous across the tower corners. Eroded lime
+      // plaster reveals staggered mud bricks only where its surface has worn.
+      vec2 offset=vAirPoint.xz+vAirPoint.y*vec2(.31,.22);
+      vec4 clay=texture2D(detailTex,offset/21.);
+      vec4 grit=texture2D(detailTex,uv/5.3);
+      float wear=clay.b*.61+clay.r*.27+grit.r*.12;
+      float visible=1.-smoothstep(.11,.61,max(fwidth(uv.x),fwidth(uv.y)));
+      float bed=uv.y*.93+.065*(clay.r-.5)+.052*(grit.r-.5);
+      float joint=abs(fract(bed+.5)-.5);
+      float seam=(1.-smoothstep(.008,.048+fwidth(bed)*.43,joint))*visible;
+      float lift=fract(sin(floor(bed)*17.17)*135.63)-.5;
+      vec2 brick=vec2(uv.x*.93,uv.y*2.36)+.064*grit.rg;
+      brick.x+=.5*mod(floor(brick.y),2.);
+      vec2 edge=abs(fract(brick+.5)-.5);
+      float mortar=(1.-smoothstep(.016,.09,min(edge.x,edge.y)))*visible;
+      float wornClay=smoothstep(.52,.68,wear);
+      float stains=texture2D(detailTex,vec2(uv.x/10.,uv.y/55.)).r;
+      float foot=1.-smoothstep(-.3,2.8,uv.y+1.35*(clay.r-.5));
+      float chips=smoothstep(.62,.77,grit.g)*visible;
+      value=1.+.42*(clay.r-.5)+.39*(wear-.5)+.36*(grit.g-.5)-.18*chips;
+      if(kind<10.5){
+        float bare=kind<9.5?.95:.23;
+        value+=bare*(.16*lift-.26*seam)+.25*(stains-.5)-.27*foot;
+        value-=wornClay*(.12+.28*mortar)*(kind<9.5?.47:1.);
+        warmTint=mix(vec3(1.07,1.08,1.04),vec3(.90,.79,.72),wornClay*.75+foot*.24);
+      }else{
+        value+=.28*(grit.r-.5)+.15*(clay.b-.5);
+        warmTint=mix(vec3(1.),vec3(1.07,1.12,1.21),wornClay);
+      }
+    }else if(kind>6.5){
+      // Metric coordinates run along the contours and across each paddy.
+      float stalk=uv.y*1.12+.065*sin(uv.x*1.8+windTime);
+      float line=smoothstep(.18,.44,abs(fract(stalk)-.5));
+      float fadeRows=1.-smoothstep(.06,.68,fwidth(stalk));
+      float wave=sin(uv.x*3.7+uv.y*.6+wash.r*5.+windTime*1.6);
+      value=kind<7.5 ? 1.+(.21-.45*line)*fadeRows+.38*(dust.b-.5)
+                      : 1.+.11*wave*fadeRows+.28*(wash.r-.5);
+    }else if(kind>4.5){
       float flicker=fract(sin(dot(floor(uv*.45),vec2(12.9898,78.233)))*43758.5453);
-      float dusk=smoothstep(.45+flicker*.32,0.,daylight);
-      totalEmissiveRadiance+=vec3(1.,.52,.14)*(.14+dusk*1.95)*value;
+      float dusk=1.-smoothstep(0.,.45+flicker*.32,daylight);
+      vec3 glow=mix(vec3(1.,.52,.14),vec3(.96,.19,.035),
+        (1.-smoothstep(.045,.28,diffuseColor.g))*smoothstep(.36,.65,diffuseColor.r));
+      totalEmissiveRadiance+=glow*(.055+dusk*1.23)*value;
     }
     diffuseColor.rgb*=warmTint*value;
   `,

@@ -1,3 +1,5 @@
+import { detailTexture } from './detailTexture'
+import { plume } from './particles'
 import * as T from 'three'
 import { tau } from './shapes'
 
@@ -35,6 +37,7 @@ export function createFlightTrails(scene: T.Scene) {
     geo.setAttribute('uv', new T.BufferAttribute(uvs, 2))
     geo.setIndex(idx)
     const uniforms = {
+      noiseMap: { value: detailTexture },
       tint: { value: white.clone() },
       opacity: { value: 0.45 },
       style: { value: 0 },
@@ -53,6 +56,7 @@ export function createFlightTrails(scene: T.Scene) {
         }
       `,
       fragmentShader: `
+        uniform sampler2D noiseMap;
         uniform vec3 tint;
         uniform float opacity;
         uniform float style;
@@ -60,10 +64,11 @@ export function createFlightTrails(scene: T.Scene) {
         varying vec2 vUv;
         void main() {
           // Soft feathered edges across ribbon width + organic wispy fade along the tail
-          float edge = sin(vUv.y * 3.14159265);
+          vec4 curl=texture2D(noiseMap,vec2(vUv.x*1.4-clock*.38,vUv.y*.22+clock*.04));
+          float edge = sin(clamp(vUv.y+(curl.b-.5)*.34*(1.-vUv.x),0.,1.)*3.14159265);
           edge = pow(max(edge, 0.0), 1.65);
-          float tail = pow(vUv.x, 1.45) * smoothstep(1.0, 0.94, vUv.x);
-          float wisp = 0.82 + 0.18 * sin(vUv.x * 26.0 + vUv.y * 4.0);
+          float tail = pow(vUv.x, 1.45) * (1.-smoothstep(.94,1.,vUv.x));
+          float wisp = .42+.53*curl.r+.39*curl.b;
           vec3 col = tint;
           float extraGlow = 1.0;
           if (style > 0.5 && style < 1.5) {
@@ -107,14 +112,9 @@ export function createFlightTrails(scene: T.Scene) {
   let clock = 0
   let smokeStyleIndex = 0
 
-  // Fine multi-sized low-altitude water-skimming spray mist (56 delicate foam droplets)
-  const sprayCount = 56
-  const sprayMesh = new T.InstancedMesh(
-    new T.IcosahedronGeometry(0.42, 0),
-    new T.MeshBasicMaterial({ color: 0xf4fbff, transparent: true, opacity: 0.44, depthWrite: false }),
-    sprayCount,
-  )
-  sprayMesh.frustumCulled = false
+  // Fine multi-sized low-altitude water-skimming spray mist (layered foam and glints)
+  const sprayCount = 144
+  const sprayMesh = plume('sprayMesh', sprayCount, 0.79, 0xf4fbff, 0.86, true)
   scene.add(sprayMesh)
   const sprayData = Array.from({ length: sprayCount }, () => ({
     pos: new T.Vector3(0, -50, 0),
@@ -129,6 +129,7 @@ export function createFlightTrails(scene: T.Scene) {
 
   function reset() {
     initialized = false
+    sprayTimer = 0
     sampleAccum = 0
     for (const r of ribbons) {
       r.mesh.visible = false
@@ -136,11 +137,13 @@ export function createFlightTrails(scene: T.Scene) {
     }
     for (let i = 0; i < sprayCount; i++) {
       sprayData[i].age = 9
+      sprayMesh.age.setX(i,1)
       dummy.scale.setScalar(0.0001)
       dummy.position.set(0, -50, 0)
       dummy.updateMatrix()
       sprayMesh.setMatrixAt(i, dummy.matrix)
     }
+    sprayMesh.age.needsUpdate = true
     sprayMesh.instanceMatrix.needsUpdate = true
   }
 
@@ -239,11 +242,12 @@ export function createFlightTrails(scene: T.Scene) {
     // Fine delicate water-skimming spray droplets when flying low over open lake/sea or taxiing on water
     sprayMesh.visible = true
     const skimming = onWater || (groundH < -0.2 && plane.position.y < 17.5)
-    if (skimming) {
+    if (skimming && speed > 1.5) {
       sprayTimer += dt
       const cadence = onWater ? 0.01 : 0.018
-      if (sprayTimer >= cadence) {
-        sprayTimer = 0
+      sprayTimer = Math.min(sprayTimer, cadence*4)
+      while (sprayTimer >= cadence) {
+        sprayTimer -= cadence
         const burstCount = onWater ? 3 : 2
         const speedBoost = onWater ? T.MathUtils.clamp(speed / 14, 0.35, 1.55) : 1
         for (let burst = 0; burst < burstCount; burst++) {
@@ -299,8 +303,10 @@ export function createFlightTrails(scene: T.Scene) {
         dummy.scale.setScalar(sp.size * (0.5 + 1.25 * sin(u * Math.PI)) * (1 - u * 0.35))
       }
       dummy.updateMatrix()
+      sprayMesh.age.setX(i, Math.min(1, sp.age/sp.maxAge))
       sprayMesh.setMatrixAt(i, dummy.matrix)
     }
+    sprayMesh.age.needsUpdate = true
     sprayMesh.instanceMatrix.needsUpdate = true
   }
 

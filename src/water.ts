@@ -1,3 +1,4 @@
+import { detailTexture } from './detailTexture'
 import * as T from 'three'
 import { Reflector } from 'three/addons/objects/Reflector.js'
 import { extent } from './frontier'
@@ -67,7 +68,7 @@ const vertexShader = `
   }`
 
 const fragmentShader = `
-  uniform sampler2D tDiffuse;
+  uniform sampler2D tDiffuse,capillaryMap;
   uniform float clock,daylight,sunset,rain,cloud,fogDensity,saltMode;
   uniform vec3 sunDir,haze;
   #if BOAT_COUNT > 0
@@ -115,7 +116,14 @@ const fragmentShader = `
     vec2 p=world.xz;
     vec3 ray=world-cameraPosition;
     float dist=length(ray);
-    vec3 view=ray/dist;
+    vec3 view=ray/max(.001,dist);
+    // Counter-propagating capillary waves disturb the reflected image and
+    // break up the foam. The salt mirror keeps its own much smaller amplitude.
+    float nearWave=1.-smoothstep(64.,320.,dist);
+    vec4 ripples=texture2D(capillaryMap,p*vec2(.065,.102)+clock*vec2(.041,-.015));
+    vec4 crossing=texture2D(capillaryMap,p.yx*.047+clock*vec2(.014,.028));
+    vec2 microWave=(ripples.rg+crossing.gr-1.)*nearWave*.049;
+    float foamGrain=1.+nearWave*(.74*(ripples.r-.5)+.53*(crossing.g-.5));
 
     if(saltMode > 1.5){
       // Chapter 3 water: Maritime Southeast Asian Archipelago
@@ -129,7 +137,7 @@ const fragmentShader = `
         wave(flow,vec2(-.51,.29),1.64)*.046+
         wave(flow,vec2(.72,1.38),-2.15)*.017;
       float chop=sin(dot(flow,vec2(.38,.27))+clock*1.65)+.5*sin(dot(flow,vec2(-.64,.88))-clock*1.9);
-      slope*=wind*(.80+.18*chop);
+      slope=wind*(slope*(.80+.18*chop)+microWave);
       float drops=0.;
       if(rain>.01 && dist<145.){
         drops=rain*(rings(p*.84)+rings(p*1.18+23.))*(1.-smoothstep(36.,145.,dist));
@@ -153,17 +161,17 @@ const fragmentShader = `
       col+=.014*chop+.26*slope.y;
       vec3 dayTint=mix(vec3(.14,.25,.44),vec3(1.),daylight);
       dayTint=mix(dayTint,vec3(1.,.76,.62),sunset*.34);
-      col*=dayTint*(1.-.26*cloud);
+      col*=dayTint*(1.-.26*cloud)*(1.-.21*sunset);
 
       vec2 uv=mirror.xy/mirror.w;
       vec2 distortion=vec2(slope.x*.16,slope.y*.30)*(1.-.45*facing);
       vec3 reflected=sRGBTransferEOTF(texture2D(tDiffuse,clamp(uv+distortion,.002,.998))).rgb;
-      float refl=clamp(.22+.52*fresnel+.15*sunset-.18*shallows,0.,.80);
+      float refl=clamp(.22+.52*fresnel+.06*sunset-.18*shallows,0.,.80);
       col=mix(col,reflected,refl);
 
       float sun=max(0.,dot(reflect(view,normal),sunDir));
       vec3 glow=mix(vec3(.52,.78,1.),mix(vec3(1.,.92,.66),vec3(1.,.56,.26),sunset),daylight);
-      col+=glow*(1.-.94*cloud)*(.34*pow(sun,62.)+.95*pow(sun,980.));
+      col+=glow*(1.-.94*cloud)*(.16*pow(sun,140.)+.67*pow(sun,1380.));
 
       // Tropical shoreline surf foam + dynamic wakes behind Pinisi, Chinese Junk & Strait Ferries!
       float band=depth-.52-.22*sin(clock*1.7+banks*3.8)-.12*chop;
@@ -173,7 +181,7 @@ const fragmentShader = `
       for(int i=0;i<BOAT_COUNT;i++)foam+=foamTrail(p,wakes[i],i<2?17.5:10.5,chop);
       #endif
       vec3 white=mix(vec3(.18,.32,.50),vec3(.95,1.,.98),daylight)*(1.-.24*cloud);
-      col=mix(col,white,clamp(foam+.38*drops,0.,.88));
+      col=mix(col,white,clamp(foam*foamGrain+.38*drops,0.,.88));
       float fog=1.-exp(-pow(dist*fogDensity,2.));
       gl_FragColor=vec4(mix(col,haze,fog),1.);
       return;
@@ -194,6 +202,7 @@ const fragmentShader = `
       vec2 slope=(wave(flow,vec2(.16,.38),1.05)*.065+
         wave(flow,vec2(-.48,.27),1.45)*.038+
         wave(flow,vec2(.68,1.22),-1.9)*.015)*waveAmp;
+      slope+=microWave*waveAmp;
       float drops=0.;
       if(rain>.01 && dist<145.){
         drops=rain*(rings(p*.84)+rings(p*1.18+23.))*(1.-smoothstep(36.,145.,dist));
@@ -256,11 +265,11 @@ const fragmentShader = `
       // Crisp crystalline sun sparkle & delicate pearlescent salt-frost shoreline rim
       float sun=max(0.,dot(reflect(view,normal),sunDir));
       vec3 glow=mix(vec3(.58,.82,1.),mix(vec3(1.,.96,.82),vec3(1.,.66,.46),sunset),daylight);
-      col+=glow*(1.-.92*cloud)*(.28*pow(sun,88.)+1.1*pow(sun,1200.));
+      col+=glow*(1.-.92*cloud)*(.19*pow(sun,134.)+.79*pow(sun,1480.));
 
       float shoreRim=(1.-smoothstep(.0,.65+fwidth(depth),depth))*(.62+.32*inSalt);
       vec3 frost=mix(vec3(.32,.46,.66),vec3(.96,.99,1.),daylight)*(1.-.16*cloud);
-      col=mix(col,frost,clamp(shoreRim+.38*drops,0.,.90));
+      col=mix(col,frost,clamp(shoreRim*foamGrain+.38*drops,0.,.90));
 
       vec3 saltHaze=mix(haze,mix(vec3(.24,.38,.62),vec3(.78,.91,.97),daylight),inSalt*.45*(1.-sunset*.6));
       float fog=1.-exp(-pow(dist*fogDensity,2.));
@@ -281,7 +290,7 @@ const fragmentShader = `
       wave(flow,vec2(.75,1.48),-2.24)*.019+
       wave(flow,vec2(-1.12,2.68),3.35)*.008;
     float chop=sin(dot(flow,vec2(.41,.29))+clock*1.7)+.55*sin(dot(flow,vec2(-.68,.95))-clock*2.);
-    slope*=wind*(.79+.2*chop);
+    slope=wind*(slope*(.79+.2*chop)+microWave);
     float drops=0.;
     if(rain>.01 && dist<145.){
       drops=rain*(rings(p*.84)+rings(p*1.18+23.))*(1.-smoothstep(36.,145.,dist));
@@ -311,7 +320,7 @@ const fragmentShader = `
     col=mix(col,reflected,reflectivity*(1.-shallows*.5));
     float sun=max(0.,dot(reflect(view,normal),sunDir));
     vec3 glow=mix(vec3(.49,.73,1.),mix(vec3(1.,.88,.57),vec3(1.,.52,.22),sunset),daylight);
-    col+=glow*(1.-.98*cloud)*(.33*pow(sun,54.)+.88*pow(sun,940.));
+    col+=glow*(1.-.98*cloud)*(.2*pow(sun,102.)+.72*pow(sun,1280.));
     // A broken wash line moves over the sand rather than tracing a solid outline.
     float band=depth-.47-.22*sin(clock*1.75+banks*4.)-.13*chop;
     float foam=(1.-smoothstep(.04,.31+fwidth(depth),abs(band)))*(.48+.19*chop);
@@ -320,7 +329,7 @@ const fragmentShader = `
     for(int i=0;i<BOAT_COUNT;i++)foam+=foamTrail(p,wakes[i],i==0?16.:6.4,chop);
     #endif
     vec3 white=mix(vec3(.18,.32,.49),vec3(.92,1.,.95),daylight)*(1.-.28*cloud);
-    col=mix(col,white,clamp(foam+.41*drops,0.,.88));
+    col=mix(col,white,clamp(foam*foamGrain+.41*drops,0.,.88));
     float fog=1.-exp(-pow(dist*fogDensity,2.));
     gl_FragColor=vec4(mix(col,haze,fog),1.);
   }`
@@ -359,6 +368,7 @@ export function createWater(
     clock,
     wakes: { value: wakes },
     saltMode: { value: mode },
+    capillaryMap: { value: detailTexture },
   })
   surface.rotation.x = -Math.PI / 2
   surface.name = 'water'

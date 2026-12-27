@@ -13,7 +13,7 @@ export function group(parent?: Parent, x = 0, y = 0, z = 0) {
 const paint = new Map<number, T.MeshStandardMaterial>()
 export function mesh<G extends T.BufferGeometry>(p: Parent, geo: G, c: number, x = 0, y = 0, z = 0) {
   if (!paint.has(c))
-    paint.set(c, new T.MeshStandardMaterial({ color: c, flatShading: true, roughness: 0.84 }))
+    paint.set(c, new T.MeshStandardMaterial({ color: c, flatShading: false, roughness: 0.84 }))
   const m = new T.Mesh(geo, paint.get(c))
   p.add(m)
   m.position.set(x, y, z)
@@ -32,7 +32,12 @@ export function oval(
   d: number,
   n = 12,
 ) {
-  const m = mesh(p, new T.SphereGeometry(1, n, Math.ceil(n * 0.65)), c, x, y, z)
+  // Reserve extra rings for visible curved silhouettes. Tiny berries, bolts,
+  // distant foliage and explicitly polygonal props keep the requested budget.
+  const radius = Math.max(w,h,d)
+  const segments = n >= 7 && radius >= 3 ? Math.max(16, n + 4)
+    : n >= 10 && radius >= 0.35 ? n + 4 : n
+  const m = mesh(p, new T.SphereGeometry(1, segments, Math.ceil(segments * 0.65)), c, x, y, z)
   m.scale.set(w, h, d)
   return m
 }
@@ -47,7 +52,8 @@ export function tube(
   h: number,
   n = 12,
 ) {
-  return mesh(p, new T.CylinderGeometry(r, s, h, n), c, x, y, z)
+  const segments = n >= 12 && Math.max(r,s) >= 1 ? Math.max(n+6,24) : n
+  return mesh(p, new T.CylinderGeometry(r, s, h, segments), c, x, y, z)
 }
 export function rod(p: Parent, c: number, r: number, a: number[], b: number[]) {
   const v = new V().fromArray(a),
@@ -98,7 +104,7 @@ export function lathe(
   phiLength = tau,
 ) {
   const pts = profile.map(([r, py]) => new T.Vector2(Math.max(0.001, r), py))
-  return mesh(p, new T.LatheGeometry(pts, segs, phiStart, phiLength), c, x, y, z)
+  return mesh(p, new T.LatheGeometry(pts, segs >= 12 ? Math.ceil(segs*1.5) : segs, phiStart, phiLength), c, x, y, z)
 }
 export function extrude(
   p: Parent,
@@ -123,7 +129,7 @@ export function extrude(
 // Bake static parts into one draw call with per-vertex colors.
 export const matte = new T.MeshStandardMaterial({
   vertexColors: true,
-  flatShading: true,
+  flatShading: false,
   side: T.DoubleSide,
   roughness: 0.9,
 })
@@ -141,7 +147,17 @@ export function bake(g: T.Group, surface?: T.MeshStandardMaterial) {
         new T.BufferAttribute(new Float32Array(geo.attributes.position.count * 3), 3),
       )
     geo.deleteAttribute('uv')
-    geo.deleteAttribute('normal')
+    // Preserve authored sphere, cylinder and bevel normals. Faceted custom
+    // triangles still get independent normals. Pack after all transforms.
+    if (!geo.hasAttribute('normal')) geo.computeVertexNormals()
+    const normal = geo.getAttribute('normal')
+    const bytes = new Int8Array(normal.count * 3)
+    for (let i=0;i<normal.count;i++) {
+      bytes[i*3] = Math.round(127*normal.getX(i))
+      bytes[i*3+1] = Math.round(127*normal.getY(i))
+      bytes[i*3+2] = Math.round(127*normal.getZ(i))
+    }
+    geo.setAttribute('normal', new T.BufferAttribute(bytes,3,true))
     const cols = new Float32Array(geo.attributes.position.count * 3)
     for (let i = 0; i < cols.length; i += 3) o.material.color.toArray(cols, i)
     geo.setAttribute('color', new T.BufferAttribute(cols, 3))

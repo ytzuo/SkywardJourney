@@ -1,3 +1,4 @@
+import { sailingCourse } from './southBay'
 import * as T from 'three'
 import { group, mesh, box, oval, tube, rod, taperRod, ring, lathe, extrude, bake, tau } from './shapes'
 import { finish } from './surfaces'
@@ -757,8 +758,8 @@ export function createZeppelin(scene: T.Scene, arch: T.MeshStandardMaterial, wav
 // Local forward: +X (bow), aft: -X (stern) — matches water.ts wake heading!
 // ============================================================================
 export function createSloop(scene: T.Scene, arch: T.MeshStandardMaterial, wavers: Waver[] = []) {
-  const boat = group(scene, -36, 0, 570)
-  boat.rotation.y = -0.52
+  const boat = group(scene, -6, 0, 582)
+  boat.rotation.y = -Math.PI/2
   const jade = 0x196665,
     coral = 0xb9371e,
     ivory = 0xfff3cf,
@@ -948,14 +949,9 @@ export function createSloop(scene: T.Scene, arch: T.MeshStandardMaterial, wavers
   return {
     boat,
     animate(t: number) {
-      const sailing = t * 0.08
-      boat.position.set(-36 + 32 * sin(sailing), 0.23 * sin(t * 1.34), 570 + 19 * cos(sailing))
-      boat.rotation.set(
-        0.03 * sin(t),
-        Math.atan2(19 * sin(sailing), 32 * cos(sailing)),
-        0.035 * cos(t * 1.4),
-        'YXZ',
-      )
+      const {x,z,yaw}=sailingCourse(t)
+      boat.position.set(x,.23*sin(t*1.34),z)
+      boat.rotation.set(.03*sin(t),yaw,.035*cos(t*1.4),'YXZ')
       pennant.forEach((seg, i) => {
         seg.position.set(mx - 0.9 - i * 1.38, 37.8 - i * 0.08, 0.35 * sin(t * 4.8 - i * 0.75) * (i * 0.3 + 0.2))
         seg.rotation.y = 0.24 * cos(t * 4.8 - i * 0.75)

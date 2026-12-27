@@ -3,7 +3,7 @@ import type { Road } from './roads'
 import { group, mesh, oval, rod, tube, box, type Parent } from './shapes'
 import { finish } from './surfaces'
 
-export type TrailStyle = 'country' | 'desert' | 'sakura' | 'basalt'
+export type TrailStyle = 'country' | 'desert' | 'moon' | 'basalt'
 
 interface TrailPalette {
   bed: number
@@ -28,12 +28,12 @@ const palettes: Record<TrailStyle, TrailPalette> = {
     post: 0x7b4c2e,
     accent: 0xd1442c,
   },
-  sakura: {
-    bed: 0xcab89c,
-    rut: 0xa59276,
-    edge: 0xb8a588,
-    post: 0x6f432b,
-    accent: 0xc93b26,
+  moon: {
+    bed: 0xe3b57e,
+    rut: 0xd4a26d,
+    edge: 0xc38a58,
+    post: 0x946038,
+    accent: 0x286d69,
   },
   basalt: {
     bed: 0x6c737d,
@@ -154,9 +154,9 @@ export function addTerrainTrail(
 
     // Lift slightly above the terrain mesh (and above the straight chord across 10m terrain grid cells!)
     const bedLift = 0.36
-    const rutLift = 0.43
+    const rutLift = style === 'moon' ? 0.39 : 0.43
     const edgeLift = 0.18
-    const skirtDrop = -1.65
+    const skirtDrop = style === 'moon' ? -0.35 : -1.65
 
     // Keep the road crown smoothly above the straight chord between left & right terrain samples
     const midY = road ? p.y : Math.max(hm, (hL + hR) * 0.5) + bedLift + 0.06
@@ -181,6 +181,7 @@ export function addTerrainTrail(
       p.z + rz * off,
     ]
 
+    const toe = style === 'moon' ? 2.3 : 0.15
     stations.push({
       valid,
       x: p.x,
@@ -194,8 +195,8 @@ export function addTerrainTrail(
       bedR,
       edgeL,
       edgeR,
-      skirtL: samplePt(p.x, p.z, rx, rz, -edgeOut - 0.15, skirtDrop),
-      skirtR: samplePt(p.x, p.z, rx, rz, edgeOut + 0.15, skirtDrop),
+      skirtL: samplePt(p.x, p.z, rx, rz, -edgeOut - toe, skirtDrop),
+      skirtR: samplePt(p.x, p.z, rx, rz, edgeOut + toe, skirtDrop),
       rutLL: rutPt(-rutOut),
       rutLR: rutPt(-rutIn),
       rutRL: rutPt(rutIn),
@@ -226,16 +227,32 @@ export function addTerrainTrail(
       while (road.stations[end].bridge) end++
       addViaduct(parent, height, edgeOut, road.stations[i], road.stations[end])
     }
-    // Twin continuous wheel-rut tracks
-    pushQuad(rutVerts, a.rutLL, b.rutLL, b.rutLR, a.rutLR)
-    pushQuad(rutVerts, a.rutRL, b.rutRL, b.rutRR, a.rutRR)
+    if (style !== 'moon') {
+      pushQuad(rutVerts, a.rutLL, b.rutLL, b.rutLR, a.rutLR)
+      pushQuad(rutVerts, a.rutRL, b.rutRL, b.rutRR, a.rutRR)
+    }
 
     // Biome-tailored roadside guideposts, cairns, fences & lanterns
     if (road?.stations[i].bridge) continue
+    if (style === 'moon' && (i < 5 || i > stations.length - 6)) continue
     if (props && road && i > 0 && i + 2 < stations.length) {
       const before = stations[i - 1], after = stations[i + 2]
       const turn = before.fx * after.fz - before.fz * after.fx
-      if (Math.abs(turn) > 0.13) {
+      if (style === 'moon') {
+        // Low sandstone parapets follow exposed shoulders, never cut across the fork.
+        for (const side of [-1, 1]) {
+          const e = side > 0 ? a.edgeR : a.edgeL
+          const f = side > 0 ? b.edgeR : b.edgeL
+          if (e[1] - height(a.x + a.rx * side * 19, a.z + a.rz * side * 19) < 3) continue
+          const wall = group(parent, (e[0]+f[0])/2, (e[1]+f[1])/2, (e[2]+f[2])/2)
+          const dx = f[0]-e[0], dz = f[2]-e[2], len = Math.hypot(dx,dz)
+          wall.rotation.order = 'YXZ'
+          wall.rotation.y = Math.atan2(dx,dz)
+          wall.rotation.x = -Math.atan2(f[1]-e[1],len)
+          box(wall,0xb67748,0,0.33,0,0.56,0.88,len+0.13)
+          box(wall,0xf3ce91,0,0.84,0,0.66,0.19,len+0.12)
+        }
+      } else if (Math.abs(turn) > 0.13) {
         const e = turn > 0 ? a.edgeR : a.edgeL
         const f = turn > 0 ? b.edgeR : b.edgeL
         rod(parent, 0x68452c, 0.12, [e[0],e[1]+1,e[2]], [f[0],f[1]+1,f[2]])
@@ -251,15 +268,11 @@ export function addTerrainTrail(
       const py = height(px, pz)
       if (py < minHeight) continue
 
-      if (style === 'sakura') {
-        if ((i / propEvery) % 2 === 0) {
-          finish(box(parent, 0xb8aa96, px, py + 1.1, pz, 0.95, 2.8, 0.95), 'stone')
-          finish(box(parent, 0xffd268, px, py + 2.9, pz, 0.78, 0.95, 0.78), 'lit')
-          finish(box(parent, 0xd6cab6, px, py + 3.6, pz, 1.45, 0.45, 1.45), 'stone')
-        } else {
-          tube(parent, pal.post, px, py + 1.0, pz, 0.18, 0.22, 2.6, 6)
-          box(parent, pal.accent, px, py + 2.0, pz, 0.48, 0.26, 0.48)
-        }
+      if (style === 'moon') {
+        if (i % (propEvery * 3)) continue
+        tube(parent, pal.post, px, py + 1.26, pz, 0.13, 0.27, 2.72, 6)
+        finish(tube(parent,0xffc96e,px,py+3,pz,0.46,0.38,0.96,6),'lit')
+        tube(parent,pal.accent,px,py+3.7,pz,0.06,0.63,0.54,6)
       } else if (style === 'desert') {
         oval(parent, 0xc78952, px, py + 0.5, pz, 0.95, 0.7, 0.9, 6)
         oval(parent, 0xb27342, px, py + 1.1, pz, 0.62, 0.48, 0.6, 6)

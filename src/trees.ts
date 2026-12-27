@@ -9,23 +9,95 @@ function tintHex(hex: number, mult: number) {
   return c.getHex()
 }
 
-// Low-poly faceted foliage puff (20-face icosahedron scaled organically)
-function puff(
-  parent: T.Object3D,
-  color: number,
-  x: number,
-  y: number,
-  z: number,
-  rx: number,
-  ry: number,
-  rz: number,
-  rotY = 0,
-  rotZ = 0,
-) {
-  const m = mesh(parent, new T.IcosahedronGeometry(1, 0), color, x, y, z)
-  m.scale.set(rx, ry, rz)
-  m.rotation.set(0, rotY, rotZ)
-  return m
+// A shaded core under radial leaf sprays. Perturb by position rather than
+// vertex index so the split vertices of the icosphere remain watertight.
+export function crown(parent:T.Object3D,color:number,x:number,y:number,z:number,
+  rx:number,ry:number,rz:number,yaw=0,tilt=0) {
+  const g=group(parent,x,y,z)
+  g.scale.set(rx,ry,rz)
+  g.rotation.set(tilt*.45,yaw,tilt)
+  const seed=x*4.17+y*1.73+z
+  const core=new T.IcosahedronGeometry(1,1)
+  const p=core.attributes.position
+  for(let i=0;i<p.count;i++) {
+    const a=p.getX(i),b=p.getY(i),c=p.getZ(i)
+    const r=.77+.14*sin(6*a+seed)*cos(7*c-3*b)+.08*sin(8*b+4*c)
+    p.setXYZ(i,r*a,b*r,c*r)
+  }
+  core.computeVertexNormals()
+  mesh(g,core,tintHex(color,.76))
+  // The outer twigs have overlapping folded, lanceolate leaves, with more
+  // yellow-green light on the top and dark gaps between adjacent sprays.
+  for(let band=0;band<3;band++){
+    const positions:number[]=[]
+    const count=band===2?6:10
+    for(let j=0;j<count;j++){
+      const a=tau*j/count+band*2.4+seed, dx=cos(a),dz=sin(a)
+      const r=band===2?.39:.63
+      const h=(band-1)*.43+.11*sin(8*a+seed)
+      for(let k=-1;k<=1;k++) {
+        const u=cos(a+k*.61),v=sin(a+k*.61)
+        const len=.45+.12*sin(43*a+k*3.6)
+        const bx=r*dx, bz=r*dz, rise=.16+.18*sin(a*13+k)+band*.076
+        const mid=[bx+u*len*.48,h+rise,bz+v*len*.48]
+        const tip=[bx+u*len,h+rise-.18+.09*k,bz+v*len]
+        for(const s of [-1,1]) {
+          const edge=[mid[0]-s*v*.145,mid[1]-.092,mid[2]+s*u*.145]
+          if(s>0) positions.push(bx,h,bz,...edge,...mid,...mid,...edge,...tip)
+          else positions.push(bx,h,bz,...mid,...edge,...mid,...tip,...edge)
+        }
+      }
+    }
+    const leaves=new T.BufferGeometry()
+    leaves.setAttribute('position',new T.Float32BufferAttribute(positions,3))
+    leaves.computeVertexNormals()
+    mesh(g,leaves,tintHex(color,.72+band*.29))
+  }
+  return g
+}
+
+// A curved midrib with individually drooping, separated pairs of leaflets.
+export function frond(parent:T.Group,color:number,length:number,lift:number) {
+  const verts:number[]=[]
+  const axis=(t:number)=>[length*t,length*(t*lift-.63*t*t),0]
+  for(let j=0;j<13;j++){
+    const t=j/13, a=axis(t), b=axis((j+1)/13)
+    const spread=length*(.045+.145*sin(Math.PI*t))
+    for(const s of [-1,1]){
+      const edge=[a[0]+spread*.71,a[1]-spread*.38,s*spread*.83]
+      const tip=[b[0]+spread*.68,b[1]-spread*(.69+.13*sin(j*4)),s*spread]
+      if (s < 0) verts.push(...a,...b,...edge,...edge,...b,...tip)
+      else verts.push(...a,...edge,...b,...edge,...tip,...b)
+    }
+  }
+  const geo=new T.BufferGeometry()
+  geo.setAttribute('position',new T.Float32BufferAttribute(verts,3))
+  geo.computeVertexNormals()
+  mesh(parent,geo,color)
+}
+
+function needles(g:T.Group,color:number,x:number,y:number,z:number,r:number,h:number,phase:number) {
+  const verts:number[]=[]
+  for(let i=0;i<13;i++){
+    const a=phase+i*2.4, dx=cos(a),dz=sin(a), t=i/13
+    const reach=r*(1.14-.75*t)*(.93+.12*sin(5*a))
+    const base=y+h*(t*.72-.17)
+    const tip=[x+reach*dx,base-h*.38,z+reach*dz]
+    for(const side of [-1,1]){
+      const edge=[x+reach*(.65*dx-side*.29*dz),base-h*.31,z+reach*(.65*dz+side*.29*dx)]
+      verts.push(x,base,z,...tip,...edge)
+      for(let j=1;j<4;j++){
+        const k=j*.2
+        verts.push(x+k*reach*dx,base-h*.38*k,z+k*reach*dz,
+          x+(k+.23)*reach*dx,base-h*.38*(k+.23),z+(k+.23)*reach*dz,
+          x+reach*((k+.34)*dx-side*.25*dz),base-h*(.42*k+.22),z+reach*((k+.34)*dz+side*.25*dx))
+      }
+    }
+  }
+  const geo=new T.BufferGeometry()
+  geo.setAttribute('position',new T.Float32BufferAttribute(verts,3))
+  geo.computeVertexNormals()
+  mesh(g,geo,color)
 }
 
 // ============================================================================
@@ -48,7 +120,18 @@ export function valleyTreeModels() {
     const g = group()
     tube(g, barkDark, 0, trunkH * 0.5, 0, trunkTop, trunkBot, trunkH, 5)
     tiers.forEach(([y, r, h, ox, oz, shade], idx) => {
-      const tier = tube(g, tintHex(baseColor, shade), ox, y, oz, 0, r, h, sides)
+      needles(g,tintHex(baseColor,shade*1.12),ox,y,oz,r,h,idx)
+      // Scalloped, alternating bough tips break up the triangular outline.
+      const tier = tube(g, tintHex(baseColor, shade), ox, y, oz, 0, r, h, sides*2)
+      const p=tier.geometry.getAttribute('position')
+      for(let i=0;i<p.count;i++) {
+        if(p.getY(i)>0 || Math.hypot(p.getX(i),p.getZ(i))<0.01) continue
+        const a=Math.atan2(p.getX(i),p.getZ(i))
+        const tip=Math.cos(a*sides)>0
+        const scale=tip ? .84+0.08*Math.sin(a*3+idx) : .61
+        p.setXYZ(i,p.getX(i)*scale,p.getY(i)+(tip?-.08:.16)*h,p.getZ(i)*scale)
+      }
+      tier.geometry.computeVertexNormals()
       tier.rotation.y = idx * 0.55
       tier.rotation.z = ox * 0.22
       tier.rotation.x = -oz * 0.22
@@ -108,10 +191,10 @@ export function valleyTreeModels() {
     taperRod(g, bark, 0.36, 0.21, [0, 0, 0], [0.1, 2.25, 0], 5)
     taperRod(g, bark, 0.17, 0.1, [0.08, 1.95, 0], [0.95, 2.95, 0.45], 4)
     taperRod(g, bark, 0.16, 0.09, [0.06, 2.05, 0], [-0.85, 3.05, -0.35], 4)
-    puff(g, tintHex(base, 0.86), -0.95, 3.25, -0.35, 1.45, 1.18, 1.35, 0.3, 0.12)
-    puff(g, tintHex(base, 0.92), 1.02, 3.15, 0.48, 1.38, 1.12, 1.28, 1.1, -0.1)
-    puff(g, base, 0.05, 3.55, -0.58, 1.48, 1.22, 1.32, 2.1, 0.06)
-    puff(g, tintHex(base, 1.14), 0.12, 4.35, 0.18, 1.42, 1.16, 1.36, 0.7, -0.05)
+    crown(g, tintHex(base, 0.86), -0.95, 3.25, -0.35, 1.45, 1.18, 1.35, 0.3, 0.12)
+    crown(g, tintHex(base, 0.92), 1.02, 3.15, 0.48, 1.38, 1.12, 1.28, 1.1, -0.1)
+    crown(g, base, 0.05, 3.55, -0.58, 1.48, 1.22, 1.32, 2.1, 0.06)
+    crown(g, tintHex(base, 1.14), 0.12, 4.35, 0.18, 1.42, 1.16, 1.36, 0.7, -0.05)
     return bake(g)
   })()
 
@@ -122,10 +205,10 @@ export function valleyTreeModels() {
     taperRod(g, barkPale, 0.3, 0.16, [0, 0, 0], [-0.12, 2.45, 0.08], 5)
     taperRod(g, barkPale, 0.14, 0.08, [-0.1, 2.05, 0.05], [0.68, 3.15, -0.25], 4)
     taperRod(g, barkPale, 0.13, 0.07, [-0.11, 2.2, 0.06], [-0.72, 3.28, 0.38], 4)
-    puff(g, tintHex(base, 0.86), -0.78, 3.35, 0.42, 1.28, 1.15, 1.22, 0.5, 0.1)
-    puff(g, tintHex(base, 0.96), 0.76, 3.45, -0.32, 1.22, 1.18, 1.18, 1.7, -0.08)
-    puff(g, tintHex(base, 1.06), 0.0, 4.18, 0.05, 1.38, 1.32, 1.3, 2.5, 0.04)
-    puff(g, tintHex(base, 1.15), 0.18, 4.98, 0.12, 0.96, 0.94, 0.94, 1.1, 0)
+    crown(g, tintHex(base, 0.86), -0.78, 3.35, 0.42, 1.28, 1.15, 1.22, 0.5, 0.1)
+    crown(g, tintHex(base, 0.96), 0.76, 3.45, -0.32, 1.22, 1.18, 1.18, 1.7, -0.08)
+    crown(g, tintHex(base, 1.06), 0.0, 4.18, 0.05, 1.38, 1.32, 1.3, 2.5, 0.04)
+    crown(g, tintHex(base, 1.15), 0.18, 4.98, 0.12, 0.96, 0.94, 0.94, 1.1, 0)
     return bake(g)
   })()
 
@@ -136,11 +219,11 @@ export function valleyTreeModels() {
     taperRod(g, barkDark, 0.34, 0.19, [0, 0, 0], [0.08, 2.15, -0.05], 5)
     taperRod(g, barkDark, 0.16, 0.09, [0.06, 1.85, -0.04], [-0.88, 2.85, 0.32], 4)
     taperRod(g, barkDark, 0.15, 0.08, [0.07, 1.95, -0.04], [0.85, 2.95, 0.25], 4)
-    puff(g, tintHex(base, 0.82), -0.92, 3.05, 0.35, 1.32, 1.05, 1.25, 0.4, 0.12)
-    puff(g, tintHex(base, 0.92), 0.9, 3.12, 0.28, 1.28, 1.08, 1.22, 1.4, -0.1)
-    puff(g, base, 0.0, 3.35, -0.68, 1.32, 1.12, 1.2, 2.2, 0.05)
-    puff(g, tintHex(base, 1.1), 0.1, 4.05, 0.08, 1.4, 1.2, 1.32, 0.9, -0.04)
-    puff(g, tintHex(base, 1.2), -0.18, 4.78, -0.08, 0.92, 0.85, 0.9, 1.8, 0.06)
+    crown(g, tintHex(base, 0.82), -0.92, 3.05, 0.35, 1.32, 1.05, 1.25, 0.4, 0.12)
+    crown(g, tintHex(base, 0.92), 0.9, 3.12, 0.28, 1.28, 1.08, 1.22, 1.4, -0.1)
+    crown(g, base, 0.0, 3.35, -0.68, 1.32, 1.12, 1.2, 2.2, 0.05)
+    crown(g, tintHex(base, 1.1), 0.1, 4.05, 0.08, 1.4, 1.2, 1.32, 0.9, -0.04)
+    crown(g, tintHex(base, 1.2), -0.18, 4.78, -0.08, 0.92, 0.85, 0.9, 1.8, 0.06)
     return bake(g)
   })()
 
@@ -151,29 +234,53 @@ export function valleyTreeModels() {
 // 2. Snow-laden northern spruce (for InstancedMesh in frost peaks)
 // ============================================================================
 export function snowPineModel() {
-  const g = group()
-  const bark = 0x4c3526,
-    spruce = 0x26545e,
-    spruceDark = 0x1d434c,
-    snow = 0xe8f6ff,
-    snowShade = 0xcfe4f4
-
-  tube(g, bark, 0, 1.8, 0, 0.32, 0.56, 3.8, 5)
-  const tiers: [number, number, number, number, number][] = [
-    [4.2, 3.35, 4.4, 0.08, -0.06],
-    [6.7, 2.72, 4.0, -0.07, 0.08],
-    [9.0, 1.95, 3.5, 0.05, 0.04],
-  ]
-  tiers.forEach(([y, r, h, ox, oz], i) => {
-    const foliage = tube(g, i === 0 ? spruceDark : spruce, ox, y, oz, 0, r, h, 6)
-    foliage.rotation.y = i * 0.52
-    // Snow cap resting naturally on top of each spruce skirt (leaving dark green bough tips visible beneath)
-    const cap = tube(g, i === 0 ? snowShade : snow, ox, y + 0.96, oz, 0, r * 0.86, h * 0.62, 6)
-    cap.rotation.y = i * 0.52
-  })
-  // Rounded snowy crown tuft at apex
-  puff(g, snow, 0.04, 10.65, 0.02, 0.78, 0.65, 0.78, 0.4, 0)
-  return bake(g)
+  function spruce(close:boolean) {
+    const g=group()
+    tube(g,0x493531,0,4.9,0,.09,.51,10.7,7)
+    // Separate declining boughs. A shorter snow pillow leaves the tips exposed.
+    for(let j=0;j<(close?9:6);j++){
+      const f=j/(close?8:5), y=3.8+6.65*f
+      const count=(close?9:6)-Math.floor(3*f)
+      for(let k=0;k<count;k++){
+        const phase=j*13+k*5.48, a=j*2.41+tau*k/count+.09*sin(phase)
+        const length=(3.4-2.65*f)*(1+.16*sin(phase))
+        const width=length*(close?.38:.55)
+        const arm=group(g,0,y+.14*cos(phase),0)
+        arm.rotation.y=a
+        for(const snow of [false,true]){
+          const points:number[]=[]
+          const sections=close?5:3
+          for(let i=0;i<=sections;i++){
+            const t=i/sections, x=t*length*(snow?.84+.09*cos(phase):1)
+            const w=width*(.26+.74*sin(Math.PI*Math.pow(t,.76)))*(snow?.91:1)
+            const h=(.9-.35*f)*(snow?.51:.69)
+            const mid=-.49*x+.12*t*t+(snow?h*.73:0)
+            for(let q=0;q<4;q++){
+              const v=q*Math.PI/2
+              points.push(x,mid+cos(v)*h*(1-.58*t),sin(v)*w+.1*sin(phase+i))
+            }
+          }
+          const ids:number[]=[]
+          for(let i=0;i<sections;i++) for(let q=0;q<4;q++){
+            const u=4*i+q,v=4*i+(q+1)%4
+            ids.push(u,v,u+4,v,v+4,u+4)
+          }
+          const n=4*sections
+          ids.push(n,n+1,n+2,n,n+2,n+3,0,2,1,0,3,2)
+          const geo=new T.BufferGeometry()
+          geo.setAttribute('position',new T.Float32BufferAttribute(points,3))
+          geo.setIndex(ids)
+          geo.computeVertexNormals()
+          mesh(arm,geo,snow?(k%3?0xe3effa:0xc5dcec):(k%2?0x214941:0x183838),0,0,0)
+        }
+      }
+    }
+    oval(g,0xe4f1ff,0,10.45,0,.39,.72,.42,7)
+    return bake(g)
+  }
+  const tree=spruce(true)
+  tree.geometry.userData.distant=spruce(false).geometry
+  return tree
 }
 
 // ============================================================================
@@ -186,10 +293,10 @@ export function autumnGroveModel() {
   taperRod(g, bark, 0.36, 0.2, [0.2, 4.4, 0.08], [-1.9, 6.8, 0.9], 4)
   taperRod(g, bark, 0.34, 0.18, [0.22, 4.6, 0.08], [2.1, 6.9, -0.7], 4)
   // Neutral bright-to-shaded cream puffs so instance colors produce rich sunlit depth
-  puff(g, 0xd8c3a5, -2.2, 7.6, 1.1, 3.4, 2.8, 3.1, 0.4, 0.1)
-  puff(g, 0xe5d1b4, 2.3, 7.8, -0.9, 3.3, 2.9, 3.0, 1.5, -0.08)
-  puff(g, 0xf2dfc2, -0.3, 8.6, -1.6, 3.5, 3.1, 3.1, 2.3, 0.04)
-  puff(g, 0xfff0d6, 0.2, 10.2, 0.3, 3.6, 3.1, 3.4, 0.9, -0.05)
+  crown(g, 0xd8c3a5, -2.2, 7.6, 1.1, 3.4, 2.8, 3.1, 0.4, 0.1)
+  crown(g, 0xe5d1b4, 2.3, 7.8, -0.9, 3.3, 2.9, 3.0, 1.5, -0.08)
+  crown(g, 0xf2dfc2, -0.3, 8.6, -1.6, 3.5, 3.1, 3.1, 2.3, 0.04)
+  crown(g, 0xfff0d6, 0.2, 10.2, 0.3, 3.6, 3.1, 3.4, 0.9, -0.05)
   return bake(g)
 }
 
@@ -225,19 +332,10 @@ export function addPalmTree(
     oval(palm, coconut, 2.45 + 0.45 * cos(ca), 11.72, 0.45 * sin(ca), 0.38, 0.46, 0.38, 5)
   }
 
-  // 7 gracefully arched 2-segment palm fronds (rising then drooping outward)
-  for (let k = 0; k < 7; k++) {
-    const a = (k * tau) / 7
-    const frond = group(palm, 2.45, 12.25, 0)
-    frond.rotation.y = a
-    const col = k % 2 ? frondA : frondB
-    const lift = 0.28 + 0.14 * sin(k * 2.1)
-    // Inner arching blade segment
-    const inner = oval(frond, col, 1.9, 0.55 + lift, 0, 2.15, 0.24, 0.92, 5)
-    inner.rotation.z = 0.26 + lift * 0.4
-    // Outer drooping blade tip
-    const outer = oval(frond, col, 4.65, 0.15 + lift * 0.6, 0, 2.15, 0.18, 0.68, 5)
-    outer.rotation.z = -0.42 + lift * 0.25
+  for(let i=0;i<11;i++) {
+    const branch=group(palm,2.45,12.2,0)
+    branch.rotation.y=i*2.4
+    frond(branch,i%2?frondA:frondB,6.1+.46*sin(i*3),.34+.095*(i%6))
   }
   // Small upright central crown shoot
   tube(palm, frondB, 2.45, 13.0, 0, 0.08, 0.35, 1.5, 5)
