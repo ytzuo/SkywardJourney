@@ -35,3 +35,28 @@ test('backup and local reload both normalize incomplete postcard metadata', t =>
   store.load()
   assert.deepEqual(store.postcards, expected)
 })
+
+test('failed writes keep postcards downloadable and report temporary changes', t => {
+  mockStorage(t, { setItem() { throw new Error('quota') } })
+  const store = new SkywardStore()
+  assert.equal(store.addPostcard(card), false)
+  assert.deepEqual(store.exportBackup().postcards, [card])
+  assert.equal(store.removePostcard(card.id), false)
+  assert.equal(store.postcards.length, 0)
+  assert.equal(store.importBackup({ postcards: [card] }, [], []).postcardsSaved, false)
+})
+
+test('a full album retains the latest 16 shots across reloads', t => {
+  const items = new Map()
+  mockStorage(t, {
+    getItem: key => items.get(key) ?? null,
+    setItem: (key, value) => items.set(key, value),
+  })
+  const store = new SkywardStore()
+  for (let i = 0; i < 17; i++) assert.equal(store.addPostcard({ ...card, id: String(i) }), true)
+  store.load()
+  assert.deepEqual(store.postcards.map(c => c.id), Array.from({ length: 16 }, (_, i) => String(16-i)))
+  assert.equal(store.removePostcard('16'), true)
+  store.load()
+  assert.equal(store.postcards.length, 15)
+})

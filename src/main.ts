@@ -1018,11 +1018,11 @@ function savePhoto() {
     place,
     mood,
   }
-  store.addPostcard(postcard)
+  const persisted = store.addPostcard(postcard)
   sound.snap()
   el('flash').className = 'on'
   setTimeout(() => (el('flash').className = ''), 350)
-  toast('已保存旅途明信片 · ' + place)
+  toast(persisted ? '已保存旅途明信片 · ' + place : '明信片未写入浏览器，请在关闭前到手记下载')
   checkPhenomenaStamp()
 }
 

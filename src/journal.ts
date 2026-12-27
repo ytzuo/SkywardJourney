@@ -6,7 +6,7 @@ import type { AirMailMission } from './mail'
 import { pilotPassport, recommendNext } from './progression'
 import { smokeStyles, type SmokeStyleId } from './stamps'
 import type { AppMode } from './camera'
-import type { Postcard, SkywardStore } from './storage'
+import { postcardLimit, type Postcard, type SkywardStore } from './storage'
 import type { FlightSound } from './sound'
 import type { Subject } from './world'
 import type { AircraftId } from './plane'
@@ -211,6 +211,7 @@ export function createJournalUI(deps: JournalDeps) {
       <div class="depart"><strong>换个起点出发（${ch.title}）</strong><small> 选择区域立即重新起飞</small>
       <div class="choices">${ch.departures.map((d, i) => `<button data-depart="${i}">${d.name}</button>`).join('')}</div></div>
       <div class="depart"><strong>飞行护照存档</strong><small> 可在离线版与网页版间迁移进度</small>
+      <p>明信片跨章共享，最多保存 ${postcardLimit} 张。拍满后，新照片会替换最早的一张。</p>
       <div class="choices"><button id="exportSave">导出存档 (.json)</button><button id="importSave">导入存档</button></div>
       <input id="importFile" type="file" accept="application/json,.json" hidden /></div>`,
     )
@@ -284,6 +285,10 @@ export function createJournalUI(deps: JournalDeps) {
             return
           }
           deps.onBackupImported()
+          if (!res.postcardsSaved) {
+            deps.onToast('明信片仅在本次打开时可用，请保留备份文件')
+            return
+          }
           deps.onToast(
             `已恢复存档 · 图鉴 ${res.summary.photos} · 邮票 ${res.summary.stamps} · 投递 ${res.summary.deliveries}`,
           )
@@ -851,8 +856,10 @@ export function createJournalUI(deps: JournalDeps) {
     link.href = c.src
     link.download = 'Skyward-postcard-' + c.id + '.jpg'
     bind('delCard', () => {
-      deps.store.removePostcard(c.id)
+      if (!window.confirm('删除这张明信片？删除后无法撤销。')) return
+      const persisted = deps.store.removePostcard(c.id)
       book()
+      if (!persisted) deps.onToast('删除未能保存，重新打开后明信片可能仍在')
     })
     bind('return', book)
   }

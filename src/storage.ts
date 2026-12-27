@@ -65,6 +65,7 @@ function readPostcards(value: unknown): Postcard[] {
   return cards
 }
 
+export const postcardLimit = 16
 const POSTCARD_KEY = 'skyward.v1.postcards'
 const STAMP_KEY = 'skyward.v1.stamps'
 const SMOKE_KEY = 'skyward.v1.smokeStyle'
@@ -122,7 +123,7 @@ export class SkywardStore {
     this.postcards = []
     try {
       const saved = JSON.parse(localStorage.getItem(POSTCARD_KEY) || '[]')
-      this.postcards = readPostcards(saved).slice(0, 16)
+      this.postcards = readPostcards(saved).slice(0, postcardLimit)
     } catch {
       /* storage unavailable */
     }
@@ -231,20 +232,21 @@ export class SkywardStore {
   }
 
   addPostcard(card: Postcard) {
-    this.postcards = [card, ...this.postcards].slice(0, 16)
-    this.persistPostcards()
+    this.postcards = [card, ...this.postcards].slice(0, postcardLimit)
+    return this.persistPostcards()
   }
 
   removePostcard(id: string) {
     this.postcards = this.postcards.filter((x) => x.id !== id)
-    this.persistPostcards()
+    return this.persistPostcards()
   }
 
   private persistPostcards() {
     try {
       localStorage.setItem(POSTCARD_KEY, JSON.stringify(this.postcards))
+      return true
     } catch {
-      /* storage quota or private browsing */
+      return false
     }
   }
 
@@ -412,12 +414,13 @@ export class SkywardStore {
       }
     }
 
+    let postcardsSaved = true
     if (Array.isArray(data.postcards)) {
       const incoming = readPostcards(data.postcards)
       const merged = new Map<string, Postcard>()
       for (const c of [...incoming, ...this.postcards]) merged.set(c.id, c)
-      this.postcards = Array.from(merged.values()).slice(0, 16)
-      this.persistPostcards()
+      this.postcards = Array.from(merged.values()).slice(0, postcardLimit)
+      postcardsSaved = this.persistPostcards()
     }
 
     if (typeof data.smokeStyle === 'string') {
@@ -455,6 +458,7 @@ export class SkywardStore {
 
     return {
       ok: true as const,
+      postcardsSaved,
       summary: {
         photos: photoCount,
         stamps: this.stamps.size,
