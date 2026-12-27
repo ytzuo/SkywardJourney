@@ -423,15 +423,66 @@ export function buildStraitFerry(parent: T.Object3D, arch: T.MeshStandardMateria
 /** 4. Traditional Nanyang Tongkang Lighter Barge (南洋舯舡货驳) */
 export function buildTongkangBarge(parent: T.Object3D, arch: T.MeshStandardMaterial) {
   const root = group(parent)
+  root.name = 'tongkang-barge'
   const g = group(root)
-  finish(box(g, 0x6c4022, 0, 0.85, 0, 12.5, 1.85, 4.6), 'wood')
-  finish(box(g, 0xb83a28, 5.8, 1.4, 0, 2.2, 1.3, 4.2), 'wood')
-  // Curved woven rattan/bamboo cargo canopy (classic Singapore River / Malacca Tongkang)
-  const canopy = tube(g, 0xc89a56, -0.8, 2.2, 0, 2.15, 2.15, 7.2, 10)
-  canopy.rotation.z = PI / 2
-  canopy.scale.set(0.68, 1, 1)
-  finish(box(g, 0x8e5c32, 3.4, 2.05, 0, 1.8, 0.9, 2.2), 'wood')
-  finish(box(g, 0xffd066, -4.8, 2.3, 0, 0.45, 0.65, 0.45), 'lit')
+  const hullDark = 0x4e2d1a
+  const hullBody = 0x6f4326
+  const hongtouRed = 0xa83828
+  const bamboo = 0x8e6b3d
+  const weave = 0xbfa06c
+  const gold = 0xd6ae4e
+
+  // Curved planked wooden barge hull (bow at +X)
+  plankHull(
+    g,
+    [
+      [-6.8, 2.05, 1.85],
+      [-4.8, 1.82, 2.42],
+      [0, 1.72, 2.52],
+      [4.2, 1.9, 2.28],
+      [6.4, 2.28, 1.48],
+      [7.4, 2.65, 0],
+    ],
+    hullDark,
+    hullBody,
+    0x5c361f,
+    0xc9a06a,
+  )
+  // Painted vermilion-red bow cheeks with small guardian eyes
+  for (const s of [-1, 1]) {
+    const prow: Point[] = [
+      [4.2, 1.98, s * 2.3],
+      [6.4, 2.36, s * 1.5],
+      [7.4, 2.7, 0],
+    ]
+    ribbon(g, hongtouRed, prow, prow.map(([x, y, z]) => [x - 0.14, y - 1.32, z]), 'wood')
+    tube(g, 0xf6ebd2, 5.4, 1.85, s * 1.96, 0.24, 0.24, 0.12, 8).rotation.x = PI / 2
+    tube(g, 0x1e2228, 5.5, 1.85, s * 2.0, 0.12, 0.12, 0.12, 8).rotation.x = PI / 2
+  }
+  // Curved woven-rattan cargo hold canopy lofted with bamboo arched ribs
+  const archPts = (x: number): Point[] =>
+    Array.from({ length: 9 }, (_, i) => {
+      const a = (PI * i) / 8
+      return [x, 1.72 + sin(a) * 1.72, cos(a) * 2.15]
+    })
+  const xs = [-4.0, -2.0, 0, 2.0, 4.0]
+  for (let i = 0; i < xs.length; i++) {
+    const pts = archPts(xs[i])
+    if (i > 0) ribbon(g, i % 2 ? weave : 0xb2915c, archPts(xs[i - 1]), pts, 'wood')
+    for (let k = 1; k < pts.length; k++) rod(g, bamboo, 0.055, pts[k - 1], pts[k])
+  }
+  // Dark shadowed cargo opening inside ends of woven canopy + recessed spice cargo crates
+  for (const ex of [-4.0, 4.0]) {
+    box(g, 0x2f2118, ex, 2.3, 0, 0.16, 1.25, 3.0)
+  }
+  finish(box(g, 0x8e5f34, 4.55, 2.28, -0.7, 1.25, 0.85, 1.2), 'wood')
+  oval(g, 0xc7a876, 4.55, 2.18, 0.8, 0.72, 0.42, 0.56, 6)
+  oval(g, 0xb89660, 4.95, 2.48, 0.45, 0.58, 0.36, 0.48, 6)
+  // Stern tiller oar, coaming, bollard & warm amber stern lantern
+  rod(g, hullDark, 0.08, [-7.1, 1.9, 0], [-4.8, 2.45, 0.2])
+  tube(g, hullDark, -5.6, 2.25, -1.25, 0.14, 0.16, 0.75, 6)
+  box(g, gold, -5.6, 2.75, -1.25, 0.38, 0.16, 0.38)
+  finish(box(g, 0xffd066, -5.6, 2.45, -1.25, 0.32, 0.48, 0.32), 'lit')
   const baked = bake(g, arch)
   baked.castShadow = baked.receiveShadow = true
   return root
@@ -442,23 +493,55 @@ export function buildJukungOutrigger(parent: T.Object3D, arch: T.MeshStandardMat
   const root = group(parent)
   const g = group(root)
   root.name = 'jukung-outrigger'
-  // Slender dugout hull + painted accent bow
-  oval(g, hullColor, 0, 0.45, 0, 4.6, 0.58, 0.78, 8)
-  box(g, 0xc83e2b, 3.4, 0.72, 0, 1.4, 0.42, 0.52)
-  // Twin lateral bamboo outrigger floats (katir) + cross-beams
+  const bamboo = 0xb88b4a
+  const lashing = 0x452b1a
+  const accent = 0xb8422c
+
+  // Slender double-ended dugout canoe hull with sweeping upturned Balinese bow/stern
+  plankHull(
+    g,
+    [
+      [-5.2, 1.15, 0],
+      [-3.8, 0.85, 0.52],
+      [-1.8, 0.72, 0.76],
+      [0.4, 0.72, 0.78],
+      [2.8, 0.82, 0.58],
+      [4.4, 1.08, 0.24],
+      [5.5, 1.48, 0],
+    ],
+    0x2c424c,
+    hullColor,
+    accent,
+    0xd8a846,
+  )
+  // Painted Balinese bird-head prow finial (+X) & slender wooden stern fin
+  taperRod(g, accent, 0.2, 0.08, [4.6, 1.12, 0], [5.85, 1.82, 0], 6)
+  oval(g, 0xf2e4c2, 5.55, 1.72, 0, 0.28, 0.22, 0.2, 6)
+  // Twin lateral bamboo outrigger floats (katir) with curved cross-beams (baris) & lashing blocks
   for (const s of [-1, 1]) {
-    oval(g, 0xb88b4a, 0, 0.2, s * 2.45, 3.6, 0.2, 0.22, 6)
-    rod(g, 0x7c552b, 0.08, [1.2, 0.62, 0], [1.2, 0.24, s * 2.45])
-    rod(g, 0x7c552b, 0.08, [-1.2, 0.62, 0], [-1.2, 0.24, s * 2.45])
+    const katirPts: Point[] = [
+      [-3.6, 0.34, s * 2.55],
+      [-2.2, 0.16, s * 2.55],
+      [2.2, 0.16, s * 2.55],
+      [3.6, 0.38, s * 2.55],
+    ]
+    for (let i = 1; i < katirPts.length; i++) taperRod(g, bamboo, 0.14, 0.14, katirPts[i - 1], katirPts[i], 6)
+    for (const bx of [-1.4, 1.35]) {
+      rod(g, lashing, 0.085, [bx, 0.78, s * 0.62], [bx, 0.72, s * 1.92])
+      rod(g, lashing, 0.075, [bx, 0.72, s * 1.92], [bx, 0.22, s * 2.55])
+      box(g, lashing, bx, 0.24, s * 2.55, 0.24, 0.2, 0.24)
+    }
   }
-  // Curved triangular Crab-Claw Sail
-  taperRod(g, 0x6b4524, 0.1, 0.06, [0.4, 0.6, 0], [0.2, 6.2, 0], 6)
-  const claw = new T.Shape()
-  claw.moveTo(0, 0)
-  claw.quadraticCurveTo(0.8, 3.2, -0.3, 5.6)
-  claw.lineTo(-3.4, 1.1)
-  claw.closePath()
-  extrude(g, sailColor, claw, 0.1, 0, 0.4, 0.9, 0.08)
+  // Curved mast, bamboo yard/boom spars & billowing lofted Crab-Claw Sail (canvasSail)
+  const mastTop: Point = [0.25, 6.2, 0]
+  const tack: Point = [2.65, 1.35, 0]
+  const peak: Point = [-2.65, 6.65, 0.36]
+  const clew: Point = [-3.15, 2.05, 0.58]
+  taperRod(g, lashing, 0.11, 0.06, [0.4, 0.55, 0], mastTop, 6)
+  taperRod(g, bamboo, 0.09, 0.045, tack, peak, 5)
+  taperRod(g, bamboo, 0.09, 0.045, tack, clew, 5)
+  canvasSail(g, sailColor, [clew, tack], [peak, tack], 0.55)
+  rod(g, lashing, 0.035, mastTop, [-1.0, 4.1, 0.15])
   const baked = bake(g, arch)
   baked.castShadow = baked.receiveShadow = true
   return root
@@ -468,14 +551,45 @@ export function buildJukungOutrigger(parent: T.Object3D, arch: T.MeshStandardMat
 export function addSampan(parent: T.Object3D, x: number, y: number, z: number, yaw: number, canopy = false) {
   const s = group(parent, x, y, z)
   s.rotation.y = yaw
-  oval(s, 0x7c4c28, 0, 0.35, 0, 3.3, 0.45, 1.05, 8)
-  box(s, 0xa86f3e, 0, 0.56, 0, 4.1, 0.14, 1.35)
-  box(s, 0xc43528, 2.35, 0.62, 0, 0.9, 0.34, 0.72)
+  const wood = 0x764c2c
+  const darkWood = 0x4b2e1b
+  const trimRed = 0x9c3d2e
+  // Tapered double-ended hull with recessed cockpit deck & thwarts
+  plankHull(
+    s,
+    [
+      [-3.1, 0.85, 0.2],
+      [-2.1, 0.65, 0.84],
+      [0, 0.58, 1.02],
+      [2.0, 0.66, 0.8],
+      [3.35, 1.02, 0],
+    ],
+    darkWood,
+    wood,
+    trimRed,
+    0xc9a06a,
+  )
+  // Cross seating thwarts & dark bottom bilge boards
+  box(s, darkWood, 0, 0.34, 0, 4.2, 0.08, 1.2)
+  for (const tx of [-1.5, 0.2, 1.6]) box(s, 0xa87646, tx, 0.64, 0, 0.42, 0.1, 1.64)
+  // Optional woven bamboo arched sun-hood with ribs
   if (canopy) {
-    const hood = tube(s, 0xc89a56, -0.4, 1.15, 0, 0.92, 0.92, 2.2, 8)
-    hood.rotation.z = PI / 2
-    hood.scale.set(0.65, 1, 1)
+    const hoodPts = (hx: number): Point[] =>
+      Array.from({ length: 7 }, (_, i) => {
+        const a = (PI * i) / 6
+        return [hx, 0.68 + sin(a) * 0.92, cos(a) * 0.94]
+      })
+    for (let i = 0; i < 3; i++) {
+      const x0 = -1.6 + i * 1.1
+      const x1 = x0 + 1.1
+      ribbon(s, 0xb89660, hoodPts(x0), hoodPts(x1), 'wood')
+      const rib = hoodPts(x0)
+      for (let k = 1; k < rib.length; k++) rod(s, darkWood, 0.035, rib[k - 1], rib[k])
+    }
   }
+  // Stern sculling oar (yuloh) resting over the quarter
+  rod(s, 0x8f6238, 0.045, [-3.4, 0.78, 0.35], [-1.3, 0.82, 0.12])
+  box(s, 0x8f6238, -3.55, 0.7, 0.4, 0.58, 0.06, 0.18).rotation.z = 0.2
   return s
 }
 

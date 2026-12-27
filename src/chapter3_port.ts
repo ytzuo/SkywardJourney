@@ -1,5 +1,10 @@
+import { arcade,treePit } from './frontage'
+import { lantern,mark } from './grounding'
+import { straitBeacon } from './straitBeacon'
+import { cargoCrane, freightWarehouse } from './chapter3_freight'
+import { path as streetPath, type arcadeStreet } from './chapter3_streets'
 import { pitchedRoof, villageHome, straitsHouse, straitsWindows } from './chapter3_houses'
-import { ribbon, type Point } from './chapter3_geometry'
+import { glazedSlope, ribbon, type Point } from './chapter3_geometry'
 import { portTerrace } from './chapter3_terrain'
 import * as T from 'three'
 import { group, box, oval, tube, rod, taperRod, extrude, bake, tau } from './shapes'
@@ -104,17 +109,17 @@ export function addSwallowtailRoof(
   ornateKhooKongsi = false,
 ) {
   const g = group(parent, x, y, z)
-  const slopeW = Math.hypot(spanX * 0.54, riseH)
-  const tilt = Math.atan2(riseH, spanX * 0.5)
-  for (const s of [-1, 1]) {
-    const plane = finish(box(g, tileColor, s * spanX * 0.27, riseH * 0.48, 0, slopeW, 0.42, ridgeLenZ + 1.4), 'tile')
-    plane.rotation.z = -s * tilt
-    if (ornateKhooKongsi) {
-      box(g, 0x9e482c, s * (spanX * 0.52), -0.15, 0, 0.65, 0.75, ridgeLenZ + 1.8)
-    }
-    for (const sz of [-1, 1]) {
-      const tip = box(g, ornamentColor, s * (spanX * 0.52), 0.28, sz * (ridgeLenZ * 0.5 + 0.75), 1.45, 0.36, 1.45)
-      tip.rotation.set(sz * 0.34, 0, -s * 0.36)
+  const reach=spanX*.55, half=ridgeLenZ*.5+.85
+  const lift=ornateKhooKongsi ? Math.min(1.35,spanX*.085) : .32
+  for(const side of [-1,1]) {
+    const slope=(u:number,v:number):Point=>[
+      side*reach*v, riseH*(1-v)+lift*(2*u-1)**6*v*v, (2*u-1)*half,
+    ]
+    glazedSlope(g,tileColor,reach,2*half,slope)
+    for(const u of [0,1]) {
+      const edge=Array.from({length:13},(_,i)=>slope(u,i/12))
+      ribbon(g,tileColor,edge,edge.map(([x,y,z])=>[x,y-.76,z]))
+      for(let i=1;i<edge.length;i++)taperRod(g,0x468779,.17,.17,edge[i-1],edge[i],10)
     }
   }
   const gable = new T.Shape()
@@ -135,16 +140,6 @@ export function addSwallowtailRoof(
   // Fill the upturned ridge down to the roof and roll the eaves upward at each hip.
   const ridge: Point[] = pts.map(([z, y]) => [0, y, z])
   ribbon(g, 0x365853, ridge, pts.map(([z]) => [0, riseH, T.MathUtils.clamp(z, -ridgeLenZ / 2, ridgeLenZ / 2)]))
-  if (ornateKhooKongsi) {
-    for (const side of [-1, 1]) {
-      const edge: Point[] = pts.map(([z]) => [side * spanX * 0.57, 1.7 * (z / pts[segs][0]) ** 6 - 0.35, z])
-      ribbon(g, tileColor, edge, edge.map(([, , z]) => [side * spanX * 0.41, riseH * 0.25, z * 0.88]), 'tile')
-      ribbon(g, 0xa55036, edge, edge.map(([x, y, z]) => [x, y - 0.54, z]))
-      for (let i = 0; i < segs; i++) {
-        taperRod(g, 0x75a59a, 0.15, 0.15, edge[i], edge[i + 1], 5)
-      }
-    }
-  }
   for (let i = 0; i < segs; i++) {
     const [z0, y0] = pts[i]
     const [z1, y1] = pts[i + 1]
@@ -233,6 +228,25 @@ function buildKhooKongsi(
     addSwallowtailRoof(k, gateX, 11.0, sz * 8.8, 4.4, 7.4, 2.2, kongsiTurq, gold, 0xa84634)
   }
 
+  // Gilded paired brackets and silk lanterns under the three entrance bays.
+  for (const z of [-12,-4.8,4.8,12]) {
+    for (const y of [2.64,3.15,9.34,9.82]) {
+      const w = y===3.15 || y===9.34 ? 1.26 : 1.55
+      box(k,y<4 ? graniteWhite : goldDeep,gateX,y,z,w,0.25,w)
+    }
+    for (const side of [-1,1]) {
+      box(k,kongsiTurq,gateX,9.53,z+side*1.04,0.78,0.34,1.9).rotation.x=-side*0.54
+      box(k,gold,gateX+0.44,9.6,z+side*1.07,0.15,0.12,1.84).rotation.x=-side*0.54
+    }
+  }
+  for (const z of [-8.4,-3.2,3.2,8.4]) {
+    const x=gateX+0.23
+    rod(k,woodDark,0.045,[x,10,z],[x,8.6,z])
+    oval(k,0xb92e22,x,8.34,z,0.62,0.81,0.62,10)
+    for (const y of [7.59,9.09]) tube(k,gold,x,y,z,0.32,0.32,0.16,8)
+    tube(k,crimson,x,7.23,z,0.06,0.14,0.66,6)
+  }
+
   // Opposite Opera Stage Pavilion
   const stage = group(k, 31, 1.0, 32)
   finish(box(stage, stoneDark, 0, 1.2, 0, 15, 2.4, 18), 'stone')
@@ -258,6 +272,12 @@ function buildKhooKongsi(
     wr.rotation.y = PI / 2
   }
 
+  // Flanking bronze incense urns & stone guardian plinths at gate entry stair
+  for (const sz of [-7.5, 7.5]) {
+    finish(box(k, stoneDark, 48.2, 1.35, sz, 2.2, 1.4, 2.2), 'stone')
+    oval(k, stone, 48.2, 2.8, sz, 0.78, 0.95, 0.78, 7)
+    oval(k, goldDeep, 48.2, 3.6, sz, 0.55, 0.52, 0.55, 6)
+  }
   tube(k, 0x4b5c58, 12, 2.4, 0, 2.0, 1.4, 3.2, 10)
   oval(k, 0xc99c44, 12, 4.2, 0, 1.55, 0.68, 1.55, 8)
 
@@ -270,7 +290,7 @@ function buildKhooKongsi(
     oval(k, 0x467a38, 4.5, 2.4, sz * 9.2, 2.1, 1.65, 2.1, 7)
     oval(k, 0x52883e, 3.6, 2.3, sz * 21.8, 2.2, 1.75, 2.2, 7)
   }
-  const ramp = finish(box(k, graniteWhite, 2.4, 2.35, 0, 6.2, 0.75, 11.2), 'stone')
+  const ramp = finish(box(k, graniteWhite, 2.4, 2.18, 0, 6.2, 0.75, 11.2), 'stone')
   ramp.rotation.z = -0.52
   for (const side of [-1, 1]) {
     for (const offset of [5.4, 12, 19]) {
@@ -286,16 +306,16 @@ function buildKhooKongsi(
     for (const [z, length] of [[6, 12], [22.5, 7]]) box(k, graniteWhite, -1, 6.1, side * z, 0.2, 0.18, length)
   }
   for (const side of [-1, 1]) {
-    oval(k, stoneDark, 0.22, 4.43, side * 0.45, 0.49, 0.38, 0.47, 6)
-    rod(k, stoneDark, 0.12, [0.26, 4.51, side * 0.5], [0.72, 4.63, side * 1.47])
+    oval(k, stoneDark, 0.22, 4.62, side * 0.45, 0.49, 0.38, 0.47, 6)
+    rod(k, stoneDark, 0.12, [0.26, 4.7, side * 0.5], [0.72, 4.82, side * 1.47])
     for (const j of [5, 14]) {
       const x = j * 0.24
-      rod(k, stoneDark, 0.14, [x, 4.34 - x * 0.57, 2 * sin(j * 0.43)], [x + 0.33, 4.2 - x * 0.57, side * 3])
+      rod(k, stoneDark, 0.14, [x, 4.54 - x * 0.57, 2 * sin(j * 0.43)], [x + 0.33, 4.4 - x * 0.57, side * 3])
     }
   }
   for (let i = 0; i < 22; i++) {
     const x = -0.1 + i * 0.24
-    oval(k, i % 2 ? stone : stoneDark, x, 4.35 - x * 0.57, 2 * sin(i * 0.43), 0.38, 0.23, 0.65, 5)
+    oval(k, i % 2 ? stone : stoneDark, x, 4.55 - x * 0.57, 2 * sin(i * 0.43), 0.38, 0.23, 0.65, 5)
   }
 
 
@@ -354,8 +374,22 @@ function buildKhooKongsi(
     finish(box(k, 0xffd46a, -5.8, 11.6, lz, 0.52, 0.56, 0.52), 'lit')
   }
 
-  addSwallowtailRoof(k, -16.5, 15.6, 0, 34.5, 52.0, 6.8, kongsiTurq, gold, 0xa84634, true)
-  finish(box(k, crimson, -21.0, 21.8, 0, 16.5, 4.4, 32), 'wood')
+  // The lower eaves are a hipped skirt around the clerestory. A second
+  // full ridge here used to pierce the main roof with its ceramic flowers.
+  const skirt=group(k,-21,15.6,0)
+  for(const side of [-1,1]) {
+    const outerX=side===1?24:-15
+    const corner=(v:number)=>1.25*v*v
+    glazedSlope(skirt,kongsiTurq,Math.abs(outerX)-8,54,(u,v)=>[
+      T.MathUtils.lerp(side*8,outerX,v),4.8*(1-v)+corner(v)*(2*u-1)**6,(2*u-1)*(16+11*v)])
+    glazedSlope(skirt,kongsiTurq,11,39,(u,v)=>[
+      T.MathUtils.lerp(-8-7*v,8+16*v,u),4.8*(1-v)+corner(v)*(2*u-1)**6,side*(16+11*v)])
+    for(const x of [-15,24]) {
+      const hip=(v:number)=>[T.MathUtils.lerp(Math.sign(x)*8,x,v),4.98*(1-v)+corner(v)+.14,side*(16+11*v)]
+      for(let i=0;i<12;i++)taperRod(skirt,0x407c70,.32,.32,hip(i/12),hip((i+1)/12),10)
+    }
+  }
+  finish(box(k, crimson, -21, 21.5, 0, 16.5, 4.6, 32.3), 'wood')
   finish(box(k, gold, -12.6, 23.4, 0, 0.8, 0.9, 32.4), 'wood')
   for (const uz of [-11, -4, 4, 11]) finish(box(k, 0xffd670, -12.65, 21.6, uz, 0.2, 2.4, 3.6), 'lit')
   addSwallowtailRoof(k, -21.0, 23.8, 0, 22.5, 36.0, 6.8, kongsiTurq, gold, 0xa84634, true)
@@ -387,8 +421,11 @@ function addPeranakanMansion(
   const gold = 0xd6ae4e
   const ironBlue = 0x8ca6b2
 
-  finish(box(m, 0xcfc4b0, 0, -0.8, 0, 34, 2.2, 34), 'stone')
-  for (const sz of [-11, 11]) finish(box(m, trim, 16.5, 1.2, sz, 0.8, 2.2, 10), 'stone')
+  finish(box(m, 0x8f8574, 0, -0.8, 0, 34, 2.2, 34), 'stone')
+  for (const sz of [-11, 11]) {
+    finish(box(m, trim, 16.5, 1.2, sz, 0.8, 2.2, 10), 'stone')
+    finish(box(m, 0x6f6658, 16.5, 0.45, sz, 0.95, 0.9, 10.2), 'stone')
+  }
   for (const sz of [-5.5, 5.5]) {
     finish(box(m, trim, 16.5, 1.9, sz, 1.35, 3.6, 1.35), 'stone')
     oval(m, gold, 16.5, 3.9, sz, 0.5, 0.65, 0.5, 6)
@@ -402,6 +439,7 @@ function addPeranakanMansion(
   ]
   for (const [wx, wz, ww, wd] of wings) {
     finish(box(m, wallHex, wx, 5.4, wz, ww, 10.4, wd), 'plaster')
+    finish(box(m, 0x6f6658, wx, 0.65, wz, ww + 0.25, 1.3, wd + 0.25), 'stone')
     finish(box(m, trim, wx, 10.8, wz, ww + 0.5, 0.75, wd + 0.5), 'stone')
     const attic = group(m, wx, 11.15, wz)
     if (ww > wd) attic.rotation.y = PI / 2
@@ -409,6 +447,7 @@ function addPeranakanMansion(
   }
 
   for (const cz of [-12.9, -4.25, 4.25, 12.9]) finish(tube(m, trim, 14.3, 5.4, cz, 0.48, 0.54, 10.4, 8), 'stone')
+  // Classical Peranakan pediment with recessed tympanum, dentil cornice & gold relief medallion
   const ped = new T.Shape()
   ped.moveTo(-6.8, 0)
   ped.lineTo(6.8, 0)
@@ -416,6 +455,17 @@ function addPeranakanMansion(
   ped.closePath()
   const pedMesh = extrude(m, trim, ped, 0.75, 0, 14.3, 11.0, 0)
   pedMesh.rotation.y = PI / 2
+  const innerPed = new T.Shape()
+  innerPed.moveTo(-5.5, 0.32)
+  innerPed.lineTo(5.5, 0.32)
+  innerPed.lineTo(0, 2.52)
+  innerPed.closePath()
+  const tymp = extrude(m, wallHex, innerPed, 0.25, 0, 14.95, 11.0, 0)
+  tymp.rotation.y = PI / 2
+  oval(m, gold, 15.18, 12.15, 0, 0.22, 0.65, 0.65, 8)
+  for (let dz = -5.8; dz <= 5.8; dz += 1.45) {
+    box(m, trim, 14.88, 10.88, dz, 0.42, 0.28, 0.55)
+  }
   for (const s of [-1, 1]) {
     const facade = group(m, s > 0 ? 14 : -14.5, 0, 0)
     if (s < 0) facade.rotation.y = PI
@@ -490,19 +540,32 @@ function buildPeranakanCity(
   wavers: Waver[],
   dynamicRoot: T.Object3D,
   treeCollector: [number, number, number][],
+  shops: ReturnType<typeof arcadeStreet>,
 ) {
   const rand = makeRng(4281)
   const y = 3.2
   const q = group(parent, 0, y, 0)
-  const stone = 0xc9bea8
-  const stoneDark = 0x958a77
+  const stone = 0xa59b8a
+  const stoneDark = 0x756c5e
   const tileWeathered = 0x844e3a
   const tileSlate = 0x4f605e
   const wood = 0x5c3922
 
   // Harborfront stone quay wall & trade piers
   finish(box(q, stone, -88, -2.5, -5, 110, 6.2, 412), 'stone')
-  finish(box(q, stoneDark, -34.2, -1.2, -5, 3.6, 8.8, 414), 'stone')
+  // Keep the quay walk continuous, with flush thresholds to both piers and warehouses.
+  for (const [a,b] of [[-212,-106],[-78,-65],[-47,14],[82,84],[108,202]]) {
+    finish(box(q, stoneDark, -34.2, -2.08, (a+b)/2, 3.6, 6.9, b-a), 'stone')
+    finish(box(q, stone, -34.2, 1.47, (a+b)/2, 3.85, 0.24, b-a), 'stone')
+  }
+  for (const z of [-56,24]) {
+    finish(box(q,wood,-32,0.4,z,4.5,0.22,12),'wood').rotation.z = -0.05
+    for (const x of [-26,-14,1,14]) for (const side of [-1,1]) {
+      const edge = z + side * (z===24 ? 8 : 7)
+      tube(q,wood,x,0.73,edge,0.46,0.5,1.6,8)
+      tube(q,0xc09a67,x,1.12,edge,0.54,0.54,0.34,8)
+    }
+  }
   finish(box(q, wood, -8, -0.4, 24, 54, 1.6, 18), 'wood')
   finish(box(q, wood, -6, -0.4, -56, 56, 1.6, 16), 'wood')
   for (let px = -30; px <= 18; px += 8) {
@@ -510,7 +573,12 @@ function buildPeranakanCity(
   }
   // Waterfront spice godowns (muted aged terracotta roofs) & cargo crane
   for (const [z, w, d, h] of [[-92, 18, 26, 6.3], [96, 16, 22, 5.8]]) {
-    const store = group(q, -24, 0, z)
+    const store = group(q, -24, 0.59, z)
+    finish(box(store,wood,-0.6,-0.67,0,23.5,1.32,d+3),'wood')
+    for (const dx of [-8,0,9]) for (const dz of [-d/2,0,d/2]) {
+      tube(store,0x4e372b,dx,-6,dz,0.68,0.78,11,8)
+      if (dx===9) rod(store,wood,0.32,[dx,-4,dz],[dx-4,-1,dz])
+    }
     finish(box(store, 0xe0d2b6, 0, h / 2, 0, w, h, d), 'plaster')
     for (const sign of [-1, 1]) {
       const end = group(store, 0, 0, sign * d / 2)
@@ -536,10 +604,9 @@ function buildPeranakanCity(
       }
     }
   }
-  finish(box(q, wood, -2, 3.2, 24, 3.2, 5.8, 3.2), 'wood')
-  taperRod(q, 0x3a281c, 0.35, 0.2, [-2, 5.2, 24], [12, 13.5, 24], 6)
-  rod(q, 0x2b2b2b, 0.08, [12, 13.5, 24], [12, 4.2, 24])
-  finish(box(q, 0xa87442, 12, 3.2, 24, 2.8, 2.2, 2.4), 'wood')
+  freightWarehouse(q)
+  const wharf=group(dynamicRoot,0,y,0)
+  const cranes=[cargoCrane(q,wharf,-2,24,0),cargoCrane(q,wharf,1,-56,2.6)]
 
   // Helper: place an ORGANIC ANGLED TERRACE BLOCK of contiguous shophouses along ANY street vector!
   // Mimics George Town / Malacca's irregular trapezoidal & angled coastal blocks!
@@ -561,7 +628,7 @@ function buildPeranakanCity(
       const lotD = 8.4 + rand() * 3.8 // varied narrow frontage widths (8.4..12.2m)
       const lotW = 13.5 + rand() * 6.5 // deep uneven shophouse lots (13.5..20m)
       const lotH = 7.6 + Math.floor(rand() * 3) * 2.4 + rand() * 0.8 // organic 2..3 story roofline waves
-      const setback = (rand() - 0.5) * 1.6 // slight authentic frontage stagger
+      const setback = faceDir*(8.24-lotW*.5)+(rand()-.5)*.12
       const wx = startX + Math.sin(yaw) * (curZ + lotD * 0.5)
       const wz = startZ + Math.cos(yaw) * (curZ + lotD * 0.5)
       const gy = baseY ?? Math.max(3.2, height(wx, wz))
@@ -573,14 +640,18 @@ function buildPeranakanCity(
       const paint = useEclectic ? (bIdx % 2 ? 0x584238 : 0x547768) : shutterCols[bIdx % shutterCols.length]
       straitsHouse(lot, lotW, lotD, lotH, bIdx, palette[bIdx % palette.length], paint,
         weatheredClayRoofs[bIdx % weatheredClayRoofs.length], useEclectic)
+      arcade(lot,lotW/2,lotD,bIdx,useEclectic)
       if (withLanterns && i % 2 === 1) {
         // Warm silk lanterns strung out across the narrow angled lane
-        const lx = faceDir * (lotW * 0.5 + 4.8)
+        const lx = setback + faceDir * (lotW * 0.5 + 4.8)
         const lz = curZ + lotD * 0.5
         rod(blk, wood, 0.055, [lx - 6, gy + 9.8, lz], [lx + 3, gy + 9.8, lz])
         for (let k = -1; k <= 1; k++) {
           rod(blk, wood, 0.035, [lx + k * 2.4, gy + 9.8, lz], [lx + k * 2.4, gy + 8.1, lz])
-          oval(blk, k === 0 ? 0xc83a28 : 0xd99b38, lx + k * 2.4, gy + 8.8 - (1 - Math.abs(k)) * 0.7, curZ + lotD * 0.5, 0.52, 0.66, 0.52, 6)
+          const ly=gy+8.1+Math.abs(k)*.7
+          lantern(blk,lx+k*2.4,ly,lz,gy)
+          finish(tube(blk,k===0?0xe55126:0xffb245,lx+k*2.4,ly,lz,.48,.48,1.07,10),'lit')
+          for(const s of [-1,1]) tube(blk,wood,lx+k*2.4,ly+s*.56,lz,.4,.4,.12,8)
         }
       }
       curZ += lotD + 0.14
@@ -592,24 +663,24 @@ function buildPeranakanCity(
   // ORGANIC IRREGULAR BLOCKS OF NANYANG PORT OLD TOWN (Zero rigid grid!)
   // =========================================================================
   // 1. Curved Harborfront Waterfront Blocks hugging the crescent bay (varying yaw!)
-  addAngledBlock(-58, -198, -0.14, 7, 0.3, 1, 3.6, true) // North cove curve
-  addAngledBlock(-50, -112, -0.05, 8, 0.35, 1, 3.6, true) // North trade quay
-  addAngledBlock(-52, 18, 0.06, 7, 0.35, 1, 3.6, true) // South trade quay
-  addAngledBlock(-62, 108, 0.18, 7, 0.45, 1, 3.6, true) // South jetty headland curve
+  addAngledBlock(-58, -198, -0.14, 7, 0.3, 1, 3.88, true) // North cove curve
+  addAngledBlock(-50, -112, -0.05, 8, 0.35, 1, 3.88, true) // North trade quay
+  addAngledBlock(-52, 18, 0.06, 7, 0.35, 1, 3.88, true) // South trade quay
+  addAngledBlock(-62, 108, 0.18, 7, 0.45, 1, 3.88, true) // South jetty headland curve
 
   // 2. Inner Angled Alleyway Blocks (trapezoidal pockets, Armenian St / Jonker St feel!)
-  addAngledBlock(-96, -186, -0.18, 6, 0.55, 1, 3.6, true)
-  addAngledBlock(-88, -98, 0.08, 7, 0.5, 1, 3.6, true)
-  addAngledBlock(-94, 22, -0.09, 6, 0.55, 1, 3.6, true)
-  addAngledBlock(-102, 102, 0.22, 6, 0.65, 1, 3.6, false)
+  addAngledBlock(-96, -186, -0.18, 6, 0.55, 1, 3.88, true)
+  addAngledBlock(-88, -98, 0.08, 7, 0.5, 1, 3.88, true)
+  addAngledBlock(-94, 22, -0.09, 6, 0.55, 1, 3.88, true)
+  addAngledBlock(-102, 102, 0.22, 6, 0.65, 1, 3.88, false)
 
   // 3. Cross-oriented & Diagonal Heritage Lanes (breaking north-south monotony!)
-  addAngledBlock(-134, -172, 0.09, 5, 0.72, 1, 3.6, false)
-  addAngledBlock(-131, -92, -0.04, 6, 0.68, 1, 3.6, false)
-  addAngledBlock(-134, 24, 0.14, 5, 0.72, 1, 3.6, false)
-  addAngledBlock(-129, 104, -0.08, 4, 0.75, 1, 3.6, false)
+  addAngledBlock(-134, -172, 0.09, 5, 0.72, 1, 3.88, false)
+  addAngledBlock(-131, -92, -0.04, 6, 0.68, 1, 3.88, false)
+  addAngledBlock(-134, 24, 0.14, 5, 0.72, 1, 3.88, false)
+  addAngledBlock(-129, 104, -0.08, 4, 0.75, 1, 3.88, false)
   // East-West cross-street row facing the northern harbor lane & southern cross-alley
-  addAngledBlock(-135, -214, PI / 2 + 0.12, 6, 0.6, -1, 3.8, false)
+  addAngledBlock(-135, -214, PI / 2 + 0.12, 6, 0.6, -1, 3.88, false)
   // Keep the ferry ticket hall and its pedestrian approach open.
 
   // 4. Four Grand Pinang Peranakan Courtyard Mansions nestled organically at varied angles!
@@ -624,12 +695,30 @@ function buildPeranakanCity(
   addAngledBlock(-221, 98, 0.03, 5, 0.8, 1, 11.6, false)
   addAngledBlock(-177, 149, 0.09, 4, 0.75, 1, 11.6, false)
 
-  // 6. Organic Penang-Hill Foothill Kampung Fringe (34 scattered varied-angle hillside folk homes!)
-  // Two winding streets on each flank. Orient houses to the local tangent,
+  // Low weathered stone retaining walls & tropical shrubs grounding the slope transitions to Mansions & Kongsi
+  for (const [rx, rz, rlen] of [
+    [-154, -148, 132],
+    [-154, 148, 128],
+    [-232, -88, 54],
+    [-232, 88, 54],
+  ]) {
+    const ry = height(rx, rz)
+    finish(box(parent, stoneDark, rx, ry - 0.6, rz, 2.2, 6.2, rlen), 'stone')
+    finish(box(parent, stone, rx + 0.2, ry + 2.6, rz, 2.8, 0.55, rlen + 1.0), 'stone')
+    for (let si = -rlen * 0.4; si <= rlen * 0.4; si += 14) {
+      const sy = height(rx - 2.6, rz + si)
+      oval(parent, Math.abs(Math.round(si)) % 28 === 0 ? 0x3b6634 : 0x2f542c, rx - 2.8, sy + 0.9, rz + si, 2.8, 1.8, 3.2, 6)
+    }
+  }
+
+  // Three winding streets on each flank. Orient houses to the local tangent,
   // leave cross lanes open, and step each plinth to the actual terrain mesh.
   for (const sign of [-1, 1]) {
-    for (const offset of [-43, 35]) {
-      const end = sign < 0 ? 441 : 368
+    const crossZ = sign*330
+    const crossX = portTerrace(crossZ)
+    streetPath(parent,crossX-72,crossZ,crossX+72,crossZ,8)
+    for (const offset of [-49, 0, 49]) {
+      const end = sign < 0 ? 444 : 389
       const entry = portTerrace(sign * 263) + offset
       const roadStart = sign < 0 ? -193 : -237
       // Join both residential spines to the lane behind the mansions.
@@ -644,39 +733,53 @@ function buildPeranakanCity(
         const [xx, yy, zz] = point(j + 1)
         const length = Math.hypot(xx - x, zz - z)
         const path = finish(box(parent, 0xb29b79, (x + xx) / 2, (y + yy) / 2 - 0.32, (z + zz) / 2,
-          5, 0.64, Math.hypot(length, yy - y) + 0.12), 'stone')
+          9, 0.64, Math.hypot(length, yy - y) + 0.12), 'stone')
         path.rotation.set(-Math.atan2(yy - y, length), Math.atan2(xx - x, zz - z), 0, 'YXZ')
       }
       for (let t = 263; t < end; t += 9) {
         const z = sign * t
         const x = portTerrace(z) + offset
         const dx = portTerrace(z + 9 * sign) - portTerrace(z)
-        const road = finish(box(parent, 0xb29b79, x + dx / 2, height(x, z) - 0.03, z + sign * 4.5,
-          7, 0.85, Math.hypot(dx, 9) + 0.65), 'stone')
-        road.rotation.order = 'YXZ'
-        road.rotation.y = Math.atan2(dx, 9 * sign)
-        road.rotation.x = -Math.atan2(0.495, Math.hypot(dx, 9))
+        streetPath(parent,x,z,x+dx,z+9*sign,14.6)
+        if ((t-263)%36 === 0) {
+          for (const side of [-1,1]) {
+            const px = x+side*5.9
+            const y = height(px,z)
+            tube(parent,wood,px,y+1.9,z,0.1,0.16,4,6)
+            finish(box(parent,0xffcd77,px,y+4,z,0.55,0.81,0.55),'lit')
+            tube(parent,0x385354,px,y+4.59,z,0.13,0.62,0.38,4)
+          }
+        }
       }
       for (const side of [-1, 1]) {
-        for (let t = 269 + rand() * 5; t < end; t += 16 + rand() * 3) {
+        for (let t = 268; t < end; t += 11.7) {
           const z = sign * t
           const yaw = Math.atan((portTerrace(z + 1) - portTerrace(z - 1)) / 2)
-          const setback = side * (13 + rand() * 2)
+          const setback = side * 14.1
           const hx = portTerrace(z) + offset + cos(yaw) * setback
           const hz = z - sin(yaw) * setback
-          if (Math.abs(t - 330) < 9 || rand() < 0.09) {
-            treeCollector.push([hx, hz, 1.1])
+          if (Math.abs(hz - crossZ) < 10) {
+            if (Math.abs(hz-crossZ)>6) treeCollector.push([hx, hz, 1.1])
             continue
           }
-          addKampungHouse(parent, hx, height(hx, hz), hz, yaw + (side > 0 ? PI : 0), bIdx++)
+          if (height(hx,hz) > 7 && Math.abs(height(hx-7,hz)-height(hx+7,hz))<2.4)
+            shops.place(parent,hx,hz,yaw + (side > 0 ? PI : 0),bIdx++,10.9)
         }
       }
     }
   }
 
+  // Narrow back street between the mansions and the first wooded slope.
+  for (const sign of [-1,1]) {
+    for (let i=0; i<11; i++) {
+      const z = sign*(98+i*10)
+      if (i !== 5 && height(-247,z)>9) shops.place(parent,-247,z,0,bIdx++)
+    }
+  }
   // A broken row of timber houses wraps behind the ancestral compound.
   for (const sign of [-1, 1]) {
     for (let i = 0; i < 12; i++) {
+      if (sign === -1 && i === 2) continue // mountain quarter footpath
       const z = sign * (18 + i * 17)
       const x = -272 - 5 * cos(z / 31)
       const y = height(x, z)
@@ -710,10 +813,86 @@ function buildPeranakanCity(
   finish(box(ferry, tileSlate, 0, 5.8, -3, 18.5, 1.5, 11.0), 'tile')
   finish(box(ferry, 0xffd670, 0, 3.0, 1.35, 9.5, 1.8, 0.16), 'lit')
 
+  // Remove unused extrude import warning check handled by TS — keep existing imports
+  // Quay bollards, spice crate stacks, handcart & Penang trishaws along the waterfront promenade
+  const ironBollard = 0x2a3136
+  for (let bz = -168; bz <= 168; bz += 24) {
+    if (Math.abs(bz) < 12 || (bz>34 && bz<83)) continue
+    tube(q, ironBollard, -34.2, 1.15, bz, 0.28, 0.36, 1.2, 8)
+    tube(q, ironBollard, -34.2, 1.75, bz, 0.42, 0.34, 0.22, 8)
+  }
+  // Wooden quay boarding ladders down to the harbor basin
+  for (const lz of [-36, 2]) {
+    for (const dx of [-0.45, 0.45]) rod(q, wood, 0.08, [-32.2, -3.2, lz + dx], [-32.2, 0.75, lz + dx])
+    for (let ry = -2.6; ry <= 0.4; ry += 0.6) rod(q, wood, 0.055, [-32.2, ry, lz - 0.45], [-32.2, ry, lz + 0.45])
+  }
+  // Spice crate & burlap sack stacks beside godowns and main pier
+  const sackCols = [0xc2a274, 0xb29264, 0xa88656]
+  for (const [cx, cz] of [
+    [-39.5, -62],
+    [-39.5, -48],
+    [-38.8, 16],
+    [-39.2, 34],
+    [-39.5, 86],
+    [-14, 29],
+  ]) {
+    finish(box(q, 0x8f6239, cx, 1.2, cz, 2.2, 1.25, 1.9), 'wood')
+    finish(box(q, 0xa87644, cx + 0.3, 2.25, cz - 0.2, 1.5, 0.95, 1.4), 'wood')
+    for (let si = 0; si < 3; si++) {
+      oval(q, sackCols[si], cx + 1.65 + (si % 2) * 0.65, 0.92 + Math.floor(si / 2) * 0.52, cz + (si - 1) * 0.52, 0.65, 0.42, 0.5, 6)
+    }
+  }
+  // Penang Street Trishaws (槟城人力三轮车) parked along the five-foot-way promenade!
+  function addNanyangTrishaw(x: number, z: number, yaw: number, canopyColor: number) {
+    const tc = group(q, x, 0.62, z)
+    tc.rotation.y = yaw
+    const frame = 0x262d32
+    const wheel = (wx: number, wz: number, r: number) => {
+      const wg = group(tc, wx, r, wz)
+      const rim = new T.Mesh(new T.TorusGeometry(r, 0.055, 5, 12), new T.MeshStandardMaterial({ color: 0x242628, flatShading: true }))
+      wg.add(rim)
+      for (let sp = 0; sp < 4; sp++) {
+        box(wg, 0xc9c4b8, 0, 0, 0, r * 1.9, 0.035, 0.035).rotation.z = (sp * PI) / 4
+      }
+    }
+    wheel(0.85, -0.68, 0.44)
+    wheel(0.85, 0.68, 0.44)
+    wheel(-0.95, 0, 0.46)
+    // Chassis axle, bench seat & rider saddle
+    rod(tc, frame, 0.06, [0.85, 0.44, -0.68], [0.85, 0.44, 0.68])
+    rod(tc, frame, 0.06, [0.85, 0.44, 0], [-0.95, 0.46, 0])
+    rod(tc, frame, 0.05, [-0.55, 0.44, 0], [-0.55, 1.05, 0])
+    box(tc, 0x9e3428, -0.55, 1.08, 0, 0.34, 0.14, 0.24)
+    box(tc, 0x6e4226, 0.55, 0.68, 0, 0.95, 0.22, 1.18)
+    box(tc, 0x9c382b, 0.15, 0.95, 0, 0.24, 0.72, 1.16)
+    // Folding striped canvas sun-canopy
+    const cap = oval(tc, canopyColor, 0.42, 1.62, 0, 0.76, 0.42, 0.72, 7)
+    cap.rotation.z = -0.18
+    for (const sz of [-0.62, 0.62]) rod(tc, 0xd8c8a8, 0.035, [0.15, 1.15, sz], [0.95, 1.52, sz])
+    // Cyclist handlebars
+    rod(tc, frame, 0.04, [-0.28, 1.28, -0.45], [-0.28, 1.28, 0.45])
+  }
+  addNanyangTrishaw(-40.5, -24, 1.55, 0xd8b254)
+  addNanyangTrishaw(-40.2, 56, 1.62, 0x3b7870)
+  addNanyangTrishaw(-41.0, 128, 1.48, 0xa84232)
+  addNanyangTrishaw(-40.8, -118, 1.68, 0xc8a468)
+  // Wooden quay handcart loaded with burlap sacks
+  const cart = group(q, -37.2, 0.65, -28)
+  cart.rotation.y = 0.22
+  finish(box(cart, wood, 0, 0.62, 0, 2.3, 0.18, 1.35), 'wood')
+  for (const s of [-1, 1]) {
+    const rw = new T.Mesh(new T.TorusGeometry(0.42, 0.06, 5, 10), new T.MeshStandardMaterial({ color: 0x3b281c, flatShading: true }))
+    rw.position.set(0, 0.42, s * 0.76)
+    cart.add(rw)
+    rod(cart, wood, 0.06, [1.0, 0.65, s * 0.55], [2.1, 0.85, s * 0.55])
+  }
+  oval(cart, 0xbca072, -0.2, 0.98, 0, 0.85, 0.36, 0.55, 6)
+
   addWaver(dynamicRoot, -39, y + 1.0, 14, { coat: 0xc87432, hat: 0xfff0cc, scale: 1.45, yaw: 1.5 }, wavers)
   addPerson(q, -39, 1.0, -24, { coat: 0x2e6470, hat: 0xf0d698, scale: 1.4, yaw: 1.4 })
   addPerson(q, -72, 1.0, 42, { coat: 0xa83828, hat: 0xf4e0a8, scale: 1.4, yaw: 0.2 })
   addPerson(q, -108, 1.0, -48, { coat: 0x3b607e, hat: 0xf6e6c2, scale: 1.4, yaw: -0.5 })
+  return cranes
 }
 
 // ============================================================================
@@ -793,7 +972,8 @@ function buildClanJetties(parent: T.Object3D, wavers: Waver[], dynamicRoot: T.Ob
           }
           const lanternY = Math.min(h - 0.32, 3.62) - 0.88
           box(home, stiltCol, w / 2 + 1.48, lanternY + 0.35, 1, 0.05, 0.65, 0.05)
-          oval(home, 0xad382a, w / 2 + 1.48, lanternY, 1, 0.31, 0.41, 0.31, 7)
+          finish(tube(home,0xbb3722,w/2+1.48,lanternY,1,.29,.29,.72,9),'lit')
+          lantern(home,w/2+1.48,lanternY,1,0)
           box(home, 0xcb9d50, w / 2 + 1.48, lanternY - 0.49, 1, 0.09, 0.31, 0.09)
           houseIdx++
         }
@@ -806,6 +986,19 @@ function buildClanJetties(parent: T.Object3D, wavers: Waver[], dynamicRoot: T.Ob
           for (const sz of [segLen + 2, segLen + 11]) tube(br, stiltCol, sx, -1.2, sz, 0.3, 0.36, 7.8, 5)
         }
         if (hasShrine) {
+          // Corner railing posts, balustrade rails & hanging red lanterns around shrine deck
+          for (const sx of [-6.4, 6.4]) {
+            box(br, 0x5c3922, sx, 3.6, segLen + 6.5, 0.18, 0.16, 11.4)
+            for (const lz of [segLen + 1.4, segLen + 11.6]) {
+              box(br, 0x5c3922, sx, 3.4, lz, 0.28, 1.4, 0.28)
+            }
+          }
+          box(br, 0x5c3922, 0, 3.6, segLen + 12.2, 12.8, 0.16, 0.18)
+          for (const sx of [-3.4, 3.4]) {
+            tube(br, 0x452b1a, sx, 4.8, segLen + 4.2, 0.14, 0.16, 4.4, 5)
+            oval(br, 0xc83a28, sx, 6.4, segLen + 4.2, 0.46, 0.58, 0.46, 7)
+            finish(box(br, 0xffd46a, sx, 6.4, segLen + 4.2, 0.3, 0.34, 0.3), 'lit')
+          }
           finish(box(br, 0x9e3a2c, 0, 4.9, segLen + 8.0, 5.2, 4.0, 4.8), 'plaster')
           finish(box(br, 0xffd268, 0, 4.5, segLen + 5.52, 2.4, 2.2, 0.16), 'lit')
           const sr = addSwallowtailRoof(br, 0, 6.9, segLen + 8.0, 6.4, 6.2, 2.0, 0x2b5f5e, 0xd6ae4e, 0xa84634)
@@ -869,9 +1062,7 @@ function buildClanJetties(parent: T.Object3D, wavers: Waver[], dynamicRoot: T.Ob
     [146, 212, 0.9, true],
   ]
   for (const [bx, bz, byaw, hood] of boatSpots) {
-    const boat = addSampan(cj, bx, 0.05, bz, byaw, hood)
-    for (const side of [-1, 1]) box(boat, hood ? 0x345878 : 0x974536, 0, 0.62, side * 0.83, 4.8, 0.33, 0.18)
-    for (const x of [-1.4, 1.4]) box(boat, 0x596e79, x, 0.81, 0, 0.48, 0.1, 1.68)
+    addSampan(cj, bx, 0.05, bz, byaw, hood)
   }
 
   addWaver(dynamicRoot, 118, 3.2, 226, { coat: 0xa83828, hat: 0xf4dca4, scale: 1.5, yaw: 0.7 }, wavers)
@@ -889,12 +1080,40 @@ function buildStraitLighthouse(
   const white = 0xf2ece0
   const red = 0x9e382c // Weathered heritage lighthouse brick-red
   const stone = 0xb2a896
+  const stoneDark = 0x7c7466
   const iron = 0x2a363c
 
-  finish(tube(lh, stone, 0, 1.2, 0, 9.2, 10.6, 5.2, 8), 'stone')
-  finish(box(lh, white, -9.5, 2.2, 3.2, 9.6, 5.4, 7.6), 'plaster')
-  finish(box(lh, 0x86503c, -9.5, 5.6, 3.2, 10.6, 1.8, 8.6), 'tile')
-  finish(box(lh, 0xffd268, -9.5, 2.6, 7.08, 2.4, 1.6, 0.14), 'lit')
+  // Dressed octagonal masonry bastion plinth with moulded coping collar
+  finish(tube(lh, stoneDark, 0, 0.4, 0, 10.6, 11.4, 3.8, 8), 'stone')
+  finish(tube(lh, stone, 0, 2.75, 0, 9.2, 9.9, 2.4, 8), 'stone')
+  finish(tube(lh, stoneDark, 0, 3.95, 0, 9.5, 9.5, 0.38, 8), 'stone')
+  // Keeper's whitewashed cottage set cleanly clear of the octagonal bastion on its own stone terrace
+  finish(box(lh, stoneDark, -15.6, -0.8, 5.6, 12.2, 3.2, 10.6), 'stone')
+  finish(box(lh, stone, -10.8, 0.85, 2.4, 4.8, 0.9, 3.6), 'stone')
+  finish(box(lh, white, -16.0, 3.4, 5.6, 9.6, 5.4, 7.6), 'plaster')
+  finish(box(lh, 0x86503c, -16.0, 6.8, 5.6, 10.8, 1.8, 8.8), 'tile')
+  finish(box(lh, stoneDark, -16.0, 2.4, 9.45, 2.9, 2.6, 0.35), 'stone')
+  finish(box(lh, 0xffd268, -16.0, 3.4, 9.48, 2.1, 1.6, 0.14), 'lit')
+  finish(box(lh, 0x3b6658, -19.1, 3.5, 9.46, 1.35, 1.8, 0.2), 'wood')
+  finish(box(lh, 0x3b6658, -12.9, 3.5, 9.46, 1.35, 1.8, 0.2), 'wood')
+  // Low whitewashed perimeter cliff wall & coastal boulders (leave keeper's cottage zone open)
+  for (let wi = 0; wi < 8; wi++) {
+    const a = wi * (tau / 8) + 0.35
+    const r = 19.5
+    const wx = cos(a) * r
+    const wz = sin(a) * r
+    if (wx < -6 && wz > -4 && wz < 14) continue
+    const wallSeg = finish(box(lh, white, wx, -0.2, wz, 0.9, 1.5, 6.2), 'plaster')
+    wallSeg.rotation.y = -a
+    oval(lh, wi % 2 ? 0x4b6e3c : 0x3a5a30, cos(a + 0.2) * 16.5, -0.3, sin(a + 0.2) * 16.5, 2.2, 1.4, 2.0, 6)
+  }
+  for (const [bx, bz, bs] of [
+    [13.5, 14.5, 2.6], [17.8, 6.2, 2.2], [11.2, -16.4, 3.1], [-22.4, -4.2, 2.4], [-10.2, 16.8, 2.1],
+  ]) {
+    oval(lh, 0x69645b, bx, -0.6, bz, bs * 1.25, bs * 0.65, bs, 6)
+  }
+  tube(lh, iron, -9.8, 3.0, 7.6, 0.14, 0.18, 4.2, 5)
+  finish(box(lh, 0xffd670, -9.8, 5.2, 7.6, 0.65, 0.85, 0.65), 'lit')
 
   const bands: [number, number, number, number, number][] = [
     [6.4, 4.6, 5.3, 5.8, white],
@@ -903,28 +1122,58 @@ function buildStraitLighthouse(
     [23.6, 2.95, 3.45, 5.4, red],
     [28.5, 2.6, 2.95, 4.4, white],
   ]
-  for (const [by, rt, rb, bh, col] of bands) finish(tube(lh, col, 0, by, 0, rt, rb, bh, 8), 'plaster')
-  finish(tube(lh, iron, 0, 31.1, 0, 3.85, 3.65, 0.75, 10), 'stone')
-  finish(tube(lh, 0xffe48c, 0, 33.4, 0, 2.15, 2.15, 3.9, 10), 'lit')
-  tube(lh, red, 0, 36.6, 0, 0.25, 2.65, 2.8, 10)
-  oval(lh, 0xd6ae4e, 0, 38.2, 0, 0.45, 0.65, 0.45, 8)
-  finish(box(lh, stone, -56, -y + 2.0, 30, 92, 4.5, 9.5), 'stone').rotation.y = 0.46
-
-  const beamPivot = group(dynamicRoot, x, y + 33.4, z)
-  const beamMat = new T.MeshBasicMaterial({
-    color: 0xffe696,
-    transparent: true,
-    opacity: 0.22,
-    depthWrite: false,
-    side: T.DoubleSide,
-  })
-  for (const s of [-1, 1]) {
-    const cone = new T.Mesh(new T.ConeGeometry(13.5, 115, 12, 1, true), beamMat)
-    cone.rotation.z = s * (PI / 2)
-    cone.position.x = s * 59
-    beamPivot.add(cone)
+  for (const [by, rt, rb, bh, col] of bands) {
+    finish(tube(lh, col, 0, by, 0, rt, rb, bh, 8), 'plaster')
+    // Crisp stone horizontal belt ring at each stripe transition
+    tube(lh, stoneDark, 0, by + bh * 0.5, 0, rt + 0.16, rt + 0.16, 0.24, 8)
   }
-  return { beamPivot, beamMat }
+  // Recessed dark observation slit windows spiraling up the lighthouse tower
+  for (const [wy, wr, ang] of [
+    [9.4, 4.82, 0.3],
+    [15.4, 4.18, 1.9],
+    [21.2, 3.62, 3.5],
+    [26.2, 3.12, 5.0],
+  ]) {
+    const wx = cos(ang) * wr
+    const wz = sin(ang) * wr
+    const win = group(lh, wx, wy, wz)
+    win.rotation.y = -ang + PI / 2
+    box(win, stone, 0, 0, 0, 1.25, 1.75, 0.28)
+    finish(box(win, 0xffd268, 0, 0, 0.12, 0.72, 1.25, 0.12), 'lit')
+  }
+  // Cast-iron cantilevered gallery deck with corbel brackets, railing posts & lantern mullions
+  for (let k = 0; k < 8; k++) {
+    const a = (k * tau) / 8
+    const br = group(lh, cos(a) * 2.75, 30.1, sin(a) * 2.75)
+    br.rotation.y = -a
+    rod(br, iron, 0.12, [-0.15, -0.8, 0], [0.95, 0.85, 0])
+    box(lh, iron, cos(a) * 3.68, 32.0, sin(a) * 3.68, 0.12, 1.35, 0.12)
+  }
+  finish(tube(lh, iron, 0, 31.1, 0, 3.92, 3.7, 0.72, 10), 'stone')
+  const rail = new T.Mesh(new T.TorusGeometry(3.68, 0.09, 6, 16), new T.MeshStandardMaterial({ color: iron, flatShading: true }))
+  rail.rotation.x = PI / 2
+  rail.position.y = 32.65
+  lh.add(rail)
+  // Fresnel glowing lantern glass + vertical iron glazing mullions
+  finish(tube(lh, 0xffe48c, 0, 33.4, 0, 2.15, 2.15, 3.9, 10), 'lit')
+  for (let k = 0; k < 8; k++) {
+    const a = (k * tau) / 8
+    rod(lh, iron, 0.08, [cos(a) * 2.22, 31.45, sin(a) * 2.22], [cos(a) * 2.22, 35.4, sin(a) * 2.22])
+  }
+  tube(lh, red, 0, 36.6, 0, 0.25, 2.75, 2.8, 10)
+  oval(lh, 0xd6ae4e, 0, 38.2, 0, 0.45, 0.65, 0.45, 8)
+  // Stone breakwater mole arm with riprap wave-break boulders lining its outer flanks
+  const mole = finish(box(lh, stone, -56, -y + 2.0, 30, 92, 4.5, 9.5), 'stone')
+  mole.rotation.y = 0.46
+  for (let bi = 0; bi < 18; bi++) {
+    const t = -42 + bi * 5.0
+    const mx = -56 + cos(0.46) * t
+    const mz = 30 - sin(0.46) * t
+    const side = bi % 2 === 0 ? 1 : -1
+    oval(lh, bi % 3 ? 0x6f6960 : 0x56524a, mx + sin(0.46) * side * 6.2, -y + 0.4, mz + cos(0.46) * side * 6.2, 2.6 + (bi % 3) * 0.6, 1.5 + (bi % 2) * 0.5, 2.3, 5)
+  }
+
+  return straitBeacon(dynamicRoot,x,y+33.4,z)
 }
 
 export function buildChapter3Port(
@@ -932,6 +1181,7 @@ export function buildChapter3Port(
   dynamicRoot: T.Group,
   height: (x: number, z: number) => number,
   wavers: Waver[],
+  shops: ReturnType<typeof arcadeStreet>,
 ) {
   const treeSpots: [number, number, number][] = [
     [-38, -196, 1.1],
@@ -949,7 +1199,7 @@ export function buildChapter3Port(
   ]
 
   buildKhooKongsi(staticArch, -208, 20.0, 0, wavers, dynamicRoot)
-  buildPeranakanCity(staticArch, height, wavers, dynamicRoot, treeSpots)
+  const cranes=buildPeranakanCity(staticArch, height, wavers, dynamicRoot, treeSpots, shops)
   buildClanJetties(staticArch, wavers, dynamicRoot)
 
   const lhY = Math.max(12, height(225, -185))
@@ -958,7 +1208,9 @@ export function buildChapter3Port(
   const palmRoot = group(dynamicRoot)
   for (let i = 0; i < treeSpots.length; i++) {
     const [px, pz, sc] = treeSpots[i]
-    const py = height(px, pz)
+    const py = px===-38?3.8:height(px,pz)
+    if(px===-38) treePit(staticArch,px,py,pz)
+    else if(py>1) mark(staticArch,px,py,pz,2.6,2.6,.7,0,.8)
     if (py > 1.0) addPalmTree(palmRoot, px, py - 0.5, pz, sc, i * 1.17)
   }
   const bakedPalms = bake(palmRoot)
@@ -967,9 +1219,9 @@ export function buildChapter3Port(
 
   return {
     lighthouse,
-    animate(t: number, daylight: number) {
-      lighthouse.beamPivot.rotation.y = t * 0.45
-      lighthouse.beamMat.opacity = 0.07 + (1 - daylight) * 0.28
+    animate(t: number, daylight: number, mist:number) {
+      for(const operate of cranes)operate(t)
+      lighthouse(t,daylight,mist)
     },
   }
 }

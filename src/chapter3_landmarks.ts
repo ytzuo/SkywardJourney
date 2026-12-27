@@ -1,17 +1,23 @@
+import { plantGeometry, plantMaterial } from './planting'
+import { plume } from './particles'
+import { tropicalFlock } from './flocks'
+import { inlandWater } from './chapter3_water'
+import { coneHouse, type Style } from './chapter3_villages'
+import { arcadeStreet, path, buildQuarter } from './chapter3_streets'
 import { pitchedRoof, villageHome } from './chapter3_houses'
 import { ribbon, type Point } from './chapter3_geometry'
 import * as T from 'three'
-import { group, box, oval, tube, rod, taperRod, ring, extrude, bake, tau } from './shapes'
+import { mesh, group, box, oval, tube, rod, taperRod, ring, extrude, bake, tau } from './shapes'
 import { finish } from './surfaces'
 import { addPerson, addWaver, type Waver } from './people'
 import { addPalmTree } from './trees'
-import { ch3VolcanoLakes } from './chapter3_terrain'
+import { quarters, hamlets, ch3VolcanoLakes, creekZ, fieldCoordinate, farmMask, streamDistance } from './chapter3_terrain'
 import { buildChapter3Port, addSwallowtailRoof } from './chapter3_port'
 import { buildChapter3Shipping, addSampan } from './chapter3_ships'
 import type { Subject } from './world'
 import type { Flocks } from './soundscape'
 
-const { sin, cos, PI, hypot } = Math
+const { sin, cos, PI, hypot, abs } = Math
 
 // ============================================================================
 // Reusable Vernacular Roof Builders (Minangkabau Rumah Gadang & Toraja Tongkonan)
@@ -216,10 +222,34 @@ function addOuterDock(parent: T.Object3D, x: number, y: number, z: number, yaw: 
   for (const sx of [-6.5, 6.5]) {
     for (const sz of [12, 22, 32]) tube(dk, 0x452b1a, sx, -4.8, sz, 0.48, 0.56, 10, 6)
   }
+  // A small provision stall beside the ticket hall, clear of the ramp.
+  const stall = group(dk,-7,0.51,5)
+  finish(box(stall,0x8c5639,0,0.53,0,5.6,1.06,1.8),'wood')
+  for (const side of [-1,1]) {
+    tube(stall,0x624532,side*2.6,1.6,0,0.11,0.14,3.2,6)
+    oval(stall,0xf19b3c,side*2.6,2.31,0.87,0.35,0.47,0.35,6)
+  }
+  for (let i=-4;i<=4;i++) {
+    box(stall,i%2 ? 0x42817a : 0xefe0be,i*0.72,3.13,0,0.73,0.14,3.7).rotation.x=0.16
+    for (const row of [-1,0,1])
+      oval(stall,i<0 ? 0xe5a73a : 0x97a34a,i*0.52,1.27,row*0.46,0.26,0.26,0.23,5)
+  }
+  addPerson(stall,1,0,-1.43,{coat:0x9e543b,hat:0xf2d28b,yaw:0})
+  addPerson(dk,2,0.51,4,{coat:0x356668,hat:0xeac37f,yaw:-1.2})
   // Shaded wooden customs / ticket pavilion
-  const customs = group(dk, 0, 0.48, -3.5)
+  for (const side of [-1,1]) {
+    for (const u of [12,20,28,36]) {
+      tube(dk,0x563821,side*7.35,0.85,u,0.3,0.37,1.6,7)
+      tube(dk,0xc09b61,side*7.35,1.28,u,0.38,0.38,0.24,7)
+      if (u<28) rod(dk,0xc09b61,0.072,[side*7.35,1.3,u],[side*7.35,1.3,u+8])
+    }
+    for (let i=0;i<3;i++)
+      finish(box(dk,0xb98652,side*5.7,0.98,13+i*1.75,1.7,1.27,1.6),'wood')
+  }
+  for (let i=0;i<3;i++) finish(box(dk,0xb5a38a,7,0.22-i*0.17,-10.4-i*0.6,6,0.5,0.65),'stone')
+  const customs = group(dk, -3, 0.48, -3.5)
   customs.rotation.y = -PI / 2
-  villageHome(customs, 7.6, 13, 4.25, 2.36, 0xf2e4c8, nameRoofColor, 0, 'town')
+  villageHome(customs, 7.6, 13, 4.25, 2.36, 0xf2e4c8, nameRoofColor, 0, 'kampung')
   // Glowing pier beacon lantern at seaward tip
   tube(dk, 0x3b2a1e, 6.5, 2.2, 35, 0.24, 0.28, 4.8, 6)
   finish(box(dk, 0xffd670, 6.5, 4.8, 35, 0.85, 1.0, 0.85), 'lit')
@@ -231,8 +261,10 @@ export function buildChapter3Landmarks(
   foliage: T.MeshStandardMaterial,
   height: (x: number, z: number) => number,
   wavers: Waver[],
+  weather: Record<string,T.IUniform>,
 ) {
   const root = group(scene)
+  inlandWater(root,weather)
   // Regional batches let the frustum cull distant islands independently.
   const districts = Array.from({ length: 5 }, () => group(root))
   let staticArch = districts[0]
@@ -256,7 +288,8 @@ export function buildChapter3Landmarks(
   // ==========================================================================
   // 0. CENTER: Nanyang Port Main Island + Inter-Island Shipping Fleet
   // ==========================================================================
-  const portCtrl = buildChapter3Port(staticArch, root, height, wavers)
+  const shops = arcadeStreet(root,arch)
+  const portCtrl = buildChapter3Port(staticArch, root, height, wavers, shops)
   const fleet = buildChapter3Shipping(root, arch, wavers)
 
   add(
@@ -321,6 +354,15 @@ export function buildChapter3Landmarks(
     // Lush emerald tropical jungle crown riding along the top of the limestone arch!
     if (Math.abs(u) < 0.85) {
       oval(archGroup, karstMoss, ax, ay + thick * 0.85, (i % 2 ? 2 : -2), 9.5, 4.2, depth * 0.48, 6)
+      // Hanging tropical vines & cliff-clinging palm silhouettes
+      if (i % 2 === 1 && Math.abs(u) < 0.72) {
+        const vz = i % 4 === 1 ? depth * 0.48 : -depth * 0.48
+        taperRod(archGroup, 0x2a5c36, 0.28, 0.08, [ax, ay + 2.2, vz], [ax + 0.8, ay - thick * 0.85 - 2.6, vz * 1.04], 4)
+        taperRod(archGroup, 0x356e3e, 0.22, 0.07, [ax + 3.2, ay + 1.8, -vz], [ax + 2.8, ay - thick * 0.65 - 1.8, -vz * 1.02], 4)
+      }
+      if (i === 5 || i === 9) {
+        addPalmTree(archGroup, ax, ay + thick * 1.15, i === 5 ? -4 : 4, 0.78, i * 1.2)
+      }
     }
   }
   add(
@@ -350,11 +392,11 @@ export function buildChapter3Landmarks(
   finish(box(kelong, 0x8a5e36, 0, 4.6, 9.5, 32, 0.65, 9), 'wood')
   finish(box(kelong, 0x8a5e36, -12.5, 4.6, 0, 7, 0.65, 11), 'wood')
   finish(box(kelong, 0x8a5e36, 12.5, 4.6, 0, 7, 0.65, 11), 'wood')
-  // Fisherman's stilted nipah-thatch cabin on the north deck
+  // Fisherman's stilted weathered corrugated-tin cabin on the north deck
   const cabin = group(kelong, 0, 4.91, -9.8)
   cabin.rotation.y = -PI / 2
-  villageHome(cabin, 6.8, 13.5, 5.2, 2.6, 0x865a39, thatch, 0, 'kampung')
-  // Four tall bamboo hoist derrick poles + crossbeams + suspended fishing net over the central well!
+  villageHome(cabin, 6.8, 13.5, 5.2, 2.6, 0x7b9894, 0x6f675f, 1, 'kampung')
+  // Four tall bamboo hoist derrick poles + crossbeams + net winch + suspended net well!
   for (const sx of [-8.8, 8.8]) {
     for (const sz of [-5.2, 5.2]) {
       taperRod(kelong, bamboo, 0.3, 0.16, [sx, 4.6, sz], [sx * 0.88, 18.2, sz * 0.88], 6)
@@ -364,17 +406,39 @@ export function buildChapter3Landmarks(
   rod(kelong, bamboo, 0.2, [-7.8, 17.8, 4.6], [7.8, 17.8, 4.6])
   rod(kelong, bamboo, 0.2, [-7.8, 17.8, -4.6], [-7.8, 17.8, 4.6])
   rod(kelong, bamboo, 0.2, [7.8, 17.8, -4.6], [7.8, 17.8, 4.6])
-  // A tapered bamboo leader guides fish through the throat into the net well.
+  // Suspended dark-mesh hoist net sheet & wooden crank winch on south deck
+  ribbon(
+    kelong,
+    0x2c3436,
+    [[-6.8, 1.8, -3.8], [6.8, 1.8, -3.8]],
+    [[-6.8, 1.8, 3.8], [6.8, 1.8, 3.8]],
+  )
+  for (const wx of [-7.0, 7.0]) {
+    for (const wz of [-3.8, 3.8]) rod(kelong, 0x3b2c1e, 0.05, [wx, 17.6, wz], [wx, 1.8, wz])
+  }
+  box(kelong, piling, 0, 5.6, 8.8, 3.8, 1.5, 0.9)
+  tube(kelong, 0x8f6b3e, 0, 6.2, 8.8, 0.36, 0.36, 3.2, 8).rotation.z = PI / 2
+  // Iconic blue plastic float drums & coiled rope barrels around the deck (from real Kelong photo!)
+  for (const [dx, dz, dc] of [
+    [-12.2, 8.6, 0x265c8c],
+    [-10.8, 9.4, 0x2a669a],
+    [11.8, -8.2, 0x265c8c],
+    [13.0, -7.4, 0x8f4e2a],
+    [-13.4, -7.8, 0x265c8c],
+  ]) {
+    tube(kelong, dc, dx, 5.55, dz, 0.48, 0.48, 1.25, 8)
+  }
+  // A tapered bamboo V-shaped penaju leader extends 55m seaward to guide fish into the net well!
   rod(kelong, bamboo, 0.15, [-7.8, 17.8, 0], [7.8, 17.8, 0])
   for (const side of [-1, 1]) {
-    for (let j = 0; j <= 18; j++) {
+    for (let j = 0; j <= 22; j++) {
       const x = side * (3 + j * 1.48)
-      const z = 12 + j * 2.38
+      const z = 12 + j * 2.45
       taperRod(kelong, bamboo, 0.16, 0.095, [x, -13, z], [x, 2.1 + sin(j) * 0.28, z], 5)
       if (!j) continue
       const prev = x - side * 1.48
-      rod(kelong, piling, 0.08, [prev, 1.48, z - 2.38], [x, 1.48, z])
-      for (const y of [0, 1.4]) taperRod(kelong, 0x504536, 0.045, 0.045, [prev, y, z - 2.38], [x, 1.4 - y, z], 4)
+      rod(kelong, piling, 0.08, [prev, 1.48, z - 2.45], [x, 1.48, z])
+      for (const y of [0, 1.4]) taperRod(kelong, 0x504536, 0.045, 0.045, [prev, y, z - 2.45], [x, 1.4 - y, z], 4)
     }
     for (const z of [-12, 12]) rod(kelong, piling, 0.19, [side * 7, 0, z], [side * 14, 4.5, z])
     for (const x of [3, 5.8]) box(kelong, 0x47645e, x * side, 7.65, -6.32, 1.42, 2.42, 0.25)
@@ -461,13 +525,56 @@ export function buildChapter3Landmarks(
       }
     }
   }
-  // Waterfront wooden Malay Surau (prayer hall) with muted bronze-gold dome tucked at north cove
-  finish(box(kamp, 0x735339, 8, 2.55, -52, 13.8, 0.5, 14), 'wood')
-  for (const x of [2, 14]) for (const z of [-58, -46]) tube(kamp, piling, x, -2, z, 0.3, 0.36, 9, 6)
-  finish(box(kamp, 0xeae0cc, 8, 5.4, -52, 11.2, 5.2, 11.2), 'plaster')
-  finish(box(kamp, 0x3b6862, 8, 8.7, -52, 12.8, 1.35, 12.8), 'tile')
-  oval(kamp, 0xc9a24c, 8, 11.4, -52, 3.4, 3.2, 3.4, 10)
-  finish(box(kamp, 0xffd468, 8, 5.2, -46.3, 3.4, 2.3, 0.14), 'lit')
+  // Detailed traditional Malay waterfront Surau (prayer hall) with wraparound veranda,
+  // double-tiered pitched roof, ribbed antique-gold onion dome & crescent finial!
+  const surau = group(kamp, 8, 2.55, -52)
+  finish(box(surau, 0x735339, 0, 0, 0, 16.4, 0.55, 16.4), 'wood')
+  for (const sx of [-6.8, 0, 6.8]) for (const sz of [-6.8, 6.8]) tube(surau, piling, sx, -4.5, sz, 0.3, 0.36, 9, 6)
+  // Wraparound wooden veranda balustrade & corner posts
+  for (const s of [-1, 1]) {
+    box(surau, 0x5c3c24, 0, 1.15, s * 7.8, 15.6, 0.18, 0.22)
+    box(surau, 0x5c3c24, s * 7.8, 1.15, 0, 0.22, 0.18, 15.6)
+    for (let rp = -6; rp <= 6; rp += 2) {
+      box(surau, 0x6f4c30, rp, 0.65, s * 7.8, 0.14, 0.95, 0.14)
+      box(surau, 0x6f4c30, s * 7.8, 0.65, rp, 0.14, 0.95, 0.14)
+    }
+    for (const cx of [-7.6, -2.6, 2.6, 7.6]) {
+      tube(surau, 0xefe5d2, cx, 2.65, s * 7.6, 0.22, 0.25, 4.9, 6)
+    }
+  }
+  // Whitewashed prayer chamber with recessed pointed-arch glowing windows
+  finish(box(surau, 0xeae0cc, 0, 2.75, 0, 11.4, 4.9, 11.4), 'plaster')
+  for (let side = 0; side < 4; side++) {
+    const face = group(surau)
+    face.rotation.y = (side * PI) / 2
+    for (const wx of [-3.0, 0, 3.0]) {
+      box(face, 0x2f5e58, wx, 2.7, 5.75, 1.65, 2.45, 0.18)
+      oval(face, 0x2f5e58, wx, 3.9, 5.75, 0.85, 0.68, 0.18, 7)
+      finish(box(face, 0xffd46a, wx, 2.6, 5.82, 1.15, 1.95, 0.12), 'lit')
+    }
+  }
+  // Double-tier Malay limas/hipped timber roof collar + ribbed bronze-gold onion dome
+  const tier1 = finish(tube(surau, 0x355f59, 0, 5.7, 0, 7.8, 12.6, 2.0, 4), 'tile')
+  tier1.rotation.y = PI / 4
+  finish(box(surau, 0xdfd3bc, 0, 7.2, 0, 8.8, 1.4, 8.8), 'plaster')
+  const tier2 = finish(tube(surau, 0x2d544f, 0, 8.4, 0, 4.5, 7.6, 1.4, 4), 'tile')
+  tier2.rotation.y = PI / 4
+  oval(surau, 0xc9a24c, 0, 11.2, 0, 3.4, 3.6, 3.4, 12)
+  for (let r = 0; r < 6; r++) {
+    const rib = group(surau, 0, 11.2, 0)
+    rib.rotation.y = (r * PI) / 6
+    const arc = new T.Mesh(new T.TorusGeometry(3.42, 0.09, 5, 14), new T.MeshStandardMaterial({ color: 0xe6be5c, flatShading: true }))
+    arc.scale.set(1.0, 1.04, 1.0)
+    rib.add(arc)
+  }
+  tube(surau, 0xd8b254, 0, 15.2, 0, 0.1, 0.34, 1.8, 6)
+  const crescent = new T.Mesh(
+    new T.TorusGeometry(0.55, 0.085, 5, 12, PI * 1.35),
+    new T.MeshStandardMaterial({ color: 0xe8c45e, flatShading: true }),
+  )
+  crescent.position.set(0, 16.45, 0)
+  crescent.rotation.z = PI * 0.8
+  surau.add(crescent)
   addSampan(kamp, -56, 0.05, 16, 0.6, true)
   addSampan(kamp, 58, 0.05, -8, -0.8, false)
   addSampan(kamp, -34, 0.05, 54, 0.3, false)
@@ -475,6 +582,22 @@ export function buildChapter3Landmarks(
 
   // Northern Pinisi Dock at (-65, 3.4, -1355) facing south open strait (+Z)
   addOuterDock(staticArch, -65, 3.4, -1355, 0, 0x4d6b66)
+  path(staticArch,-58,-1366,-58,-1378)
+  path(staticArch,-96,-1378,-34,-1378)
+  for (const [x,z] of [[-116,-1402],[-107,-1381],[-21,-1392],[-14,-1399]]) {
+    const ground = height(x,z)
+    if (ground<1) continue
+    const hut = group(staticArch,x,ground+0.2,z)
+    finish(box(hut,0x82755f,0,-2.1,0,9,4.2,8),'stone')
+    villageHome(hut,8,7,4,2,0xb1c3ad,0x805b46,2,'kampung')
+  }
+  for (let i=0;i<6;i++) {
+    shops.place(staticArch,-90+i*10,-1389,-PI/2,i,10,'lagoon')
+    if (i>0 && i<5) shops.place(staticArch,-90+i*10,-1409,-PI/2,i+1,10,'lagoon')
+  }
+  path(staticArch,-92,-1399,-40,-1399,9)
+  path(staticArch,-92,-1378,-100,-1399,5)
+  for (const x of [-103,-29,-89,-45]) addPalmTree(staticArch,x,height(x,-1371),-1371,1,x)
 
   add(
     'kampong_lagoon',
@@ -490,7 +613,7 @@ export function buildChapter3Landmarks(
     'red_junk',
     '三桅红头福船',
     '山河志',
-    '在南洋侨港与东境梯田牛角岛之间的海峡航道上，寻找朱红船头、张着三面折扇竹骨硬帆的华商古帆船。',
+    '在南洋侨港与东境梯田甘榜岛之间的海峡航道上，寻找朱红船头、张着三面折扇竹骨硬帆的华商古帆船。',
     '承袭闽粤下南洋传统的「福安号」三桅红头船，船头绘着护航鱼眼，满载新米与茶瓷往返于侨港与梯田码头。',
     fleet.junk.position.x,
     12,
@@ -503,7 +626,7 @@ export function buildChapter3Landmarks(
   staticArch = districts[2]
   // 2a. Kek Lok Si Hillside Temple & Seven-Tier Syncretic Pagoda (极乐寺明黄琉璃大殿 + 绿瓦长廊 + 满山红灯笼 + 万佛宝塔)
   const klLower = group(staticArch, -1645, 42, -75)
-  finish(box(klLower, 0xd8ccb6, 0, -1.5, 0, 64, 4.2, 82), 'stone')
+  finish(box(klLower, 0xd8ccb6, 0, -4.5, 0, 64, 10.2, 82), 'stone')
   finish(box(klLower, 0xf6ebd2, -6, 6.2, 0, 24, 10.4, 46), 'plaster')
   finish(box(klLower, 0xb83226, -6, 3.0, 0, 24.4, 3.2, 46.4), 'stone')
   for (let cz = -20; cz <= 20; cz += 5) {
@@ -550,11 +673,23 @@ export function buildChapter3Landmarks(
   for (const side of [-1, 1]) {
     const hall = group(staticArch, -1760, 66, -75 + side * 43)
     finish(box(hall, 0xe1cda2, 0, 3.85, 0, 47, 7.8, 13), 'plaster')
+    finish(box(hall, 0x9b362a, 0, 1.1, 0, 47.4, 2.2, 13.4), 'stone')
     const roof = addSwallowtailRoof(hall, 0, 7.7, 0, 16, 48, 4.2, 0x38665b, 0x9f462c, 0xb18c49)
     roof.rotation.y = PI / 2
     for (let i = -20; i <= 20; i += 5) {
       tube(hall, 0x872f22, i, 3.8, -side * 7.5, 0.31, 0.36, 7.9, 6)
       oval(hall, 0xaf3623, i + 1, 6.5, -side * 7.5, 0.64, 0.87, 0.64, 6)
+    }
+    // Add shuttered windows along outer gable & side facades so upper halls have rich depth
+    for (let wx = -15; wx <= 15; wx += 10) {
+      finish(box(hall, 0x3b6658, wx, 4.2, side * 6.56, 3.4, 2.8, 0.2), 'wood')
+      finish(box(hall, 0xffd268, wx, 4.2, side * 6.62, 2.4, 2.1, 0.14), 'lit')
+      finish(box(hall, 0x872f22, wx, 4.2, -side * 6.56, 3.6, 3.2, 0.22), 'wood')
+      finish(box(hall, 0xffd268, wx, 4.2, -side * 6.62, 2.6, 2.4, 0.14), 'lit')
+    }
+    for (const endX of [-23.56, 23.56]) {
+      finish(box(hall, 0x3b6658, endX, 4.2, 0, 0.2, 2.8, 3.6), 'wood')
+      finish(box(hall, 0xffd268, endX + Math.sign(endX) * 0.06, 4.2, 0, 0.14, 2.1, 2.6), 'lit')
     }
   }
   // Upper Sanctuary & Iconic Seven-Tier Pagoda of Ten Thousand Buddhas (万佛宝塔: 中+泰+缅三合一!)
@@ -565,8 +700,8 @@ export function buildChapter3Landmarks(
   const thaiGold = 0xf2c444
   const burmaGold = 0xe8ad32
 
-  // Broad octagonal granite terrace plaza
-  finish(box(pag, 0xd8cbb4, 0, -1.6, 0, 72, 4.4, 72), 'stone')
+  // Broad octagonal granite terrace plaza deeply anchored into mountain slope
+  finish(box(pag, 0xd8cbb4, 0, -4.6, 0, 74, 10.4, 74), 'stone')
   finish(tube(pag, 0xb8aa94, 0, 2.2, 0, 17.5, 19.2, 4.6, 8), 'stone')
 
   // Tiers 1–2 (CHINESE OCTAGONAL BASE): Crimson timber colonnade + emerald glazed flying eaves
@@ -628,8 +763,15 @@ export function buildChapter3Landmarks(
   const andesite = 0x403e39
   const andesiteLight = 0x534f47
   const gateGold = 0xe8b444
-  // Broad stone ceremonial plaza beneath the split gate (gap centered at z = 0 -> world z = 20, clear width = 52m!)
-  finish(box(gate, 0x8c8276, 0, -1.2, 0, 52, 3.2, 108), 'stone')
+  // Broad stone ceremonial plaza deeply grounded into headland slope (gap centered at z = 0 -> clear width = 52m!)
+  finish(box(gate, 0x8c8276, 0, -5.6, 0, 52, 12.0, 108), 'stone')
+  finish(box(gate, 0x6f685f, 0, 0.3, 0, 53.6, 0.9, 109.6), 'stone')
+  for (const cx of [-24, 24]) {
+    for (const cz of [-51, 51]) {
+      finish(box(gate, andesiteLight, cx, 1.8, cz, 2.2, 2.4, 2.2), 'stone')
+      finish(box(gate, 0xffd268, cx, 3.3, cz, 1.2, 1.4, 1.2), 'lit')
+    }
+  }
   // Two monumental mirror-image stepped Candi Bentar split halves at z = -34 and z = +34
   // Inner vertical sheer faces sit at z = ±26 => 52m wide, 54m tall fly-through ceremonial portal!
   for (const side of [-1, 1]) {
@@ -690,22 +832,61 @@ export function buildChapter3Landmarks(
   addMeruTower(tanah, 0, 0.8, 0, 9, 1.35)
   addMeruTower(tanah, -10.5, 0.8, -6.5, 5, 0.92)
   addMeruTower(tanah, 10.0, 0.8, 6.2, 3, 0.82)
-  // Undercut volcanic ledges, dark waterline, vegetated crown and open bale.
-  for (let j = 0; j < 30; j++) {
-    const a = tau * j / 30
-    const r = 41 + 4 * sin(7 * a) + 3 * cos(3 * a)
-    for (let k = 0; k < 3; k++) {
-      const radius = r + (k === 1 ? 3 : -k * 2)
-      const rock = oval(tanah, [0x363536, 0x534b42, 0x66594a][k], radius * cos(a),
-        -13 + k * 4 + sin(j * 3), radius * sin(a) * 0.87, 7, 3 + 0.6 * cos(j), 8, 6)
-      rock.rotation.y = -a
+  // Fractured basalt shelves. Each column reaches beneath the waterline.
+  // Widen the upper ledges above the wave-cut notch, then bevel the crown.
+  const crag=(x:number,z:number,r:number,top:number,seed:number)=>{
+    const n=6+seed%4
+    const vertices:number[]=[], indices:number[]=[], detail:number[]=[]
+    const rings=[[1.12,-4],[1.05,.6],[.89,top*.33],[1.03,top*.55],[.95,top-.48],[.73,top]]
+    for(const [k,[scale,h]] of rings.entries()){
+      for(let j=0;j<n;j++){
+        const a=tau*(j+.1*sin(j*14+seed))/n+seed
+        const d=r*scale*(1+.14*sin(j*2.58+seed)+.045*cos(k*4+j*7))
+        const u=x+d*cos(a)+h*.11, v=z+.84*d*sin(a)
+        const y=h-14+Math.min(1,top*.16)*(.61*cos(a+seed)+.22*sin(3*a))
+        vertices.push(u,y,v)
+        detail.push(u+.34*y,v-.65*y,13)
+        if(k){
+          const lo=(k-1)*n+j,next=(k-1)*n+(j+1)%n
+          indices.push(lo,lo+n,next,next,lo+n,next+n)
+        }
+      }
     }
-    if (j % 4) oval(tanah, j % 3 ? 0x476034 : 0x344d2b, 25 * cos(a), -1.4, 21 * sin(a), 5 + cos(j), 3.2 + sin(j), 5, 6)
+    const start=(rings.length-1)*n
+    for(let j=1;j<n-1;j++) indices.push(start,start+j+1,start+j)
+    const geo=new T.BufferGeometry()
+    geo.setAttribute('position',new T.Float32BufferAttribute(vertices,3))
+    geo.setAttribute('finish',new T.Float32BufferAttribute(detail,3))
+    geo.setIndex(indices)
+    const piece=mesh(tanah,geo.toNonIndexed(),[0x655e55,0x605953,0x514e4c,0x71695d][seed%4])
+    piece.geometry.computeVertexNormals()
+    geo.dispose()
+  }
+  for(let j=0;j<55;j++){
+    const a=tau*j/55
+    const spur=sin(3*a+.55)+.56*cos(5*a)+.33*sin(11*a)
+    const radius=39+3*spur
+    const high=9+2.9*cos(3*a)+1.3*sin(13*a)
+    crag(radius*cos(a),radius*.89*sin(a),5.8+1.5*cos(j*4),high,j)
+    if(j%2===0){
+      crag(31*cos(a),27*sin(a),7.9,13.8+.88*sin(j*7),64+j)
+      if(j%6) oval(tanah,0x425839,29*cos(a),.2+.72*sin(j*7),25*sin(a),3.5,1.3,2.6,9)
+    }
+    const run=2+Math.floor(1.4*spur+1)
+    for(let k=0;k<run;k++){
+      const d=radius+6+3.4*k+1.4*sin(j+k)
+      crag(d*cos(a)+sin(k+j),d*.88*sin(a),4.5-.58*k,Math.max(1.8,high*.57-k*.96),130+6*j+k)
+    }
   }
   const bale = group(tanah, 2, 0, -14.5)
   finish(box(bale, andesite, 0, -0.35, 0, 13.5, 2.4, 9.8), 'stone')
+  for (const s of [-1, 1]) {
+    box(bale, 0x462d21, 0, 1.55, s * 3.1, 10.6, 0.16, 0.16)
+    box(bale, 0x462d21, s * 5.1, 1.55, 0, 0.16, 0.16, 6.2)
+  }
   for (const x of [-5, 0, 5]) for (const z of [-3, 3]) tube(bale, 0x462d21, x, 3.1, z, 0.2, 0.26, 4.8, 6)
   tube(bale, 0x3d332c, 0, 7.2, 0, 1.6, 9.3, 4.1, 4).rotation.y = PI / 4
+  tube(bale, gateGold, 0, 9.7, 0, 0.16, 0.48, 1.8, 6)
   // Miniature split gate welcoming ocean waves on rock edge
   for (const sz of [-4.2, 4.2]) {
     finish(box(tanah, andesiteLight, 14.5, 3.8, sz, 2.4, 7.6, 2.4), 'stone')
@@ -713,50 +894,126 @@ export function buildChapter3Landmarks(
   addPalmTree(tanah, -12, 0.4, 10, 0.85, 0.6)
   // Western Temple Stone Dock at (-1275, 3.4, -165) + Organic Coastal Pilgrim Town (non-grid, weathered roofs!)
   addOuterDock(staticArch, -1275, 3.4, -165, PI / 2, 0x864e3c)
-  const townWalls = [0xdfd0ad, 0xe2e4de, 0x9eb8b2, 0xd6c1a2, 0xcfdcd4, 0xa4b4be, 0xe6decb, 0xd4b6a4]
-  const townRoofs = [0x88523e, 0x7a4a38, 0x92604c, 0x6c483a, 0x686058, 0x765848]
-  function addOrganicTown(
-    lanes: { x0: number; z0: number; x1: number; z1: number; count: number; face: 1 | -1 }[],
-    seedBase: number,
-  ) {
-    let s = seedBase >>> 0
-    const next = () => ((s = (Math.imul(1664525, s) + 1013904223) >>> 0) / 4294967296)
-    let idx = seedBase
-    for (const lane of lanes) {
-      const dx = lane.x1 - lane.x0
-      const dz = lane.z1 - lane.z0
-      const yaw = Math.atan2(dx, dz)
-      for (let i = 0; i < lane.count; i++) {
-        const f = (i + 0.5) / lane.count
-        const jitterX = (next() - 0.5) * 2.2
-        const jitterZ = (next() - 0.5) * 2.2
-        const px = lane.x0 + dx * f + jitterX
-        const pz = lane.z0 + dz * f + jitterZ
-        const py = Math.max(3.6, height(px, pz))
-        const hh = group(staticArch, px, py - 0.5, pz)
-        hh.rotation.y = yaw + (lane.face < 0 ? PI : 0) + (next() - 0.5) * 0.28
-        const w = 9.2 + next() * 5.2
-        const d = Math.min(7.4 + next() * 3.8, hypot(dx, dz) / lane.count - 4)
-        const h = 5.2 + Math.floor(next() * 3) * 1.9 + next() * 0.7
-        finish(box(hh, 0x8c7d6b, 0, -1.2, 0, w + 0.8, 3.0, d + 0.8), 'stone')
-        villageHome(group(hh, 0, 0.3, 0), w, d, h, 2 + next() * 0.85,
-          townWalls[idx % townWalls.length], townRoofs[idx % townRoofs.length], idx, 'town')
-        idx++
+  // Local +Z points out to sea. Keep a cross street aligned with the open
+  // side of the customs house, independent of the island's compass bearing.
+  function harbour(style:Style,x:number,z:number,yaw:number) {
+    const at = (u:number,v:number) => [x+cos(yaw)*u-sin(yaw)*v,z-sin(yaw)*u-cos(yaw)*v] as const
+    path(staticArch,...at(7,11),...at(7,style==='malay'?137:style==='flores'?39:40),11)
+    // One broad forecourt for unloading rather than a strip of grass.
+    path(staticArch,...at(-37,40),...at(37,40),13)
+    for (const side of [-1,1]) {
+      const [px,pz] = at(side*26,style==='flores'?33:40)
+      const booth = group(staticArch,px,height(px,pz)+0.14,pz)
+      booth.rotation.y=yaw
+      for (const dx of [-3,3]) for (const dz of [-1.6,1.6])
+        tube(booth,0x6a4632,dx,1.75,dz,0.11,0.17,3.5,6)
+      finish(box(booth,0x8e623e,0,0.56,1,6.6,1.12,1.3),'wood')
+      for (let i=-4;i<=4;i++) {
+        box(booth,i%2 ? 0xebd7a3 : side===1 ? 0x407670 : 0xb8613e,
+          i*0.85,3.55,0,0.86,0.16,4.55).rotation.x=0.15
+        oval(booth,i%2 ? 0xe9a037 : 0x8fa040,i*0.63,1.36,1,0.36,0.37,0.44,5)
       }
+      addPerson(booth,1,0,-0.44,{hat:0xefcc83,coat:0x306464})
     }
+    if(style==='flores'){
+      path(staticArch,44,1400,44,1462,6)
+      // A low stone curb and shaded rest stops mark the climb to the village.
+      for(const side of [-1,1]) {
+        for(let i=0;i<8;i++){
+          const x=44+side*3.18, z=1419+i*4
+          const a=height(x,z), b=height(x,z+4)
+          finish(box(staticArch,0x938474,x,(a+b)/2+.17,z+2,.44,.66,hypot(4,b-a)+.05),'stone')
+            .rotation.x=-Math.atan2(b-a,4)
+        }
+        for(const z of [1426,1444]){
+          const x=44+side*5.5
+          addPalmTree(staticArch,x,height(x,z)-.3,z,.82,z)
+          addPerson(staticArch,44+side*2.1,height(44,z)+.14,z,{coat:0x9b5030,hat:0xeee0a1})
+        }
+      }
+      // A covered fish market frames the ferry approach without blocking it.
+      for(const px of [100,114,143,157,169]){
+        const pz=1355+sin(px)*.6, py=height(px,pz)
+        const stall=group(staticArch,px,py,pz)
+        for(const a of [-1,1]) for(const b of [-1,1])
+          tube(stall,0x674331,a*4.6,2.1,b*2.8,.17,.24,4.8,7)
+        pitchedRoof(group(stall,0,4.42,0),10,6,1.95,0xd6bc89,px%2?0x7e4635:0x415f60,.55,.57)
+        finish(box(stall,0x784933,0,.65,-1.6,9,1.28,1.54),'wood')
+        for(let k=-3;k<=3;k++)tube(stall,0xbd8d53,k*1.25,1.58,-1.6,.56,.41,.6,8)
+        addPerson(stall,1,0,.12,{coat:0x417572,hat:0xedd59c})
+      }
+      for(const px of [89,118,138,176]){
+        const pz=1333+2*sin(px)
+        addPalmTree(staticArch,px,height(px,pz)-.24,pz,.94,px)
+      }
+      return
+    }
+    if (style==='malay') {
+      // Three winding lanes fan out from the market. Measure each frontage
+      // independently and reserve through routes to the fields before building.
+      let seed=49276
+      const rand=()=> (seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296
+      const lanes=[1308,1350,1393]
+      const exits=[-119,-18,69]
+      for (const [j,cx] of lanes.entries()) {
+        const lane=(t:number)=>cx+4.1*sin(t/32+j*1.7)+1.7*cos(t/18-j)
+        const start=-209+rand()*7, end=166-rand()*10
+        for (let t=start;t<end;t+=8) {
+          path(staticArch,lane(t),t,lane(t+8),t+8,j===1?11:9.5)
+        }
+        for (const side of [-1,1]) {
+          let t=start+rand()*5
+          while (t<end-9) {
+            const span=10.6+rand()*3.8
+            const pz=t+span/2
+            t+=span
+            if (exits.some(e=>abs(e-pz)<11) || (j===0 && side===-1 && abs(pz+25)<48)) continue
+            const yaw=Math.atan((lane(pz+3)-lane(pz-3))/6)
+            const offset=10.35+rand()*2.8
+            const px=lane(pz)+side*offset
+            const y=height(px,pz)
+            if (y<4.7 || abs(height(px+5,pz)-height(px-5,pz))>0.72) continue
+            if (rand()<0.047) {
+              addPalmTree(staticArch,px,y,pz,1.13,pz)
+              continue
+            }
+            const design=Math.floor(rand()*16)
+            const turn=yaw+(side>0?PI:0)+(rand()-0.5)*0.33
+            const size=0.82+rand()*0.2
+            const width=Math.min(12.4,(span-2.25)/size)
+            shops.place(staticArch,px,pz,turn,design,width,style,y,size)
+            const steps=(5.1+Math.ceil((1.34+0.22*(design%4))/0.24)*0.29-1)*size
+            const doorZ=pz-sin(turn)*steps
+            path(staticArch,px+cos(turn)*steps,doorZ,lane(doorZ)+side*4.8,doorZ,1.9)
+            if (rand()<0.38) {
+              const ax=px-side*5.7, az=pz+span*0.32
+              addPalmTree(staticArch,ax,height(ax,az)-0.2,az,0.62+rand()*0.38,turn)
+            }
+          }
+        }
+      }
+      for (const exit of exits) {
+        if (exit!==-18) path(staticArch,1305,exit,1405,exit,8)
+        const endZ=exit===-18 ? creekZ(1464)-8 : exit+6
+        path(staticArch,1401,exit,1423,exit,6)
+        path(staticArch,1423,exit,1444,endZ,4)
+        path(staticArch,1444,endZ,1464,endZ,3.2)
+      }
+      return
+    }
+    // The western landing is served by the hillside village lanes.
   }
-  addOrganicTown(
-    [
-      { x0: -1392, z0: -337, x1: -1379, z1: -241, count: 6, face: 1 },
-      { x0: -1360, z0: -305, x1: -1348, z1: -245, count: 4, face: 1 },
-      { x0: -1329, z0: -338, x1: -1312, z1: -259, count: 5, face: 1 },
-      { x0: -1380, z0: -338, x1: -1339, z1: -330, count: 3, face: 1 },
-      { x0: -1312, z0: -236, x1: -1324, z1: -102, count: 8, face: 1 },
-      { x0: -1348, z0: -228, x1: -1366, z1: -108, count: 7, face: 1 },
-      { x0: -1392, z0: -214, x1: -1382, z1: -124, count: 5, face: 1 },
-    ],
-    101,
-  )
+  harbour('bali',-1275,-165,PI/2)
+  path(staticArch,-1286,-172,-1286,-94)
+  path(staticArch,-1286,-94,-1360,-65)
+  path(staticArch,-1360,-65,-1392,20)
+  path(staticArch,-1392,20,-1488,20,9)
+  path(staticArch,-1488,20,-1560,-75)
+  path(staticArch,-1560,-75,-1600,-75)
+  for (let i=0;i<9;i++) {
+    const x = -1285 - i*10, z = -88+3*i
+    addPalmTree(staticArch,x,height(x,z)-0.3,z,1.05,i)
+  }
 
   add(
     'split_gate',
@@ -770,32 +1027,95 @@ export function buildChapter3Landmarks(
   )
 
   // ==========================================================================
-  // 3. EAST: Terraced Highlands & Horn-Roof Village — Rice Terraces, Waterfall & Village
+  // 3. EAST: Terraced Highlands & Malay Village — Rice Terraces, Waterfall & Village
   // ==========================================================================
   staticArch = districts[3]
-  // 3a. Mirror Rice Terrace Water Ribbons, Bamboo Subak Shelters & Tropical Cliff Waterfall
-  const terraceWaterMat = new T.MeshStandardMaterial({
-    color: 0x64c6b2,
-    roughness: 0.14,
-    metalness: 0.25,
-    transparent: true,
-    opacity: 0.72,
-  })
-  const terracePonds = group(root)
-  for (let step = 0; step < 9; step++) {
-    const px = 1412 + step * 42
-    const py = 5.6 + step * 5.2
-    for (let k = -3; k <= 3; k++) {
-      const pz = k * 46 + (step % 2) * 14
-      if (hypot((px - 1630) / 220, (pz + 15) / 195) > 0.92) continue
-      const gh = height(px, pz)
-      const sheet = new T.Mesh(new T.BoxGeometry(28, 0.28, 38), terraceWaterMat)
-      sheet.position.set(px, Math.max(gh + 0.22, py - 0.1), pz)
-      sheet.rotation.y = 0.12 * sin(pz * 0.02)
-      terracePonds.add(sheet)
+  // Short blades give planted benches a textured silhouette at low altitude.
+  // A single shared tuft is repeated along the same contours as the shader.
+  const tuft = new T.BufferGeometry()
+  const blades:number[] = []
+  for (let i=0;i<6;i++) {
+    const a = i*2.4
+    const dx=cos(a), dz=sin(a)
+    blades.push(-dz*0.12,-0.12,dx*0.12, dz*0.12,-0.12,-dx*0.12,
+      dx*0.49,0.68+0.2*sin(i*1.7),dz*0.49)
+  }
+  tuft.setAttribute('position',new T.Float32BufferAttribute(blades,3))
+  const plots=new Map<number,Point[]>()
+  for (let z=-188;z<154;z+=1.08) {
+    for (let x=1430;x<1830;x+=.91) {
+      if (farmMask(x,z)<0.999 || streamDistance(x,z)<5) continue
+      const u=fieldCoordinate(x,z), n=Math.floor(u)
+      if (u-n<0.17 || u-n>0.74) continue
+      const maturity=sin(n*2.3+(z>=creekZ(x)?2:0))
+      const key=Math.floor(x/64)*100+Math.floor(z/64)
+      if(!plots.has(key))plots.set(key,[])
+      plots.get(key)!.push([x+.07*sin(z*32+x),maturity,z+.06*sin(x*22)])
     }
   }
-  // Thatched Subak farmer watch huts (Bale) dotted across the rice terraces
+  // Keep a cheap canopy at altitude and grow panicles only on ripe benches.
+  const shoots=[...plots.values()].flat()
+  const plants=new T.InstancedMesh(tuft,new T.MeshStandardMaterial({
+    flatShading:true,side:T.DoubleSide,roughness:.96,
+  }),shoots.length)
+  plants.name='rice-shoots'
+  plants.receiveShadow=true
+  root.add(plants)
+  const ripe=plantGeometry('rice'), mat=plantMaterial(weather,126)
+  const matrix=new T.Matrix4(), tint=new T.Color(), size=new T.Vector3()
+  const heads:T.InstancedMesh[]=[]
+  let index=0
+  for(const plot of plots.values()) {
+    const grain=new T.InstancedMesh(ripe,mat,plot.length)
+    grain.name='rice-panicles'
+    grain.receiveShadow=true
+    grain.count=0
+    for(const [x,maturity,z] of plot){
+      const scale=.89+.13*sin(index*3.07)+.38*maturity
+      matrix.makeRotationY(index*2.4).scale(size.set(.86,scale,.86))
+      matrix.setPosition(x,height(x,z),z)
+      plants.setMatrixAt(index,matrix)
+      plants.setColorAt(index++,tint.setHex(maturity<-.32?0x7abb44:maturity<.35?0x97bc37:0xd5b544))
+      if(maturity>.12)grain.setMatrixAt(grain.count++,matrix)
+    }
+    if(grain.count) {
+      grain.computeBoundingSphere()
+      grain.visible=false
+      root.add(grain)
+      heads.push(grain)
+    }
+  }
+  function updateRice(eye:T.Vector3) {
+    for(const batch of heads) batch.visible=batch.boundingSphere!.distanceToPoint(eye)<126
+  }
+
+  // Small groups of palms mark the outside bends. Keep open views up the creek.
+  for (let z=-180;z<150;z+=13) {
+    for (let x=1440;x<1835;x+=3) {
+      const u=fieldCoordinate(x,z)
+      if (Math.abs(u-Math.round(u)-0.06)>0.052 || farmMask(x,z)<0.95 ||
+          streamDistance(x,z)<11 || sin(x*0.47+z*1.76)<0.91) continue
+      addPalmTree(staticArch,x,height(x,z)-0.35,z,0.67+0.21*cos(x),z)
+    }
+  }
+  // Bamboo footbridges link the two halves of the valley.
+  for (const x of [1464,1578,1682]) {
+    const z=creekZ(x)
+    const y=Math.max(height(x,z-7),height(x,z+7),height(x,z))+0.48
+    const deck=group(staticArch,x,y,z)
+    for (let j=-12;j<=12;j++) {
+      finish(box(deck, j%2 ? 0x986439 : 0xb4814d,0,0.38*(1-(j/12)**2),j*0.65,
+        2.8,0.24,0.63),'wood')
+    }
+    for (const side of [-1,1]) {
+      for (const dz of [-7,-3.5,0,3.5,7]) {
+        const base=height(x+side*1.24,z+dz)-y
+        tube(deck,0x624129,side*1.24,(base+1.36)/2,dz,0.11,0.15,2.1-base,5)
+      }
+      rod(deck,0xc29b60,0.09,[side*1.24,1.45,-7],[side*1.24,1.45,7])
+    }
+  }
+  // Thatched Subak farmer watch huts (Bale) with carved stone base & timber railing
   for (const [bx, bz] of [
     [1510, -75],
     [1645, 55],
@@ -803,78 +1123,110 @@ export function buildChapter3Landmarks(
   ]) {
     const by = height(bx, bz)
     const hut = group(staticArch, bx, by, bz)
-    for (const sx of [-2.4, 2.4]) for (const sz of [-2.4, 2.4]) tube(hut, 0x6b4424, sx, 2.0, sz, 0.2, 0.22, 4.2, 5)
-    finish(box(hut, 0x9b6b3a, 0, 1.2, 0, 5.8, 0.35, 5.8), 'wood')
-    tube(hut, 0xb88c48, 0, 5.2, 0, 0.3, 4.6, 3.2, 4).rotation.y = PI / 4
+    finish(box(hut, 0x8f8578, 0, -0.4, 0, 7.2, 2.0, 7.2), 'stone')
+    for (const sx of [-2.4, 2.4]) for (const sz of [-2.4, 2.4]) tube(hut, 0x6b4424, sx, 2.3, sz, 0.2, 0.22, 4.6, 5)
+    finish(box(hut, 0x9b6b3a, 0, 1.0, 0, 6.2, 0.35, 6.2), 'wood')
+    for (const s of [-1, 1]) {
+      box(hut, 0x5c3a20, 0, 1.95, s * 2.55, 5.2, 0.12, 0.12)
+      box(hut, 0x5c3a20, s * 2.55, 1.95, 0, 0.12, 0.12, 5.2)
+    }
+    const r1 = tube(hut, 0x7c5e3a, 0, 4.9, 0, 1.6, 4.8, 1.9, 4)
+    r1.rotation.y = PI / 4
+    const r2 = tube(hut, 0x9e7a48, 0, 6.4, 0, 0.18, 2.3, 1.8, 4)
+    r2.rotation.y = PI / 4
     finish(box(hut, 0xffd268, 0, 2.6, 0, 0.65, 0.85, 0.65), 'lit')
   }
-
-  // Animated Tropical Rainforest Cliff Waterfall cascading at (1915, y, -125)
-  const fallMat = new T.MeshBasicMaterial({ color: 0xdff8ff, transparent: true, opacity: 0.78 })
-  const waterfall = group(root, 1910, 48, -125)
-  for (let i = 0; i < 4; i++) {
-    const ribbon = new T.Mesh(new T.BoxGeometry(4.5, 58, 5.2 - i * 0.6), fallMat)
-    ribbon.position.set(-i * 1.4, 0, (i - 1.5) * 4.8)
-    ribbon.rotation.z = 0.16
-    waterfall.add(ribbon)
+  // Two rotating traditional bamboo irrigation waterwheels tucked along the terrace stream
+  const waterwheels: T.Group[] = []
+  for (const [wx, wz] of [
+    [1495, 5],
+    [1618, -8],
+  ]) {
+    const wy = height(wx, wz)
+    const stand = group(staticArch, wx, wy, wz)
+    for (const sz of [-1.4, 1.4]) {
+      taperRod(stand, 0x5c3a20, 0.22, 0.16, [-1.5, -0.8, sz], [0, 3.6, sz], 5)
+      taperRod(stand, 0x5c3a20, 0.22, 0.16, [1.5, -0.8, sz], [0, 3.6, sz], 5)
+    }
+    const wheel = group(root, wx, wy + 3.4, wz)
+    const rim = new T.Mesh(new T.TorusGeometry(3.2, 0.14, 5, 16), new T.MeshStandardMaterial({ color: 0x8f6b3e, flatShading: true }))
+    wheel.add(rim)
+    for (let sp = 0; sp < 10; sp++) {
+      const a = (sp * tau) / 10
+      const spoke = box(wheel, 0x7c552b, 0, 0, 0, 6.3, 0.12, 0.12)
+      spoke.rotation.z = a
+      const bucket = box(wheel, 0xb88c4a, cos(a) * 3.15, sin(a) * 3.15, 0.45, 0.38, 0.38, 1.1)
+      bucket.rotation.z = a
+    }
+    waterwheels.push(wheel)
   }
-  const fallMist = new T.InstancedMesh(
-    new T.IcosahedronGeometry(3.2, 1),
-    new T.MeshBasicMaterial({ color: 0xf4fcff, transparent: true, opacity: 0.45, depthWrite: false }),
-    10,
-  )
-  waterfall.add(fallMist)
+
+  // Drape the cascades over the actual cliff rather than burying a vertical
+  // water plane inside the bluff. Mist is local to the foot of the cascade.
+  for (let i=0;i<7;i++) {
+    const left:Point[] = [], right:Point[] = []
+    for (let x=1770;x<=1885;x+=1.25) {
+      const z = -125 + (i-3)*(1.1+0.46*cos(x/8)) + 2*sin(x/11) + 0.4*sin(i+x/4)
+      const w = 0.48+0.65*(1+sin(x*0.29+i))
+      left.push([x,height(x,z)+0.36,z])
+      right.push([x,height(x,z+w)+0.36,z+w])
+    }
+    ribbon(staticArch,[0x659792,0xa6ccbc,0x8fc3bb][i%3],left,right,'water')
+  }
+  for (let i=0;i<38;i++) {
+    const x=1772+sin(i*1.8)*(3+i%6), z=-125+cos(i*1.8)*(4+i%5)
+    oval(staticArch,i%2?0x536256:0x696958,x,height(x,z)-0.18,z,1.2,0.63,1.5,6)
+  }
 
   // East River-Mouth Junk Dock at (1265, 3.4, -25) + Organic Curved Riverside Trading Village
   addOuterDock(staticArch, 1265, 3.4, -25, -PI / 2, 0x864e3c)
-  addOrganicTown(
-    [
-      { x0: 1300, z0: -203, x1: 1314, z1: -133, count: 5, face: -1 },
-      { x0: 1334, z0: -202, x1: 1343, z1: -128, count: 5, face: -1 },
-      { x0: 1365, z0: -204, x1: 1391, z1: -112, count: 6, face: -1 },
-      { x0: 1309, z0: 98, x1: 1323, z1: 158, count: 4, face: -1 },
-      { x0: 1344, z0: 94, x1: 1361, z1: 162, count: 5, face: -1 },
-      { x0: 1389, z0: 79, x1: 1384, z1: 145, count: 5, face: -1 },
-      { x0: 1304, z0: -116, x1: 1320, z1: 82, count: 9, face: -1 },
-      { x0: 1344, z0: -108, x1: 1362, z1: 76, count: 8, face: -1 },
-      { x0: 1384, z0: -88, x1: 1396, z1: 54, count: 5, face: -1 },
-    ],
-    203,
-  )
+  harbour('malay',1265,-25,-PI/2)
 
   add(
     'rice_terraces',
     '镜面水田梯田',
     '山河志',
-    '向东飞抵梯田牛角岛中央山谷，俯瞰沿等高线层层盘旋的反光水田梯田与深谷热带瀑布。',
-    '仿照巴厘德格拉朗与吕宋巴拿威水田梯田，天光云影倒映在层层碧绿田埂间，东侧雨林悬崖更有白练飞瀑倾泻。',
+    '向东飞抵梯田甘榜岛中央山谷，俯瞰沿等高线层层盘旋的反光水田梯田与深谷热带瀑布。',
+    '雨水沿山渠流入稻田，天光云影倒映在层层碧绿田埂间，东侧雨林悬崖更有白练飞瀑倾泻。',
     1620,
     34,
     -15,
   )
 
-  // 3b. Minangkabau Rumah Gadang & Toraja Tongkonan Ridge Village (牛角屋与船形村) at (1760, 46, 195)
+  // 3b. Malay ridge village (马来长脊木屋村) at (1760, 46, 195)
   const hv = group(staticArch, 1760, 46, 195)
-  finish(box(hv, 0xb8a68a, 0, -0.6, 0, 148, 2.2, 108), 'stone')
-  // Three grand Minangkabau buffalo-horn Rumah Gadang facing the rice terraces (-Z)
-  addRumahGadang(hv, -38, 0.5, 33, PI, 1.12)
-  addRumahGadang(hv, 0, 0.5, 36, PI, 1.28)
-  addRumahGadang(hv, 38, 0.5, 33, PI, 1.1)
-  // Opposite gables project over a shared lane, leaving the granary forecourt free.
-  finish(box(hv, 0xa38b70, 0, 0.54, -22, 132, 0.1, 8), 'stone')
-  for (let i = 0; i < 6; i++) {
-    const x = -55 + i * 22
-    addTongkonan(hv, x, 0.5, -41 + sin(i), 0.05 * cos(i), 0.96 + 0.06 * sin(i))
-    addTongkonan(hv, x + 2, 0.5, -5 + cos(i), PI - 0.06 * sin(i), 0.78 + 0.04 * cos(i))
+  finish(box(hv, 0xb8a68a, 0, -6.5, 0, 148, 14.0, 108), 'stone')
+  finish(box(hv, 0x8d7e69, 0, 0.2, 0, 150, 0.8, 110), 'stone')
+  // Awnings, carved posts and rice drying racks along the village green.
+  for (const side of [-1,1]) for (let i=0;i<4;i++) {
+    const rack = group(hv,side*(25+i*10),0.6,9)
+    for (const dx of [-3,3]) {
+      tube(rack,0x543523,dx,1.45,0,0.14,0.18,3,6)
+      tube(rack,0xbd733c,dx,2.6,0,0.16,0.17,0.38,6)
+    }
+    rod(rack,0x754426,0.14,[-3.3,2.5,0],[3.3,2.5,0])
+    for (let j=-3;j<=3;j++) tube(rack,0xd5a44e,j*0.76,1.92,0,0.16,0.48,1.35,6)
   }
+  // The village hall and its flanking houses face a common drying court.
+  for (let i=-3;i<=3;i++) {
+    const scale = i===0 ? 2.25 : 1.36+0.18*cos(i*3.9)
+    shops.place(staticArch,1760+i*20,226+3*sin(i*2.1),PI/2+0.11*sin(i),i+9,10,'malay',46.56,scale)
+  }
+  for (let i=0;i<10;i++) {
+    const x=1697+i*14
+    shops.place(staticArch,x,154+2*sin(i*1.9),-PI/2+0.13*cos(i),i*3,10,'malay',46.56,1.11+0.12*sin(i*1.2))
+    if (i!==4 && i!==5) shops.place(staticArch,x+1,187+2*cos(i),PI/2+0.15*sin(i*2),i*5+1,10,'malay',46.56,1.07+0.13*cos(i*1.66))
+  }
+  finish(box(hv,0xc6b295,0,0.57,-24,142,0.13,16),'stone')
+  finish(box(hv,0xc6b295,0,0.57,2,12,0.13,38),'stone')
   addWaver(root, 1760, 47.0, 195 + 6, { coat: 0x8f2c1f, hat: 0xf4cf70, scale: 1.5, yaw: PI }, wavers)
   addPerson(hv, -12, 1.0, 4, { coat: 0x26746e, hat: 0xf2e2bc, scale: 1.45, yaw: 0.8 })
   add(
     'horn_village',
-    '牛角屋与船形村',
+    '马来长脊木屋村',
     '山河志',
-    '在东境梯田南侧的山脊台地上，寻访屋脊如水牛角般冲天翘起的大屋与并排而立的巨大舟形木屋。',
-    '汇集苏门答腊米南加保牛角大屋（Rumah Gadang）与苏拉威西托拉查船形大屋（Tongkonan），剪影粗犷而极具南岛风情。',
+    '在东境梯田南侧的山脊台地上，寻找两列高脚木屋和晒谷场后方的长脊会堂。',
+    '村落取材于马来西亚森美兰，架空的木楼沿街铺开，长屋脊下是通风的前廊和雕花山墙。',
     1760,
     64,
     195,
@@ -884,35 +1236,24 @@ export function buildChapter3Landmarks(
   // 4. SOUTH: Tricolor Volcano Island — Kelimutu Lakes, Bromo Cone & Padar Bays
   // ==========================================================================
   staticArch = districts[4]
-  // 4a. Kelimutu Three Shimmering Mineral Crater Lakes (y = 66) + Crater Rim Pavilion
-  for (const [lx, lz, lr, , hex] of ch3VolcanoLakes) {
-    const lakeMesh = new T.Mesh(
-      new T.CylinderGeometry(lr * 0.92, lr * 0.88, 1.2, 28),
-      new T.MeshStandardMaterial({
-        color: hex,
-        roughness: 0.16,
-        metalness: 0.18,
-        emissive: new T.Color(hex).multiplyScalar(0.12),
-      }),
-    )
-    lakeMesh.position.set(lx, 65.5, lz)
-    root.add(lakeMesh)
+  // Leave the high crater rims uninhabited.
+  for (const [lx,lz,r] of ch3VolcanoLakes) {
+    for (let i=0;i<92;i++) {
+      const angle = i*2.4
+      const radius = r*(1.04+0.14*sin(i*7.1))
+      const x = lx+radius*cos(angle), z = lz+radius*sin(angle)
+      const y = height(x,z)
+      if (y<86) continue
+      const stone = new T.Mesh(new T.IcosahedronGeometry(1,0),
+        new T.MeshBasicMaterial({color:[0x736155,0x938071,0x544949][i%3]}))
+      stone.position.set(x,y-0.65,z)
+      stone.scale.set(1.2+0.8*sin(i),1.5+cos(i),2.2+sin(i))
+      stone.rotation.y = angle
+      staticArch.add(stone)
+    }
   }
-  // Wooden crater-rim lookout pavilion perched between the three lakes at (0, h, 1825)
-  const rimY = Math.max(76, height(0, 1825))
-  const pav = group(staticArch, 0, rimY, 1825)
-  finish(box(pav, 0x7c5230, 0, 0.8, 0, 14, 1.6, 14), 'wood')
-  for (const sx of [-5.5, 5.5]) for (const sz of [-5.5, 5.5]) tube(pav, 0x52321b, sx, 4.4, sz, 0.32, 0.36, 6.2, 6)
-  tube(pav, 0x7c4a38, 0, 9.2, 0, 0.4, 10.6, 4.6, 4).rotation.y = PI / 4
-  finish(box(pav, 0xffd268, 0, 5.0, 0, 1.2, 1.5, 1.2), 'lit')
-
   // Mount Bromo Smoking Cinder Cone Steam Plume at (-245, 70, 1525)
-  const bromoSteam = new T.InstancedMesh(
-    new T.IcosahedronGeometry(7.2, 1),
-    new T.MeshBasicMaterial({ color: 0xf6f3ee, transparent: true, opacity: 0.42, depthWrite: false }),
-    14,
-  )
-  bromoSteam.frustumCulled = false
+  const bromoSteam = plume('bromoSteam', 14, 13, 0xf6f3ee, 0.59)
   root.add(bromoSteam)
 
   add(
@@ -926,27 +1267,9 @@ export function buildChapter3Landmarks(
     1825,
   )
 
-  // 4b. Padar Tricolor Crescent Bays Lookout + South Volcano Bay Ferry Dock
-  const padY = Math.max(38, height(252, 1515))
-  const padLook = group(staticArch, 252, padY, 1515)
-  finish(box(padLook, 0x8a5c34, 0, 0.6, 0, 11, 1.4, 11), 'wood')
-  for (const sx of [-4.2, 4.2]) for (const sz of [-4.2, 4.2]) tube(padLook, 0x5c3a20, sx, 3.6, sz, 0.25, 0.28, 5.2, 6)
-  tube(padLook, 0xb88642, 0, 7.6, 0, 0.3, 8.6, 3.6, 4).rotation.y = PI / 4
-  finish(box(padLook, 0xffd268, 0, 4.2, 0, 0.9, 1.2, 0.9), 'lit')
-  addWaver(root, 252, padY + 1.4, 1515 - 3, { coat: 0x2a7682, hat: 0xf4dca4, scale: 1.5, yaw: PI }, wavers)
   // South Volcano Bay Ferry Dock at (135, 3.4, 1305) + Organic Curved Coastal Volcano Fishing Village
   addOuterDock(staticArch, 135, 3.4, 1305, PI, 0x52656e)
-  addOrganicTown(
-    [
-      { x0: -50, z0: 1349, x1: 50, z1: 1337, count: 7, face: -1 },
-      { x0: -43, z0: 1380, x1: 53, z1: 1364, count: 6, face: -1 },
-      { x0: -24, z0: 1399, x1: 65, z1: 1393, count: 6, face: -1 },
-      { x0: 66, z0: 1340, x1: 214, z1: 1352, count: 9, face: -1 },
-      { x0: 74, z0: 1378, x1: 206, z1: 1396, count: 8, face: -1 },
-      { x0: 74, z0: 1401, x1: 147, z1: 1402, count: 5, face: -1 },
-    ],
-    307,
-  )
+  harbour('flores',135,1305,PI)
 
   add(
     'volcano_bay',
@@ -1092,17 +1415,37 @@ export function buildChapter3Landmarks(
     [-1650, 88, -30],
     [80, 236, -60],
   ]
-  const birdGeo = new T.ConeGeometry(0.45, 2.2, 4)
-  birdGeo.rotateX(PI / 2)
-  const gullMesh = new T.InstancedMesh(birdGeo, new T.MeshStandardMaterial({ color: 0xfaf7f0, flatShading: true }), 24)
-  const hornMesh = new T.InstancedMesh(birdGeo, new T.MeshStandardMaterial({ color: 0x26262a, flatShading: true }), 18)
-  root.add(gullMesh, hornMesh)
+  const gulls = tropicalFlock(root, 'gull', gullCenters, height)
+  const hornbills = tropicalFlock(root, 'hornbill', hornbillCenters, height)
+  const flocks: Flocks = { gulls: gulls.calls, woodland: hornbills.calls }
 
-  const flocks: Flocks = {
-    gulls: gullCenters.map(([x, y, z]) => new T.Vector3(x, y, z)),
-    woodland: hornbillCenters.map(([x, y, z]) => new T.Vector3(x, y, z)),
+  for (const {x,z,y,style} of hamlets) {
+    if (style === 'flores') {
+      const area = districts[4]
+      // Face a break in the ring towards the shared village lane.
+      const court=x-42
+      for(let i=0;i<7;i++){
+        const angle=tau*(i+.5)/7+PI/2
+        const dx=sin(angle),dz=cos(angle)
+        coneHouse(area,court+dx*26,y,z+dz*26,angle+PI)
+        path(area,court+dx*9,z+dz*9,court+dx*18,z+dz*18,2.45)
+      }
+      finish(tube(area,0x93806a,court,y+.05,z,10,10,.32,32),'stone')
+      path(area,court+9,z,x+81,z,7)
+      for (const side of [-1,1]) for (let j=0;j<4;j++){
+        const px=x+17+j*18, pz=z+side*(20+1.5*sin(j*3.8))
+        const house=addTongkonan(area,px,y,pz,side===1?PI:0,.82)
+        // The entrance stair runs beside the ridge-prop, not through it.
+        for(let step=0;step<17;step++)
+          box(house,0x80553c,1.46,4.1-step*.25,5.89+step*.32,1.83,.26,.39)
+        path(area,px-side*1.2,z+side*3,px-side*1.2,pz-side*9,2.7)
+        addPalmTree(area,px-7,y,z+side*9,.81,j+side)
+        addPerson(area,px+2,y+.16,z+side*4,{coat:0x935331,hat:0xecc572})
+      }
+    }
   }
-
+  for(const site of quarters)buildQuarter(districts[site.region],shops,site)
+  shops.build()
   for (const district of districts) {
     const batch = bake(district, arch)
     batch.castShadow = batch.receiveShadow = true
@@ -1112,25 +1455,16 @@ export function buildChapter3Landmarks(
 
   const dummy = new T.Object3D()
 
-  function animate(t: number, daylight: number, planePos?: T.Vector3) {
-    portCtrl.animate(t, daylight)
+  function animate(t: number, daylight: number, planePos?: T.Vector3, mist=0) {
+    portCtrl.animate(t, daylight, mist)
     fleet.animate(t)
 
     // Keep moving ship Subject & AirMail coordinates synchronized every frame
     pinisiItem.point.set(fleet.pinisi.position.x, 12, fleet.pinisi.position.z)
     junkItem.point.set(fleet.junk.position.x, 12, fleet.junk.position.z)
 
-    // 1. Waterfall mist particles
-    for (let i = 0; i < 10; i++) {
-      const f = ((t * 0.45 + i * 0.1) % 1)
-      dummy.position.set(-5 - f * 8, -28 + sin(f * PI) * 6, (i - 4.5) * 2.2 + sin(t + i) * 1.4)
-      dummy.scale.setScalar(0.7 + sin(f * PI) * 1.1)
-      dummy.rotation.set(t * 0.5 + i, i, 0)
-      dummy.updateMatrix()
-      fallMist.setMatrixAt(i, dummy.matrix)
-    }
-    fallMist.instanceMatrix.needsUpdate = true
-
+    // 1. Rotating bamboo terrace waterwheels
+    for (const w of waterwheels) w.rotation.z = -t * 0.55
     // 2. Mount Bromo rising geothermal volcanic steam plume
     for (let i = 0; i < 14; i++) {
       const f = (t * 0.08 + i / 14) % 1
@@ -1142,8 +1476,10 @@ export function buildChapter3Landmarks(
       dummy.scale.setScalar(0.8 + f * 2.4)
       dummy.rotation.set(t * 0.2 + i, t * 0.3, 0)
       dummy.updateMatrix()
+      bromoSteam.age.setX(i, f)
       bromoSteam.setMatrixAt(i, dummy.matrix)
     }
+    bromoSteam.age.needsUpdate = true
     bromoSteam.instanceMatrix.needsUpdate = true
 
     // 3. Bagan Sunrise Hot Air Balloons gentle vertical drift & burner flare on flyby
@@ -1169,35 +1505,14 @@ export function buildChapter3Landmarks(
       wk.g.rotation.z = sin(t * 0.75 + wk.phase) * 0.18
     }
 
-    // 5. Circling gulls & migrating hornbills
-    for (let i = 0; i < 24; i++) {
-      const [cx, cy, cz] = gullCenters[i % gullCenters.length]
-      const a = t * (0.38 + (i % 3) * 0.06) + i * 1.1
-      const r = 34 + (i % 5) * 12
-      dummy.position.set(cx + cos(a) * r, cy + sin(t * 1.4 + i) * 3.5, cz + sin(a) * r)
-      dummy.rotation.set(0, -a, 0.25)
-      dummy.scale.set(1.4, 0.45, 1.0)
-      dummy.updateMatrix()
-      gullMesh.setMatrixAt(i, dummy.matrix)
-    }
-    gullMesh.instanceMatrix.needsUpdate = true
-
-    for (let i = 0; i < 18; i++) {
-      const [cx, cy, cz] = hornbillCenters[i % hornbillCenters.length]
-      const a = -t * (0.28 + (i % 3) * 0.04) + i * 0.9
-      const r = 68 + (i % 4) * 18
-      dummy.position.set(cx + cos(a) * r, cy + sin(t * 1.1 + i) * 4.2, cz + sin(a) * r)
-      dummy.rotation.set(0, -a + PI, -0.18)
-      dummy.scale.set(2.0, 0.55, 1.35)
-      dummy.updateMatrix()
-      hornMesh.setMatrixAt(i, dummy.matrix)
-    }
-    hornMesh.instanceMatrix.needsUpdate = true
+    gulls.animate(t)
+    hornbills.animate(t)
   }
 
   return {
     items,
     flocks,
+    updateRice,
     wakeBoats: fleet.wakeBoats,
     dynamicMailTargets,
     animate,

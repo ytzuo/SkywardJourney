@@ -196,7 +196,10 @@ export function straitsHouse(parent: T.Object3D, w: number, d: number, h: number
   const setback = eclectic ? 1.95 : 2.8
   const recess = group(front, -setback, 0, 0)
   finish(box(parent, wall, -setback / 2, floor / 2, 0, w - setback, floor, d - 0.08), 'plaster')
-  finish(box(front, 0xb5a58c, -setback / 2, 0, 0, setback + 0.3, 0.18, d), 'stone')
+  // Weathered dark-stone/brick dado base plinth (勒脚) anchoring all four walls to the street
+  finish(box(parent, 0x6b6156, -setback / 2, 0.48, 0, w - setback + 0.14, 0.96, d + 0.06), 'stone')
+  finish(box(parent, lime, -setback / 2, 0.99, 0, w - setback + 0.18, 0.14, d + 0.1), 'stone')
+  finish(box(front, 0x8a7e6e, -setback / 2, 0, 0, setback + 0.3, 0.18, d), 'stone')
   for (const s of [-1, 1]) {
     const z = s * d * 0.447
     finish(box(front, lime, -0.37, 2.1, z, 0.7, 4.2, 0.67), 'plaster')
@@ -232,7 +235,7 @@ export function straitsHouse(parent: T.Object3D, w: number, d: number, h: number
         const z = side * d * 0.34
         box(front, timber, 0.4, 4.28, z, 0.98, 0.1, 0.1)
         box(front, timber, 0.8, 4.08, z, 0.05, 0.44, 0.05)
-        oval(front, 0xab3928, 0.8, 3.46, z, 0.36, 0.51, 0.36, 7)
+        finish(tube(front,0xd5411e,.8,3.46,z,.335,.335,.81,10),'lit')
         for (const y of [3, 3.92]) tube(front, 0xc89953, 0.8, y, z, 0.18, 0.18, 0.12, 6)
         box(front, 0xb37631, 0.8, 2.81, z, 0.075, 0.36, 0.075)
       }
@@ -272,6 +275,78 @@ export function straitsHouse(parent: T.Object3D, w: number, d: number, h: number
   }
   finish(box(parent, wall, 0, (floor + h) / 2, 0, w, h - floor, d - 0.08), 'plaster')
   straitsWindows(front, d, floor, h - floor, paint, idx, eclectic)
+  // Articulate side gable walls (+Z / -Z) so end-of-block, staggered & taller units never read as flat cardboard
+  for (const s of [-1, 1]) {
+    const gz = s * (d / 2 - 0.04)
+    const sideWall = group(parent, 0, 0, gz)
+    sideWall.rotation.y = -s * Math.PI / 2
+    // Horizontal lime floor stringcourses & corner pilasters (proud enough to cast crisp shadows)
+    box(sideWall, lime, 0.09, floor, 0, 0.2, 0.28, w + 0.06)
+    box(sideWall, lime, 0.08, floor + (h - floor) * 0.52, 0, 0.16, 0.2, w + 0.04)
+    for (const px of [-w * 0.485, w * 0.485]) {
+      box(sideWall, lime, 0.08, h * 0.5, px, 0.18, h, 0.38)
+    }
+    // Recessed shuttered side casement windows on upper storey(s)
+    const upperMid = floor + (h - floor) * 0.56
+    for (const wx of [-w * 0.26, w * 0.2]) {
+      if (h > floor + 2.2) {
+        box(sideWall, lime, 0.09, upperMid, wx, 0.14, 2.08, 1.56)
+        box(sideWall, shade, 0.13, upperMid, wx, 0.09, 1.72, 1.2)
+        box(sideWall, paint, 0.16, upperMid, wx, 0.07, 1.72, 0.1)
+        box(sideWall, lime, 0.14, upperMid - 1.02, wx, 0.28, 0.14, 1.72)
+        box(sideWall, lime, 0.14, upperMid + 1.04, wx, 0.24, 0.13, 1.76)
+        for (const ws of [-1, 1]) {
+          box(sideWall, paint, 0.15, upperMid, wx + ws * 0.82, 0.07, 1.72, 0.48)
+        }
+      }
+    }
+    // Ground-floor dark-timber service door + pitched eave hood
+    const sideDoorX = -w * 0.18
+    finish(box(sideWall, timber, 0.08, 1.25, sideDoorX, 0.16, 2.5, 1.22), 'wood')
+    box(sideWall, roof, 0.3, 2.66, sideDoorX, 0.68, 0.14, 1.6).rotation.z = -0.35
+    // Cast-iron vertical rainwater downpipe with wall collar brackets
+    const pipeX = w * 0.38
+    tube(sideWall, 0x3b4042, 0.13, h * 0.5, pipeX, 0.085, 0.085, h, 6)
+    for (const py of [1.4, floor, h - 0.6]) {
+      box(sideWall, 0x2c3032, 0.1, py, pipeX, 0.2, 0.12, 0.26)
+    }
+    // Gable parapet coping trim rising cleanly beneath the roof slopes
+    if (w > 15) {
+      const gap = 2.6
+      const main = w * 0.55
+      const back = w - main - gap
+      for (const [cx, span, rise] of [[(w - main) / 2, main, 2.22], [(back - w) / 2, back, 1.49]]) {
+        const slopeLen = Math.hypot(span * 0.5 + 0.12, rise)
+        const ang = Math.atan2(rise, span * 0.5)
+        for (const rs of [-1, 1]) {
+          box(sideWall, 0x5c4236, 0.06, h + rise * 0.52, cx + rs * span * 0.25, 0.16, 0.26, slopeLen)
+            .rotation.x = rs * ang
+        }
+      }
+    } else {
+      const slopeLen = Math.hypot(w * 0.5 + 0.12, 2.73)
+      const ang = Math.atan2(2.73, w * 0.5)
+      for (const rs of [-1, 1]) {
+        box(sideWall, 0x5c4236, 0.06, h + 1.38, rs * w * 0.25, 0.16, 0.26, slopeLen).rotation.x = rs * ang
+      }
+    }
+  }
+  // Articulate rear wall (-X) with stringcourse, louvered kitchen windows & back timber service door
+  const rear = group(parent, -w / 2, 0, 0)
+  rear.rotation.y = Math.PI
+  box(rear, lime, 0.05, floor, 0, 0.16, 0.24, d)
+  finish(box(rear, timber, 0.06, 1.3, -d * 0.22, 0.14, 2.6, 1.25), 'wood')
+  box(rear, roof, 0.26, 2.72, -d * 0.22, 0.65, 0.12, 1.75).rotation.z = -0.35
+  for (const wz of [-d * 0.24, d * 0.24]) {
+    box(rear, shade, 0.07, floor + (h - floor) * 0.52, wz, 0.1, 1.65, 1.35)
+    box(rear, paint, 0.11, floor + (h - floor) * 0.52, wz, 0.06, 1.65, 0.1)
+    box(rear, lime, 0.09, floor + (h - floor) * 0.52 - 0.88, wz, 0.2, 0.12, 1.5)
+  }
+  // Occasional small masonry vent/kitchen chimney stack along the rear roof edge
+  if (idx % 3 === 1) {
+    finish(box(parent, 0x7d6558, -w * 0.36, h + 2.35, -d * 0.26, 0.85, 2.1, 0.85), 'stone')
+    box(parent, 0x524640, -w * 0.36, h + 3.45, -d * 0.26, 1.05, 0.22, 1.05)
+  }
   box(front, lime, 0.09, h, 0, 0.88, 0.24, d)
   box(front, paint, 0.02, h + 0.22, 0, 0.68, 0.17, d)
   if (eclectic) {
