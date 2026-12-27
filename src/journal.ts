@@ -285,12 +285,12 @@ export function createJournalUI(deps: JournalDeps) {
             return
           }
           deps.onBackupImported()
-          if (!res.postcardsSaved) {
-            deps.onToast('明信片仅在本次打开时可用，请保留备份文件')
+          if (!res.saved) {
+            deps.onToast('部分记录未能保存，请保留备份文件')
             return
           }
           deps.onToast(
-            `已恢复存档 · 图鉴 ${res.summary.photos} · 邮票 ${res.summary.stamps} · 投递 ${res.summary.deliveries}`,
+            `已导入 ${res.summary.photos} 张图鉴照片 · 累计邮票 ${res.summary.stamps} · 投递 ${res.summary.deliveries}`,
           )
         } catch {
           deps.onToast('存档文件无法解析，请确认是有效的 JSON 备份')

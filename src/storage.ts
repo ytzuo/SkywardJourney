@@ -250,30 +250,32 @@ export class SkywardStore {
     }
   }
 
+  private persistDates(key: string, dates: Map<string, string>) {
+    try {
+      localStorage.setItem(key, JSON.stringify(Object.fromEntries(dates)))
+      return true
+    } catch {
+      return false
+    }
+  }
+
   saveStamp(id: string, date: string) {
     this.stamps.set(id, date)
-    try {
-      localStorage.setItem(STAMP_KEY, JSON.stringify(Object.fromEntries(this.stamps)))
-    } catch {
-      /* storage unavailable */
-    }
+    return this.persistDates(STAMP_KEY, this.stamps)
   }
 
   saveDelivery(id: string, date: string) {
     this.deliveries.set(id, date)
-    try {
-      localStorage.setItem(MAIL_KEY, JSON.stringify(Object.fromEntries(this.deliveries)))
-    } catch {
-      /* storage unavailable */
-    }
+    return this.persistDates(MAIL_KEY, this.deliveries)
   }
 
   saveSmokeStyle(id: SmokeStyleId) {
     this.smokeStyle = id
     try {
       localStorage.setItem(SMOKE_KEY, id)
+      return true
     } catch {
-      /* storage unavailable */
+      return false
     }
   }
 
@@ -381,6 +383,16 @@ export class SkywardStore {
   importBackup(raw: unknown, validSubjectIds: readonly string[], validMailIds: readonly string[]) {
     if (!raw || typeof raw !== 'object') return { ok: false as const, error: '存档格式无效' }
     const data = raw as Partial<PassportBackup>
+    const hasRecords = [data.photos, data.stamps, data.deliveries].some(
+      value => value && typeof value === 'object' && !Array.isArray(value),
+    )
+    if (!hasRecords && !Array.isArray(data.postcards)) {
+      return { ok: false as const, error: '未找到护照记录，请选择云端航记导出的存档' }
+    }
+    let saved = true
+    function track(success: boolean) {
+      if (!success) saved = false
+    }
     const subjectSet = new Set([...allSubjectIds, ...validSubjectIds])
     const mailSet = new Set([...allMailMissions.map((m) => m.id), ...validMailIds])
     const stampSet = new Set(allStamps.map((s) => s.id))
@@ -391,28 +403,30 @@ export class SkywardStore {
         if (!subjectSet.has(id)) continue
         if (!card || typeof card.src !== 'string' || !card.src.startsWith('data:image/jpeg;base64,')) continue
         const stars = card.stars === 3 || card.stars === 2 || card.stars === 1 ? card.stars : 1
-        this.savePhoto(id, {
+        track(this.savePhoto(id, {
           src: card.src,
           date: typeof card.date === 'string' ? card.date : new Date().toLocaleDateString('zh-CN'),
           stars,
           score: typeof card.score === 'number' ? card.score : undefined,
           tags: Array.isArray(card.tags) ? card.tags.filter((x): x is string => typeof x === 'string') : [],
-        })
+        }))
         photoCount++
       }
     }
 
-    if (data.stamps && typeof data.stamps === 'object') {
-      for (const [id, date] of Object.entries(data.stamps)) {
-        if (stampSet.has(id) && typeof date === 'string') this.saveStamp(id, date)
+    // Each collection occupies one storage key. Merge before serializing it.
+    const mergeDates = (source: unknown, ids: Set<string>, target: Map<string, string>, key: string) => {
+      if (!source || typeof source !== 'object') return
+      let changed = false
+      for (const [id, date] of Object.entries(source)) {
+        if (!ids.has(id) || typeof date !== 'string') continue
+        target.set(id, date)
+        changed = true
       }
+      if (changed) track(this.persistDates(key, target))
     }
-
-    if (data.deliveries && typeof data.deliveries === 'object') {
-      for (const [id, date] of Object.entries(data.deliveries)) {
-        if (mailSet.has(id) && typeof date === 'string') this.saveDelivery(id, date)
-      }
-    }
+    mergeDates(data.stamps, stampSet, this.stamps, STAMP_KEY)
+    mergeDates(data.deliveries, mailSet, this.deliveries, MAIL_KEY)
 
     let postcardsSaved = true
     if (Array.isArray(data.postcards)) {
@@ -425,12 +439,12 @@ export class SkywardStore {
 
     if (typeof data.smokeStyle === 'string') {
       const found = smokeStyles.find((s) => s.id === data.smokeStyle && this.stamps.size >= s.needStamps)
-      if (found) this.saveSmokeStyle(found.id)
+      if (found) track(this.saveSmokeStyle(found.id))
     }
 
     if (typeof data.paint === 'string') {
       const route = chapters.ch1.routes.find((r) => r.paint === data.paint && !remaining(r, this.photos).length)
-      if (route) this.savePaint(route.paint)
+      if (route) track(this.savePaint(route.paint))
     }
 
     if (typeof data.monoPaint === 'string') {
@@ -438,26 +452,27 @@ export class SkywardStore {
       const liv = monoplaneLiveries.find(
         (l) => l.name === paint && isMonoplaneLiveryUnlocked(l, this.photos, this.stamps, this.deliveries),
       )
-      if (liv) this.saveMonoPaint(liv.name)
+      if (liv) track(this.saveMonoPaint(liv.name))
     }
 
     if (typeof data.seaplanePaint === 'string') {
       const liv = seaplaneLiveries.find(
         (l) => l.name === data.seaplanePaint && isSeaplaneLiveryUnlocked(l, this.photos, this.stamps, this.deliveries),
       )
-      if (liv) this.saveSeaplanePaint(liv.name)
+      if (liv) track(this.saveSeaplanePaint(liv.name))
     }
 
     if (data.aircraft === 'monoplane' && this.isMonoplaneUnlocked()) {
-      this.saveAircraft('monoplane')
+      track(this.saveAircraft('monoplane'))
     } else if (data.aircraft === 'seaplane' && this.isSeaplaneUnlocked()) {
-      this.saveAircraft('seaplane')
+      track(this.saveAircraft('seaplane'))
     } else if (data.aircraft === 'biplane') {
-      this.saveAircraft('biplane')
+      track(this.saveAircraft('biplane'))
     }
 
     return {
       ok: true as const,
+      saved: saved && postcardsSaved,
       postcardsSaved,
       summary: {
         photos: photoCount,

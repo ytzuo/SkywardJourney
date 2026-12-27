@@ -60,3 +60,41 @@ test('a full album retains the latest 16 shots across reloads', t => {
   store.load()
   assert.equal(store.postcards.length, 15)
 })
+
+test('unrelated JSON cannot report a successful passport import or change preferences', t => {
+  mockStorage(t, { setItem: assert.fail })
+  const store = new SkywardStore()
+  store.aircraft = 'monoplane'
+  for (const raw of [[], {}, { aircraft: 'biplane', photos: [] }, { stamps: null }])
+    assert.equal(store.importBackup(raw, [], []).ok, false)
+  assert.equal(store.aircraft, 'monoplane')
+})
+
+test('passport import batches each date collection and continues after an individual write fails', t => {
+  const backup = {
+    photos: { gulls: card },
+    stamps: { bridge_arch: 'a', canyon_under: 'b', unknown: 'c' },
+    deliveries: { first: 'a', second: 'b' },
+    postcards: [card],
+    smokeStyle: 'classic',
+    aircraft: 'biplane',
+  }
+  const keys = ['gulls', 'stamps', 'mail', 'postcards', 'smokeStyle', 'aircraft']
+  const writes = []
+  let failed
+  mockStorage(t, { setItem(key) {
+    writes.push(key)
+    if (key === 'skyward.v1.' + failed) throw new Error('quota')
+  } })
+  for (failed of [...keys, null]) {
+    writes.length = 0
+    const store = new SkywardStore()
+    store.stamps.set('sea_arch', 'old')
+    const result = store.importBackup(backup, [], ['first', 'second'])
+    assert.equal(result.saved, failed === null)
+    assert.deepEqual(writes, keys.map(k => 'skyward.v1.' + k))
+    assert.deepEqual(store.exportBackup().stamps, { sea_arch: 'old', bridge_arch: 'a', canyon_under: 'b' })
+    assert.deepEqual(store.exportBackup().deliveries, backup.deliveries)
+    assert.equal(store.photos.get('gulls').src, card.src)
+  }
+})
