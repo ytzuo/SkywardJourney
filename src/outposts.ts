@@ -1,7 +1,8 @@
+import { facingZ,frontage,stairs,wallLight } from './frontage'
 import * as T from 'three'
 import { mesh, bake, box, group, oval, rod, tube, ring, taperRod, tau } from './shapes'
 import { architecture, finish } from './surfaces'
-import { gorge } from './frontier'
+import { gorge,chaletSites } from './frontier'
 import { autumnGroveModel } from './trees'
 import { addPerson, addWaver, type Waver } from './people'
 
@@ -16,16 +17,21 @@ const wood = 0x754128,
 function lodge(parent: T.Group, x: number, y: number, z: number, roof: number, angle = 0) {
   const hut = group(parent, x, y, z)
   hut.rotation.y = angle
-  finish(box(hut, 0xad6636, 0, 4.5, 0, 16, 9, 12), 'wood')
+  finish(box(hut, 0xad6636, 0, 4, 0, 16, 8, 12), 'wood')
   box(hut, wood, 0, 0.1, 0, 20, 1, 15)
   for (const s of [-1, 1]) {
     finish(box(hut, roof, 0, 10, s * 3.6, 20, 1, 9.3), 'tile').rotation.x = s * 0.57
     for (const end of [-1, 1]) {
       finish(box(hut, iron, s * 4.8, 5, end * 6.05, 3.9, 3.7, 0.22), 'panes')
-      box(hut, wood, s * 8, 4.5, end * 6, 0.65, 10, 0.65)
+      box(hut, wood, s * 8, 3.9, end * 6, 0.65, 8.1, 0.65)
     }
     finish(box(hut, iron, s * 8.06, 5, 0, 0.21, 3.4, 6), 'panes')
-    box(hut, wood, 0, 9.6, s * 6, 16, 2, 1)
+    box(hut, wood, 0, 7.75, s * 6, 16.65, .51, .76)
+    const gable=new T.BufferGeometry()
+    gable.setAttribute('position',new T.Float32BufferAttribute([
+      s*8,8,s*6, s*8,8,-s*6, s*8,12.26,0,
+    ],3))
+    mesh(hut,gable,0xad6636,0,0,0)
   }
   box(hut, wood, 0, 3, 6, 3.6, 6, 0.44)
   box(hut, 0xa6492d, 5, 12, -2, 2, 6, 2)
@@ -577,10 +583,10 @@ export function outposts(
       h = 12 + rand() * 39
     if ((abs(x - 984) < 22 || abs(x - 1462) < 22 || abs(x - 1235) < 28) && abs(z - gorge(x)) < 154) continue
     // Stepped stratified terracotta-ochre mesa formations
-    tube(rock, 0xa84d2c, x, y + h * 0.2, z, size * 0.88, size * 1.08, h * 0.44, 7)
-    tube(rock, 0xc76338, x, y + h * 0.56, z, size * 0.68, size * 0.84, h * 0.36, 7)
-    tube(rock, 0xe39054, x, y + h * 0.82, z, size * 0.78, size * 0.64, h * 0.16, 7)
-    tube(rock, 0xf0b274, x, y + h * 0.94, z, size * 0.72, size * 0.76, 2.6, 7)
+    finish(tube(rock, 0xa84d2c, x, y + h * 0.2, z, size * 0.88, size * 1.08, h * 0.44, 15),'sandstone')
+    finish(tube(rock, 0xc76338, x, y + h * 0.56, z, size * 0.68, size * 0.84, h * 0.36, 15),'sandstone')
+    finish(tube(rock, 0xe39054, x, y + h * 0.82, z, size * 0.78, size * 0.64, h * 0.16, 15),'sandstone')
+    finish(tube(rock, 0xf0b274, x, y + h * 0.94, z, size * 0.72, size * 0.76, 2.6, 15),'sandstone')
   }
   for (const [x, z] of [
     [-965, 103],
@@ -632,14 +638,15 @@ export function outposts(
   // Frontier Fly-Through Landmarks & Signature Wonders (All 4 Outer Biomes)
   // ==========================================================================
   // 1. North (霜冠雪山): Glacial Lake Aurora Village, Polar Beacons & Frozen Waterfall
-  for (const [cx, cz, ang] of [
-    [-76, -1296, 0.52],
-    [-46, -1282, 0.25],
-    [68, -1294, -0.45],
-  ]) {
-    const chY = Math.max(height(cx, cz), 2)
-    const chalet = lodge(snow, cx, chY - 1, cz, 0xdceeff, ang)
-    box(chalet, wood, 0, -6, 0, 15, 12, 11)
+  for (const [cx,cz,ang] of chaletSites) {
+    const chY = Math.max(height(cx+7.5*Math.sin(ang), cz+7.5*Math.cos(ang)), 2)
+    const chalet = lodge(snow, cx, chY, cz, 0xdceeff, ang)
+    const porch=facingZ(chalet)
+    frontage(porch,7.5,0,10)
+    stairs(porch,height,7.5,.6,3.9,2.4,true)
+    wallLight(porch,6.34,4,2.3,.6)
+    for(const side of [-1,1]) oval(porch,0xe7f2fa,7.28,.58,side*5.68,.78,.47,3.35,8)
+    finish(box(chalet,0x796e65,0,-6,0,16.35,12.04,12.38),'stone')
   }
   for (const [bx, bz] of [
     [-60, -1318],
@@ -698,7 +705,7 @@ export function outposts(
     const a = ((j + 0.5) * Math.PI) / 13
     const az = 68 * cos(a),
       ay = 52 + 64 * sin(a)
-    box(redArch, j % 2 ? 0xc55b35 : 0xdc7a48, 0, ay, az, 16.5, 11.5, 17.5).rotation.x = -(a - Math.PI / 2)
+    finish(box(redArch, j % 2 ? 0xc55b35 : 0xdc7a48, 0, ay, az, 16.5, 11.5, 17.5),'sandstone').rotation.x = -(a - Math.PI / 2)
   }
   // Animated cascading waterfall down the northern canyon cliff near x = 1142
   const wfX = 1142,

@@ -59,6 +59,7 @@ function survey({ style, width, points }: Route): Road {
 // them stay independent of road length, including the flight loop.
 function network(routes: Route[]) {
   const roads = routes.map(survey)
+  const hasFork = roads.some(r => r.style === 'moon')
   const cells = new Map<number, RoadSample[]>()
   const key = (x: number, z: number) => Math.floor(x / 32) * 512 + Math.floor(z / 32)
   for (const { stations } of roads) for (const p of stations) {
@@ -70,9 +71,14 @@ function network(routes: Route[]) {
     }
   }
   function near(x: number, z: number, radius: number) {
+    if (hasFork && Math.hypot(x - moonFork.x, z - moonFork.z) < moonFork.radius + radius) return true
     return cells.get(key(x, z))?.some(p => (p.x - x) ** 2 + (p.z - z) ** 2 < radius * radius) ?? false
   }
   function grade(x: number, z: number, natural: number) {
+    if (hasFork && Math.abs(z - moonFork.z) < 44) {
+      const d = Math.hypot(x - moonFork.x, z - moonFork.z)
+      natural = MathUtils.lerp(moonFork.y - 0.48, natural, MathUtils.smoothstep(d, moonFork.radius + 6, 44))
+    }
     const list = cells.get(key(x, z))
     if (!list) return natural
     let nearest: RoadSample | undefined
@@ -89,7 +95,7 @@ function network(routes: Route[]) {
     // Cut a bench wide enough for both verges on the 10 m triangular grid.
     // At the abutment the fill tapers away, keeping the original ravine.
     const open = MathUtils.smoothstep(nearest.approach, 2, 17)
-    const bed = nearest.y - 0.84
+    const bed = nearest.y - (hasFork && z > 980 ? 0.48 : 0.84)
     const target = MathUtils.lerp(bed, Math.min(natural, bed - 3), open)
     return MathUtils.lerp(target, natural, MathUtils.smoothstep(d, 13, 32))
   }
@@ -104,6 +110,12 @@ export const valleyRoads = network([
     [550,26,127], [582,56,133],
   ] },
 ])
+
+export const moonFork = { x: 0, z: 1430, y: 30, radius: 15 }
+const gate = (angle: number): Control => [
+  moonFork.radius * Math.sin(angle), moonFork.z + moonFork.radius * Math.cos(angle), moonFork.y,
+]
+const westGate = gate(-Math.PI / 3), northGate = gate(Math.PI), eastGate = gate(Math.PI / 3)
 
 export const mirrorRoads = network([
   // The airport road crosses the wind gorge on its original axis. The second
@@ -131,22 +143,29 @@ export const mirrorRoads = network([
   { style: 'desert', width: 5.4, points: [
     [115,-1965,5.5], [104,-1954,5.5], [108,-1924,5.6], [150,-1931,5.5],
   ] },
-  // Both sides of the pass share a surveyed junction. Keep the lakeside
+  { style: 'desert', width: 5.4, points: [
+    [150,-1931,5.5], [185,-1924,5.65], [191,-1940,5.72], [191,-1965,5.84],
+    [210,-1965,7.73], [300,-1965,17.18],
+  ] },
+  // The south shore lies below the citadel. Keep the lakeside
   // carriageway low; only the submerged southern inlet needs a causeway.
-  { style: 'sakura', width: 6.4, points: [
-    [-266,1780,3.8], [-263,1835,6], [-237,1900,11], [-201,1964,15,'span'],
+  { style: 'moon', width: 6.4, points: [
+    [-246,1852,10], [-238,1892,12], [-201,1964,15,'span'],
     [-54,2044,16], [12,2047,18], [116,2019,19], [189,1974,17],
-    [246,1920,16], [278,1858,19], [326,1802,27],
+    [246,1920,16], [278,1858,19], [326,1801,30],
   ] },
-  { style: 'sakura', width: 6, points: [
-    [-266,1756,3.8], [-271,1694,10], [-243,1632,17], [-199,1586,25],
-    [-130,1542,34], [-63,1516,41], [50,1495,54], [66,1471,58], [38,1454,62],
-    [0,1456,64], [-57,1423,60], [-77,1352,51], [-42,1280,49],
-    [-39,1192,58], [-52,1142,56], [-98,1090,46], [-85,1042,39], [-32,1020,34],
+  // Three radial approaches terminate on the edges of one shared, level apron.
+  { style: 'moon', width: 6, points: [
+    [-246,1705,10], [-251,1678,13], [-229,1630,17], [-194,1586,18],
+    [-133,1524,21], [-78,1482,26], [-32,1448,30], westGate,
   ] },
-  { style: 'sakura', width: 5.6, points: [
-    [318,1716,26.3], [294,1667,28], [249,1602,34], [177,1545,42],
-    [133,1492,52], [94,1441,60], [43,1424,63], [0,1456,64],
+  { style: 'moon', width: 6, points: [
+    northGate, [0,1394,30], [-18,1343,32], [-42,1280,38],
+    [-39,1192,43], [-52,1142,42], [-98,1090,37], [-85,1042,34], [-32,1020,31],
+  ] },
+  { style: 'moon', width: 6, points: [
+    [326,1715,29], [304,1667,25], [249,1602,22], [177,1545,21],
+    [112,1507,24], [68,1472,28], [32,1448,30], eastGate,
   ] },
   // The vineyard switchbacks replace a disconnected row of stone slabs.
   { style: 'country', width: 5.4, points: [
