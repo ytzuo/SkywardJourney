@@ -50,6 +50,21 @@ export type PassportBackup = {
   postcards: Postcard[]
 }
 
+function readPostcards(value: unknown): Postcard[] {
+  if (!Array.isArray(value)) return []
+  const cards: Postcard[] = []
+  for (const c of value) {
+    if (typeof c?.id !== 'string' || typeof c.place !== 'string' ||
+        typeof c.src !== 'string' || !c.src.startsWith('data:image/jpeg;base64,')) continue
+    cards.push({
+      id: c.id, src: c.src, place: c.place,
+      date: typeof c.date === 'string' ? c.date : '日期未知',
+      mood: typeof c.mood === 'string' ? c.mood : '旅途随拍',
+    })
+  }
+  return cards
+}
+
 const POSTCARD_KEY = 'skyward.v1.postcards'
 const STAMP_KEY = 'skyward.v1.stamps'
 const SMOKE_KEY = 'skyward.v1.smokeStyle'
@@ -107,15 +122,7 @@ export class SkywardStore {
     this.postcards = []
     try {
       const saved = JSON.parse(localStorage.getItem(POSTCARD_KEY) || '[]')
-      if (Array.isArray(saved)) {
-        this.postcards = saved.filter(
-          (c): c is Postcard =>
-            typeof c?.id === 'string' &&
-            typeof c?.src === 'string' &&
-            c.src.startsWith('data:image/jpeg;base64,') &&
-            typeof c?.place === 'string',
-        )
-      }
+      this.postcards = readPostcards(saved).slice(0, 16)
     } catch {
       /* storage unavailable */
     }
@@ -406,13 +413,7 @@ export class SkywardStore {
     }
 
     if (Array.isArray(data.postcards)) {
-      const incoming = data.postcards.filter(
-        (c): c is Postcard =>
-          typeof c?.id === 'string' &&
-          typeof c?.src === 'string' &&
-          c.src.startsWith('data:image/jpeg;base64,') &&
-          typeof c?.place === 'string',
-      )
+      const incoming = readPostcards(data.postcards)
       const merged = new Map<string, Postcard>()
       for (const c of [...incoming, ...this.postcards]) merged.set(c.id, c)
       this.postcards = Array.from(merged.values()).slice(0, 16)

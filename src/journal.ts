@@ -31,6 +31,11 @@ import {
   type WorldInstance,
 } from './chapter'
 
+// Passport fields appear in text nodes in the journal's HTML templates.
+function passportText(value: string) {
+  return value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
+}
+
 export type NavTarget =
   | { kind: 'subject'; subject: Subject }
   | { kind: 'mail'; mail: AirMailMission }
@@ -616,7 +621,7 @@ export function createJournalUI(deps: JournalDeps) {
               </div>
               ${
                 doneDate
-                  ? `<span class="mailDate">已送达 · ${doneDate}</span>`
+                  ? `<span class="mailDate">已送达 · ${passportText(doneDate)}</span>`
                   : `<button data-mail-track="${m.id}" class="${tracking ? 'chosen' : ''}">${tracking ? '导航中' : mode === 'home' ? '起飞投递' : '导航投递'}</button>`
               }
             </div>
@@ -782,7 +787,7 @@ export function createJournalUI(deps: JournalDeps) {
             </div>
             <div class="stampInfo">
               <strong>${s.name} ${earned ? '✓' : ''}</strong>
-              <em>${earned ? s.motto + ' · ' + earned : '未解锁邮票'}</em>
+              <em>${earned ? s.motto + ' · ' + passportText(earned) : '未解锁邮票'}</em>
               <p>${s.hint}</p>
             </div>
           </div>`
@@ -804,7 +809,7 @@ export function createJournalUI(deps: JournalDeps) {
         const img = new Image()
         img.src = c.src
         b.append(img)
-        b.insertAdjacentHTML('beforeend', `<span>${c.place}<small>${c.date}</small></span>`)
+        b.insertAdjacentHTML('beforeend', `<span>${passportText(c.place)}<small>${passportText(c.date)}</small></span>`)
         b.onclick = () => postcardDetail(c)
         grid.append(b)
       }
@@ -838,8 +843,8 @@ export function createJournalUI(deps: JournalDeps) {
   function postcardDetail(c: Postcard) {
     dialog(
       'detail',
-      `${c.place} · 明信片`,
-      `<small>${c.mood}　/　${c.date}</small><img id="print"><a class="block strong" id="download">下载明信片</a><button id="delCard" class="block deleteBtn">删除明信片</button><button id="return" class="block">返回手记</button>`,
+      `${passportText(c.place)} · 明信片`,
+      `<small>${passportText(c.mood)}　/　${passportText(c.date)}</small><img id="print"><a class="block strong" id="download">下载明信片</a><button id="delCard" class="block deleteBtn">删除明信片</button><button id="return" class="block">返回手记</button>`,
     )
     ;(byId('print') as HTMLImageElement).src = c.src
     const link = byId('download') as HTMLAnchorElement
@@ -861,7 +866,7 @@ export function createJournalUI(deps: JournalDeps) {
     const isTracked = cur?.kind === 'subject' && cur.subject === s
     const mode = deps.getMode()
     const ratingLine = card
-      ? `<div class="detailRating"><b class="stars">${starText(card.stars ?? 1)}</b>${card.score ? `<span>${card.score} 分</span>` : ''}${(card.tags ?? []).map((t) => `<em>${t}</em>`).join('')}</div>`
+      ? `<div class="detailRating"><b class="stars">${starText(card.stars ?? 1)}</b>${card.score ? `<span>${card.score} 分</span>` : ''}${(card.tags ?? []).map((t) => `<em>${passportText(t)}</em>`).join('')}</div>`
       : ''
     dialog(
       'detail',
