@@ -60,19 +60,33 @@ function survey({ style, width, points }: Route): Road {
 function network(routes: Route[]) {
   const roads = routes.map(survey)
   const hasFork = roads.some(r => r.style === 'moon')
-  const cells = new Map<number, RoadSample[]>()
-  const key = (x: number, z: number) => Math.floor(x / 32) * 512 + Math.floor(z / 32)
-  for (const { stations } of roads) for (const p of stations) {
-    for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) {
-      const id = key(p.x + 32 * i, p.z + 32 * j)
-      const cell = cells.get(id)
-      if (cell) cell.push(p)
-      else cells.set(id, [p])
+  type Segment = { start: RoadSample; end: RoadSample; dx: number; dz: number; invLength2: number }
+  const cells = new Map<number, Segment[]>()
+  const cell = (x: number) => Math.floor(x / 32)
+  const key = (x: number, z: number) => cell(x) * 512 + cell(z)
+  for (const { stations } of roads) for (let k = 1; k < stations.length; k++) {
+    const start = stations[k - 1], end = stations[k]
+    const dx = end.x - start.x, dz = end.z - start.z
+    const segment = { start, end, dx, dz, invLength2: 1 / (dx * dx + dz * dz) }
+    // Include both ends when a segment straddles a cell boundary.
+    for (let i = cell(Math.min(start.x, end.x)) - 1; i <= cell(Math.max(start.x, end.x)) + 1; i++) {
+      for (let j = cell(Math.min(start.z, end.z)) - 1; j <= cell(Math.max(start.z, end.z)) + 1; j++) {
+        const id = i * 512 + j
+        const list = cells.get(id)
+        if (list) list.push(segment)
+        else cells.set(id, [segment])
+      }
     }
+  }
+  function project(s: Segment, x: number, z: number) {
+    return MathUtils.clamp(((x - s.start.x) * s.dx + (z - s.start.z) * s.dz) * s.invLength2, 0, 1)
+  }
+  function distanceSquared(s: Segment, x: number, z: number, t: number) {
+    return (x - s.start.x - t * s.dx) ** 2 + (z - s.start.z - t * s.dz) ** 2
   }
   function near(x: number, z: number, radius: number) {
     if (hasFork && Math.hypot(x - moonFork.x, z - moonFork.z) < moonFork.radius + radius) return true
-    return cells.get(key(x, z))?.some(p => (p.x - x) ** 2 + (p.z - z) ** 2 < radius * radius) ?? false
+    return cells.get(key(x, z))?.some(s => distanceSquared(s, x, z, project(s, x, z)) < radius * radius) ?? false
   }
   function grade(x: number, z: number, natural: number) {
     if (hasFork && Math.abs(z - moonFork.z) < 44) {
@@ -81,12 +95,14 @@ function network(routes: Route[]) {
     }
     const list = cells.get(key(x, z))
     if (!list) return natural
-    let nearest: RoadSample | undefined
+    let nearest: Segment | undefined, fraction = 0
     let distance2 = 32 * 32
     for (const p of list) {
-      const d = (p.x - x) ** 2 + (p.z - z) ** 2
+      const t = project(p, x, z)
+      const d = distanceSquared(p, x, z, t)
       if (d < distance2) {
         nearest = p
+        fraction = t
         distance2 = d
       }
     }
@@ -94,8 +110,9 @@ function network(routes: Route[]) {
     const d = Math.sqrt(distance2)
     // Cut a bench wide enough for both verges on the 10 m triangular grid.
     // At the abutment the fill tapers away, keeping the original ravine.
-    const open = MathUtils.smoothstep(nearest.approach, 2, 17)
-    const bed = nearest.y - (hasFork && z > 980 ? 0.48 : 0.84)
+    const { start, end } = nearest
+    const open = MathUtils.smoothstep(MathUtils.lerp(start.approach, end.approach, fraction), 2, 17)
+    const bed = MathUtils.lerp(start.y, end.y, fraction) - (hasFork && z > 980 ? 0.48 : 0.84)
     const target = MathUtils.lerp(bed, Math.min(natural, bed - 3), open)
     return MathUtils.lerp(target, natural, MathUtils.smoothstep(d, 13, 32))
   }

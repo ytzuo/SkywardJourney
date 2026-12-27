@@ -8,6 +8,7 @@ const vite = await createServer({
   optimizeDeps: { noDiscovery: true },
 })
 const { addTerrainTrail } = await vite.ssrLoadModule('/src/trails.ts')
+const { valleyRoads } = await vite.ssrLoadModule('/src/roads.ts')
 await vite.close()
 
 test('surveyed roads sample only two skirt feet per station and retain the finished grade', () => {
@@ -41,4 +42,16 @@ test('consecutive bend rails share posts and have a supported end', () => {
   const rails = group.children.filter(o => o.geometry.type === 'CylinderGeometry')
   assert.equal(rails.length, 3)
   assert.equal(posts.length, rails.length + 1)
+})
+
+test('valley road cuts follow the continuous slope between survey stations', () => {
+  const { stations } = valleyRoads.roads[0]
+  for (let i = 1; i < stations.length; i++) {
+    const a = stations[i - 1], b = stations[i]
+    for (const t of [.25, .5, .75]) {
+      const x = a.x + t * (b.x - a.x), z = a.z + t * (b.z - a.z)
+      assert.ok(valleyRoads.near(x, z, .01))
+      assert.ok(Math.abs(valleyRoads.grade(x, z, 0) + .84 - (a.y + t * (b.y - a.y))) < 1e-6)
+    }
+  }
 })
