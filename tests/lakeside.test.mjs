@@ -60,3 +60,31 @@ test('tropical bird calls follow the leader, wings move and animation rewinds ex
     assert.deepEqual(initial,left.instanceMatrix.array)
   }
 })
+
+test('tropical birds face their 3D travel direction and reuse paused instance buffers', () => {
+  for (const kind of ['gull', 'hornbill']) {
+    const group = new T.Group()
+    const flock = tropicalFlock(group, kind, [[50, 32, 35], [120, 26, 220]], () => 0)
+    const [body] = group.children
+    const matrix = new T.Matrix4()
+    function positions(t) {
+      flock.animate(t)
+      return Array.from({ length: body.count }, (_, i) => {
+        body.getMatrixAt(i, matrix)
+        return new T.Vector3().setFromMatrixPosition(matrix)
+      })
+    }
+    for (let t = 0; t < 36; t += .5) {
+      const before = positions(t - .02), after = positions(t + .02)
+      flock.animate(t)
+      for (let i = 0; i < body.count; i++) {
+        body.getMatrixAt(i, matrix)
+        const beak = new T.Vector3(0, 0, -1).transformDirection(matrix)
+        assert.ok(beak.dot(after[i].sub(before[i]).normalize()) > .99999)
+      }
+      const versions = group.children.map(m => m.instanceMatrix.version)
+      flock.animate(t)
+      assert.deepEqual(group.children.map(m => m.instanceMatrix.version), versions)
+    }
+  }
+})

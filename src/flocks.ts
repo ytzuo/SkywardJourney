@@ -1,7 +1,7 @@
 import * as T from 'three'
 import { bake, group, matte, oval, taperRod, tau } from './shapes'
 
-const { sin, cos, abs } = Math
+const { sin, cos } = Math
 
 // Local -Z is the beak. Keep the formation in the leader's frame, including
 // on the return leg, and lag the outside birds slightly on each downstroke.
@@ -84,15 +84,24 @@ export function tropicalFlock(parent: T.Group, species: Species, centres: Centre
   })
   const calls = paths.map(()=>new T.Vector3())
   const bird = new T.Object3D(), pivot = new T.Object3D()
+  const omega = horn ? -0.195 : 0.26
+  let lastTime: number | undefined
   function animate(t: number) {
+    if (t === lastTime) return
+    lastTime = t
     for (let i=0;i<count;i++) {
       const flock = Math.floor(i/6), member = i%6
       const {x,y,z,radius} = paths[flock]
       const direction = horn ? -1 : 1
-      const a = direction*(t*(horn?0.195:0.26)-member*0.23)+flock*1.61
-      const r = radius + 9*sin(member*2.3+t*0.34)
-      bird.position.set(x+r*cos(a), y+3.1*sin(t*0.93-member*0.56), z+r*sin(a))
-      bird.rotation.set(0.085*cos(t*0.93-member*0.56), -a+(horn?0:Math.PI), -direction*0.26, 'YXZ')
+      const a = omega*t - direction*member*0.23 + flock*1.61
+      const ripple = member*2.3 + t*0.34, climb = t*0.93 - member*0.56
+      const r = radius + 9*sin(ripple), dr = 9*0.34*cos(ripple)
+      const c = cos(a), s = sin(a)
+      bird.position.set(x+r*c, y+3.1*sin(climb), z+r*s)
+      // Face the tangent of the expanding and contracting orbit, including climb.
+      const vx = dr*c - r*omega*s, vz = dr*s + r*omega*c
+      const pitch = Math.atan2(3.1*0.93*cos(climb), Math.sqrt(vx*vx + vz*vz))
+      bird.rotation.set(pitch, Math.atan2(-vx, -vz), -direction*0.26, 'YXZ')
       bird.scale.setScalar((horn?1.32:0.92)+0.09*cos(i*3.1))
       bird.updateMatrix()
       torsos.setMatrixAt(i,bird.matrix)
