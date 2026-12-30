@@ -95,6 +95,21 @@
     <div id="toast" role="status"></div>
     <div id="flash"></div>
     <div id="perfHud" hidden aria-live="off"></div>
+    <div id="loadingOverlay" role="status" aria-live="polite">
+      <div class="loadingCard">
+        <div class="loadingOrbit" aria-hidden="true">
+          <svg class="loadingRing" viewBox="0 0 120 120">
+            <circle class="ringTrack" cx="60" cy="60" r="46" />
+            <circle class="ringArc" cx="60" cy="60" r="46" />
+          </svg>
+          <span class="loadingPlane" data-icon="plane"></span>
+        </div>
+        <div class="loadingBadge" id="loadingBadge">SKYWARD</div>
+        <h2 class="loadingTitle" id="loadingTitle">云端航记</h2>
+        <div class="loadingStage" id="loadingStage">正在准备航图与云端世界…</div>
+        <div class="loadingBar"><i id="loadingFill"></i></div>
+      </div>
+    </div>
     <script type="module" src="./src/main.ts"></script>
   </body>
 </html>

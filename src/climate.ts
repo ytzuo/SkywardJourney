@@ -205,7 +205,7 @@ export function climate(scene: T.Scene, worldExtent = extent, allowAurora = true
     const steady = t > previousTime && t - previousTime <= 0.1 &&
       now - previousWallTime < 500 &&
       previousEye.distanceToSquared(camera.position) < 64 &&
-      Math.abs(previousRotation.dot(camera.quaternion)) > 0.992 &&
+      Math.abs(previousRotation.dot(camera.quaternion)) > 0.98 &&
       Math.abs(previousScale - camera.projectionMatrix.elements[5]) < 0.02 &&
       previousPeriod === options.period && previousForecast === options.forecast
     shadowTurn = steady && !shadowTurn

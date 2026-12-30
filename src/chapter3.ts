@@ -603,7 +603,7 @@ export function createChapter3World(scene: T.Scene, baked?: BakedWorldPack) {
     return best
   }
 
-  const updateGrass=meadow(scene,uniforms,ch3SurfaceHeight,(x,z,h)=>farmMask(x,z)<.06 && isClearForTree(x,z,h,.48))
+  const updateGrass=meadow(scene,uniforms,ch3SurfaceHeight,(x,z,h)=>farmMask(x,z)<.06 && isClearForTree(x,z,h,.48),false,2)
   shrubBelt(scene,foliage,'islands',heights,ch3SurfaceHeight,(x,z,h)=>
     farmMask(x,z)<.02 && isClearForTree(x,z,h,.88), baked?.scrub)
   finishGrounding(scene,uniforms,2)

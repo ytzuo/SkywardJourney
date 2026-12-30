@@ -103,7 +103,7 @@ export function wheatRows(scene:T.Scene,sky:Sky,height:(x:number,z:number)=>numb
 // Reuse a bounded pool of cells. World-space seeds keep each tuft rooted when
 // the camera turns back. Only the newly exposed strip needs terrain queries.
 export function meadow(scene:T.Scene,sky:Sky,height:(x:number,z:number)=>number,
-  allowed:(x:number,z:number,h:number)=>boolean, dry=false) {
+  allowed:(x:number,z:number,h:number)=>boolean, dry=false, maxCellsPerFrame=Infinity) {
   const geo=plantGeometry('grass'), mat=plantMaterial(sky,79)
   const cells=Array.from({length:25},()=>{
     const batch=new T.InstancedMesh(geo,mat,480)
@@ -115,11 +115,23 @@ export function meadow(scene:T.Scene,sky:Sky,height:(x:number,z:number)=>number,
     return {batch,x:Infinity,z:Infinity}
   })
   const dummy=new T.Object3D(), color=new T.Color()
+  let lastCx=Infinity, lastCz=Infinity
   return (eye:T.Vector3)=>{
     const cx=Math.floor(eye.x/40),cz=Math.floor(eye.z/40)
+    const dirty:[number,number,number][] = []
     for(let x=cx-2;x<=cx+2;x++)for(let z=cz-2;z<=cz+2;z++){
-      const cell=cells[((x%5+5)%5)*5+(z%5+5)%5], batch=cell.batch
+      const cell=cells[((x%5+5)%5)*5+(z%5+5)%5]
       if(cell.x===x && cell.z===z)continue
+      dirty.push([x,z,(x-cx)*(x-cx)+(z-cz)*(z-cz)])
+    }
+    if(!dirty.length){ lastCx=cx; lastCz=cz; return }
+    const continuous = maxCellsPerFrame < Infinity && Math.abs(cx-lastCx)<=2 && Math.abs(cz-lastCz)<=2
+    if(continuous && dirty.length > maxCellsPerFrame){
+      dirty.sort((a,b)=>a[2]-b[2])
+      dirty.length = maxCellsPerFrame
+    }
+    for(const [x,z] of dirty){
+      const cell=cells[((x%5+5)%5)*5+(z%5+5)%5], batch=cell.batch
       cell.x=x; cell.z=z
       let seed=Math.imul(x,73856093)^Math.imul(z,19349663)
       const rand=()=>((seed=Math.imul(seed,1664525)+1013904223)>>>0)/4294967296
@@ -144,5 +156,6 @@ export function meadow(scene:T.Scene,sky:Sky,height:(x:number,z:number)=>number,
       if(batch.instanceColor)batch.instanceColor.needsUpdate=true
       batch.computeBoundingSphere()
     }
+    lastCx=cx; lastCz=cz
   }
 }

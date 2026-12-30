@@ -75,6 +75,7 @@ export function prepareGroves(
   sources.push(...extra)
   const proxies = new Map<T.BufferGeometry, T.BufferGeometry>()
   const horizons = new Map<T.BufferGeometry, HorizonEntry>()
+  const warmedSpecies = new Set<T.BufferGeometry>()
   const batches: {
     mesh: T.InstancedMesh
     full: T.BufferGeometry
@@ -177,6 +178,13 @@ export function prepareGroves(
       mesh.updateMatrixWorld(true)
       mesh.computeBoundingBox()
       mesh.computeBoundingSphere()
+      if (!warmedSpecies.has(full) && (horizon !== full || horizonMat !== fullMat)) {
+        warmedSpecies.add(full)
+        mesh.userData.warmupAlts = [
+          { geometry: low, material: fullMat },
+          { geometry: horizon, material: horizonMat },
+        ]
+      }
       batches.push({
         mesh,
         full,

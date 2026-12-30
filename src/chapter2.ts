@@ -1028,7 +1028,7 @@ export function createChapter2World(scene: T.Scene, baked?: BakedWorldPack) {
     return best
   }
 
-  const updateGrass=meadow(scene,uniforms,ch2SurfaceHeight,(x,z)=>abs(z)<920 && isClearLandmark(x,z),true)
+  const updateGrass=meadow(scene,uniforms,ch2SurfaceHeight,(x,z)=>abs(z)<920 && isClearLandmark(x,z),true,2)
   shrubBelt(scene,foliage,'salt',heights,ch2SurfaceHeight,(x,z)=>isClearLandmark(x,z), baked?.scrub)
   finishGrounding(scene,uniforms,1)
   const updateGroves = prepareGroves(scene,foliage, [boulderMesh], baked?.impostors)

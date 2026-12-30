@@ -31,6 +31,8 @@ import { createAirMailSystem, findDropTarget, mailTargetPos } from './mail'
 import { createJournalUI, type NavTarget } from './journal'
 import { PerfHud } from './perfHud'
 import { loadBakedWorld } from './bakedWorld'
+import { createLoadingUI } from './loadingUi'
+import { warmupSceneGpu } from './gpuWarmup'
 import {
   allMailMissions,
   allStamps,
@@ -69,6 +71,7 @@ if (!ctx) {
 }
 const renderer = new T.WebGLRenderer({ canvas, context: ctx, antialias: useAA })
 const perfHud = new PerfHud({ el: el('perfHud'), gl: ctx, renderer })
+const loading = createLoadingUI()
 const cloudVeil = el('cloudVeil')
 let lastCloudVeil = ''
 renderer.shadowMap.enabled = true
@@ -291,45 +294,60 @@ async function mountChapter(id: ChapterId, startFlight = false, sector = 0) {
   const seq = ++mountSeq
   const startBtn = el('start') as HTMLButtonElement
   startBtn.disabled = true
-  const slowTimer = window.setTimeout(() => {
-    if (seq === mountSeq) toast(`正在载入 ${chapters[id].title}…`)
-  }, 150)
-  const baked = await loadBakedWorld(id)
-  window.clearTimeout(slowTimer)
-  if (seq !== mountSeq) return false
+  loading.show(chapters[id].badge, chapters[id].title, '正在加载预烘焙地形数据…', 15)
+  await loading.yieldPaint()
+  try {
+    const baked = await loadBakedWorld(id)
+    if (seq !== mountSeq) return false
 
-  const prevOptions = world ? { ...world.options } : { period: 0, forecast: 0 }
-  if (world) disposeScene(scene)
-  chapterSpec = chapters[id]
-  store.saveChapter(id)
-  scene = new T.Scene()
-  scene.add(cam)
-  world = chapterSpec.buildWorld(scene, baked)
-  world.options.period = prevOptions.period
-  world.options.forecast = prevOptions.forecast
-  trails = createFlightTrails(scene)
-  airMail = createAirMailSystem(scene, chapterSpec.surfaceHeight)
-  applyStoredVisuals()
-  goal = undefined
-  lastShadow = -1
-  renderer.shadowMap.needsUpdate = true
-  syncHomeChapterUI()
-  syncHomeHangarUI()
-  counts()
-  if (startFlight) {
-    start(sector)
-  } else {
+    loading.step('正在构建地标、航路与生态…', 48)
+    await loading.yieldPaint()
+    if (seq !== mountSeq) return false
+
+    const prevOptions = world ? { ...world.options } : { period: 0, forecast: 0 }
+    if (world) disposeScene(scene)
+    chapterSpec = chapters[id]
+    store.saveChapter(id)
+    scene = new T.Scene()
+    scene.add(cam)
+    world = chapterSpec.buildWorld(scene, baked)
+    world.options.period = prevOptions.period
+    world.options.forecast = prevOptions.forecast
+    trails = createFlightTrails(scene)
+    airMail = createAirMailSystem(scene, chapterSpec.surfaceHeight)
+    applyStoredVisuals()
+    goal = undefined
+    lastShadow = -1
+    renderer.shadowMap.needsUpdate = true
+    syncHomeChapterUI()
+    syncHomeHangarUI()
+    counts()
+    const dep = chapterSpec.departures[sector] ?? chapterSpec.departures[0]
     flight = new Flight(chapterSpec.clearance, chapterSpec.scenicWaypoints, store.aircraft, chapterSpec.radius)
-    const dep = chapterSpec.departures[0]
     flight.pos.set(dep.x, dep.y, dep.z)
     flight.yaw = dep.yaw
     chaseYaw = flight.yaw
-    setMode('home')
+    cam.position.set(dep.x, dep.y, dep.z)
+    cam.rotation.set(0, dep.yaw, 0)
+    cam.updateMatrixWorld()
+    world.animate(0, cam)
+
+    loading.step('正在预热显卡着色器与显存…', 82)
+    await loading.yieldPaint()
+    if (seq !== mountSeq) return false
+
+    warmupSceneGpu(renderer, scene, cam)
+    if (startFlight) {
+      start(sector)
+    } else {
+      setMode('home')
+    }
+    resize()
+    startBtn.disabled = false
+    return true
+  } finally {
+    if (seq === mountSeq) loading.hide()
   }
-  resize()
-  renderer.compile(scene, cam)
-  startBtn.disabled = false
-  return true
 }
 
 function equipSmokeStyle(id: SmokeStyleId) {

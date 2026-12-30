@@ -927,7 +927,7 @@ export function valley(scene: T.Scene, baked?: BakedWorldPack) {
     updateGroves.forReflection(active, eye)
     terrainLod.forReflection(active)
   })
-  const updateGrass=meadow(scene,uniforms,surfaceHeight,(x,z,y)=>!(z< -740 && Math.abs(x)<708 && y>69) && !settled(x,z,1) && !valleyRoads.near(x,z,5))
+  const updateGrass=meadow(scene,uniforms,surfaceHeight,(x,z,y)=>!(z< -740 && Math.abs(x)<708 && y>69) && !settled(x,z,1) && !valleyRoads.near(x,z,5),false,2)
   const updateWheat=wheatRows(scene,uniforms,surfaceHeight)
   return {
     items,

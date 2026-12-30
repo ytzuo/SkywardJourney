@@ -446,6 +446,7 @@ export function hydrateTerrainLod(opts: {
       patch.receiveShadow = true
       patch.matrixAutoUpdate = false
       patch.updateMatrix()
+      patch.userData.warmupAlts = [{ geometry: geo1, material: patch.material }]
       terrain.add(patch)
 
       chunks.push({ mesh: patch, bounds, level: 0, geos: [geo0, geo1, geo2] })
