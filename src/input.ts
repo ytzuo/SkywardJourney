@@ -9,6 +9,7 @@ export type InputCallbacks = {
   joystickEl: HTMLElement
   onMute: () => void
   onMusicToggle: () => void
+  onTogglePerf: () => void
   onBack: () => void
   onToggleJournal: () => void
   onCruise: () => void
@@ -75,6 +76,11 @@ export class FlightInput {
       const mode = cb.getMode()
       const modal = cb.getModal()
 
+      if (code === 'F3') {
+        e.preventDefault()
+        if (!e.repeat) cb.onTogglePerf()
+        return
+      }
       if (code === 'KeyM' && !modal && mode !== 'home' && !e.repeat) {
         cb.onMute()
         return

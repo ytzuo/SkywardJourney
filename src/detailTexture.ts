@@ -43,35 +43,48 @@ export const detailTexture=detailMap()
 // Surface gradient in view space. Using the actual projected derivatives also
 // handles mirrored roofs, arbitrary wall orientations and non-uniform scales.
 export const reliefShader = `
-  vec3 dpX = -dFdx(vViewPosition), dpY = -dFdy(vViewPosition);
-  vec3 across = cross(dpY,normal), along = cross(normal,dpX);
-  float jac = dot(dpX,across);
-  vec3 slopeGrad = across*dFdx(reliefHeight) + along*dFdy(reliefHeight);
-  vec3 detailGrad = sign(jac)*slopeGrad/max(abs(jac),1.e-7);
-  normal=normalize(normal-detailGrad/max(1.,length(detailGrad)*1.7));
+  if(viewDist<395.){
+    vec3 dpX = -dFdx(vViewPosition), dpY = -dFdy(vViewPosition);
+    vec3 across = cross(dpY,normal), along = cross(normal,dpX);
+    float jac = dot(dpX,across);
+    vec3 slopeGrad = across*dFdx(reliefHeight) + along*dFdy(reliefHeight);
+    vec3 detailGrad = sign(jac)*slopeGrad/max(abs(jac),1.e-7);
+    normal=normalize(normal-detailGrad/max(1.,length(detailGrad)*1.7));
+  }
   roughnessFactor=clamp(surfaceRoughness,.18,1.);
 `
 
 export const groundRelief = `
-  vec2 reliefUV = vSurface.xz + vSurface.y*vec2(.57,.38);
-  vec4 chips = texture2D(detailTex,reliefUV/12.);
-  vec4 geology = texture2D(detailTex,(reliefUV.yx+vec2(-.61,.42)*vSurface.y)/57.);
-  float closeDetail = 1.-smoothstep(80.,380.,length(vViewPosition));
+  float viewDist = length(vViewPosition);
+  float closeDetail = 1.-smoothstep(80.,380.,viewDist);
+  vec4 chips = vec4(.5);
+  vec4 geology = vec4(.5);
+  float seam = 0.;
+  if(closeDetail>.001 || vSurface.y<3.0){
+    vec2 reliefUV = vSurface.xz + vSurface.y*vec2(.57,.38);
+    chips = texture2D(detailTex,reliefUV/12.);
+    if(closeDetail>.001){
+      geology = texture2D(detailTex,(reliefUV.yx+vec2(-.61,.42)*vSurface.y)/57.);
+      float rockFace=1.-smoothstep(.48,.88,abs(dot(normalize(vNormal),viewMatrix[1].xyz)));
+      float ridge=abs(fract(vSurface.y*.21+1.3*geology.r+.18*chips.b)-.5);
+      seam=(1.-smoothstep(.015,.095,ridge))*(1.-smoothstep(.15,1.,fwidth(vSurface.y)))*rockFace;
+    }
+  }
   float wet = max(rain*.7,1.-smoothstep(.1,2.4,vSurface.y+chips.r*.5));
-  float rockFace=1.-smoothstep(.48,.88,abs(dot(normalize(vNormal),viewMatrix[1].xyz)));
-  float ridge=abs(fract(vSurface.y*.21+1.3*geology.r+.18*chips.b)-.5);
-  float seam=(1.-smoothstep(.015,.095,ridge))*(1.-smoothstep(.15,1.,fwidth(vSurface.y)))*rockFace;
   float snowCover=smoothstep(.54,.78,diffuseColor.b)*smoothstep(.51,.71,diffuseColor.r);
   seam*=1.-snowCover;
   closeDetail*=1.-.64*snowCover;
   float reliefHeight=closeDetail*(.036*chips.g+.105*chips.r+.17*geology.r-.094*seam);
   float surfaceRoughness=.93-.47*wet+.12*(chips.g-.5);
-  diffuseColor.rgb*=1.+closeDetail*(.32*(geology.b-.5)+.28*(chips.r-.5)+.21*(chips.g-.5)-.27*seam)-.14*wet;
+  if(closeDetail>.001) diffuseColor.rgb*=1.+closeDetail*(.32*(geology.b-.5)+.28*(chips.r-.5)+.21*(chips.g-.5)-.27*seam)-.14*wet;
+  else diffuseColor.rgb*=1.-.14*wet;
 `
 
 export const buildingRelief = `
-  vec4 pores=texture2D(detailTex,uv/4.2);
-  float nearSurface=1.-smoothstep(64.,310.,length(vViewPosition));
+  float viewDist = length(vViewPosition);
+  float nearSurface=1.-smoothstep(64.,310.,viewDist);
+  vec4 pores=vec4(.5);
+  if(nearSurface>.001) pores=texture2D(detailTex,uv/4.2);
   float reliefHeight=.008*(pores.g-.5);
   float surfaceRoughness=.84-.22*rain;
   if(kind>8.5){

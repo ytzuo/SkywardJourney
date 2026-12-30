@@ -29,6 +29,7 @@ import {
 import { FlightInput } from './input'
 import { createAirMailSystem, findDropTarget, mailTargetPos } from './mail'
 import { createJournalUI, type NavTarget } from './journal'
+import { PerfHud } from './perfHud'
 import {
   allMailMissions,
   allStamps,
@@ -55,12 +56,20 @@ const sound = new FlightSound()
 const el = (id: string) => document.getElementById(id)!
 const on = (id: string, cb: () => void) => (el(id).onclick = cb)
 const canvas = el('scene') as HTMLCanvasElement
-const ctx = canvas.getContext('webgl2', { antialias: true, alpha: false })
+const useAA = devicePixelRatio < 1.5
+const ctx = canvas.getContext('webgl2', {
+  antialias: useAA,
+  alpha: false,
+  powerPreference: 'high-performance',
+})
 if (!ctx) {
   el('error').hidden = false
   throw Error('WebGL 2 unavailable')
 }
-const renderer = new T.WebGLRenderer({ canvas, context: ctx, antialias: true })
+const renderer = new T.WebGLRenderer({ canvas, context: ctx, antialias: useAA })
+const perfHud = new PerfHud({ el: el('perfHud'), gl: ctx, renderer })
+const cloudVeil = el('cloudVeil')
+let lastCloudVeil = ''
 renderer.shadowMap.enabled = true
 renderer.shadowMap.type = T.PCFShadowMap
 renderer.shadowMap.autoUpdate = true
@@ -482,8 +491,9 @@ function projection() {
 function resize() {
   const w = innerWidth
   const h = innerHeight
-  renderer.setPixelRatio(Math.min(1.65, devicePixelRatio, Math.sqrt(2800000 / (w * h))))
+  renderer.setPixelRatio(Math.min(1.4, devicePixelRatio, Math.sqrt(2100000 / (w * h))))
   renderer.setSize(w, h, false)
+  perfHud.onResize(canvas.width, canvas.height, renderer.getPixelRatio(), useAA)
   cam.aspect = w / h
   projection()
   draw()
@@ -531,9 +541,15 @@ function draw() {
   )
   const step = world.animate(time, cam, mode === 'home' ? undefined : flight.pos)
   const mist = mode === 'flight' ? world.cloudMist(cam.position) : 0
-  el('cloudVeil').style.opacity = (mist * 0.68).toFixed(3)
+  const veilOpacity = (mist * 0.68).toFixed(3)
+  if (veilOpacity !== lastCloudVeil) {
+    lastCloudVeil = veilOpacity
+    cloudVeil.style.opacity = veilOpacity
+  }
   lastShadow = step
+  perfHud.markRenderStart()
   renderer.render(scene, cam)
+  perfHud.endFrame()
   if (mode !== 'home') sound.locate(cam, world.flocks)
 }
 
@@ -777,6 +793,7 @@ function dropParcel() {
 
 function tick(now: number) {
   frame = 0
+  perfHud.beginFrame(now)
   const dt = Math.max(0, Math.min(0.06, (now - last) * 0.001))
   last = now
   frameDt = dt
@@ -1107,6 +1124,7 @@ const input = new FlightInput({
     sound.configure(sound.volume, !sound.muted)
     toast(sound.muted ? '已静音' : '音效音量 ' + sound.volume + '%')
   },
+  onTogglePerf: () => perfHud.toggle(),
   onMusicToggle: () => {
     sound.configure(sound.volume, sound.muted, !sound.musicEnabled)
     toast(sound.musicEnabled ? '动态配乐 · 已开启' : '动态配乐 · 已关闭')

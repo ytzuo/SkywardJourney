@@ -78,28 +78,30 @@ function painted(uniforms: Sky, key: string, vertex: 'position' | 'finish', frag
         .replace('#include <color_fragment>', '#include <color_fragment>\n' + fragment +
           (vertex === 'finish' ? buildingRelief : groundRelief))
         .replace('#include <opaque_fragment>', `
-          vec2 district=vAirPoint.xz/30.;
-          vec3 slot=texture2D(streetIndex,(floor(district)+96.5)/192.).rgb;
-          if(slot.b>.5 && streetInfo.x>0.){
-            vec2 st=(floor(slot.rg*255.+.5)*64.+2.+fract(district)*60.)/(streetInfo.x*64.);
-            vec4 contact=texture2D(streetMap,st);
-            float rise=abs(vAirPoint.y-(contact.a*255.-8.));
-            float low=1.-smoothstep(.65,2.35,rise);
-            float grit=texture2D(detailTex,vAirPoint.xz*.077+vAirPoint.y*.037).g;
-            vec3 patina=streetInfo.y<.5 ? vec3(.74,.64,.51) :
-              (streetInfo.y<1.5 ? vec3(.99,.76,.56) : vec3(.44,.54,.49));
-            outgoingLight*=mix(vec3(1.),patina,low*contact.b*(.35+grit*.61));
-            outgoingLight*=1.-low*(.78*contact.r+.14*rain*contact.b);
-            float evening=1.-smoothstep(.015,.54,daylight);
-            outgoingLight+=vec3(.34,.146,.041)*evening*contact.g*(1.-smoothstep(.6,3.8,rise))
-              *(.75+.4*grit)*(1.-.68*contact.r)*(.44+diffuseColor.rgb);
+          vec3 ray=vAirPoint-cameraPosition;
+          float path=length(ray);
+          if(streetInfo.x>0. && path<620.){
+            vec2 district=vAirPoint.xz/30.;
+            vec3 slot=texture2D(streetIndex,(floor(district)+96.5)/192.).rgb;
+            if(slot.b>.5){
+              vec2 st=(floor(slot.rg*255.+.5)*64.+2.+fract(district)*60.)/(streetInfo.x*64.);
+              vec4 contact=texture2D(streetMap,st);
+              float rise=abs(vAirPoint.y-(contact.a*255.-8.));
+              float low=1.-smoothstep(.65,2.35,rise);
+              float grit=texture2D(detailTex,vAirPoint.xz*.077+vAirPoint.y*.037).g;
+              vec3 patina=streetInfo.y<.5 ? vec3(.74,.64,.51) :
+                (streetInfo.y<1.5 ? vec3(.99,.76,.56) : vec3(.44,.54,.49));
+              outgoingLight*=mix(vec3(1.),patina,low*contact.b*(.35+grit*.61));
+              outgoingLight*=1.-low*(.78*contact.r+.14*rain*contact.b);
+              float evening=1.-smoothstep(.015,.54,daylight);
+              outgoingLight+=vec3(.34,.146,.041)*evening*contact.g*(1.-smoothstep(.6,3.8,rise))
+                *(.75+.4*grit)*(1.-.68*contact.r)*(.44+diffuseColor.rgb);
+            }
           }
           // Soft moving cloud shadows and low-altitude in-scattering.
           vec2 drift=vAirPoint.xz*.00135+windTime*vec2(.0028,.0008);
           float shade=smoothstep(.42,.73,texture2D(detailTex,drift).r);
           outgoingLight*=1.-shade*daylight*(.155+.19*cloud);
-          vec3 ray=vAirPoint-cameraPosition;
-          float path=length(ray);
           float forward=pow(max(0.,dot(ray/max(path,.001),sunDir)),5.);
           float veil=(1.-exp(-path*.00058))*exp(-max(0.,vAirPoint.y)*.008);
           vec3 air=mix(vec3(.32,.52,.72),vec3(1.,.62,.32),forward);
@@ -137,9 +139,11 @@ export function landscape(uniforms: Sky, snowCap = true) {
     float height=vSurface.y;
     // Offset the projection with elevation to keep pigment on steep faces.
     vec2 slope=p+vec2(.43,-.67)*height;
+    float distanceFade=1.-smoothstep(200.,650.,length(vViewPosition));
     vec4 broad=texture2D(pigment,slope/148.);
     vec4 fleck=texture2D(pigment,slope/29.);
-    vec4 fine=texture2D(pigment,slope/9.);
+    vec4 fine=vec4(.5);
+    if(distanceFade>.001) fine=texture2D(pigment,slope/9.);
     float mottling=(broad.r-.5)*.22+(fleck.r-.5)*.17+(fine.g-.5)*.15;
     float shore=1.-smoothstep(1.4,3.5,height+fleck.r-.5);
     float stone=smoothstep(69.,126.,height+14.*broad.r);
@@ -163,7 +167,6 @@ export function landscape(uniforms: Sky, snowCap = true) {
     // The mill rows and paths now have physical meshes. Keep their former
     // painted footprints off the new village and the second chapter.
     vec3 sand=vec3(.79,.565,.282)*(1.+mottling+.55*(fleck.a-.5));
-    float distanceFade=1.-smoothstep(200.,650.,length(vViewPosition));
     float strata=sin(height*.83+p.x*.15+1.7*broad.r)*(1.-smoothstep(.4,2.,fwidth(height)));
     vec3 rock=base*(1.+distanceFade*(mottling+.28*(fleck.a-.5)+.07*strata));
     diffuseColor.rgb=mix(mix(meadow,sand,shore),rock,stone);
@@ -208,11 +211,12 @@ export function archipelagoGround(uniforms: Sky, farm=false) {
     vec2 p=vSurface.xz;
     float height=vSurface.y;
     vec2 slope=p+vec2(.38,-.59)*height;
+    float distFade=1.-smoothstep(240.,780.,length(vViewPosition));
     vec4 broad=texture2D(pigment,slope/142.);
     vec4 fleck=texture2D(pigment,slope/27.);
-    vec4 fine=texture2D(pigment,slope/8.5);
+    vec4 fine=vec4(.5);
+    if(distFade>.001) fine=texture2D(pigment,slope/8.5);
     float mottling=(broad.r-.5)*.20+(fleck.r-.5)*.16+(fine.g-.5)*.14;
-    float distFade=1.-smoothstep(240.,780.,length(vViewPosition));
     vec3 base=diffuseColor.rgb;
 
     // Wet tidal shoreline darkening just above sea level (h in [0.0, 2.3])

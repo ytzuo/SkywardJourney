@@ -1682,3 +1682,18 @@ article small {
   color: #2b7556;
   font-size: 12px;
 }
+#perfHud {
+  position: fixed;
+  top: 76px;
+  left: var(--pad);
+  z-index: 25;
+  pointer-events: none;
+  font: 12px/1.45 ui-monospace, SFMono-Regular, Consolas, monospace;
+  color: #e9f6f8;
+  background: #0c1f27cc;
+  border: 1px solid #fff3;
+  border-radius: 10px;
+  padding: 8px 11px;
+  white-space: pre;
+  backdrop-filter: blur(8px);
+}

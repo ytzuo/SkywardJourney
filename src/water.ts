@@ -203,9 +203,11 @@ const fragmentShader = `
       vec3 col=mix(deepSea,reefShelf,clamp(shallows*.92+.05*banks,0.,1.));
 
       // Sunlit reef caustics over coral shoals
-      vec2 caustic=p*.78+slope*2.4;
-      float net=sin(caustic.x+sin(caustic.y*1.15+clock*.4))+sin(caustic.y-.35*clock);
-      col+=vec3(.16,.20,.14)*(1.-smoothstep(.0,.18,abs(net)))*shallows*(1.-smoothstep(70.,220.,dist));
+      if(dist<225. && shallows>0.01){
+        vec2 caustic=p*.78+slope*2.4;
+        float net=sin(caustic.x+sin(caustic.y*1.15+clock*.4))+sin(caustic.y-.35*clock);
+        col+=vec3(.16,.20,.14)*(1.-smoothstep(.0,.18,abs(net)))*shallows*(1.-smoothstep(70.,220.,dist));
+      }
       col+=.014*chop+.26*slope.y;
       vec3 dayTint=mix(vec3(.14,.25,.44),vec3(1.),daylight);
       dayTint=mix(dayTint,vec3(1.,.76,.62),sunset*.34);

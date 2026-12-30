@@ -164,13 +164,15 @@ export function climate(scene: T.Scene, worldExtent = extent, allowAurora = true
       shader.fragmentShader.replace('#include <normal_fragment_maps>', `
         #include <normal_fragment_maps>
         vec2 leafUV=(vLeaf.xz+vec2(.67,-.8)*vLeaf.y)*.13;
-        vec4 fleck=texture2D(detailTex,leafUV);
         float nearLeaf=1.-smoothstep(80.,260.,length(vViewPosition));
         float backLight=max(0.,dot(-normalize(vViewPosition),mat3(viewMatrix)*sunDir));
-        vec4 speck=texture2D(detailTex,leafUV*2.93);
-        float lightPatch=smoothstep(.37,.66,.64*fleck.r+.36*speck.g);
-        diffuseColor.rgb*=mix(vec3(1.),mix(vec3(.68,.74,.84),vec3(1.32,1.23,.94),lightPatch),nearLeaf);
-        diffuseColor.rgb*=1.+nearLeaf*.41*(fleck.g-.5);
+        if(nearLeaf>.001){
+          vec4 fleck=texture2D(detailTex,leafUV);
+          vec4 speck=texture2D(detailTex,leafUV*2.93);
+          float lightPatch=smoothstep(.37,.66,.64*fleck.r+.36*speck.g);
+          diffuseColor.rgb*=mix(vec3(1.),mix(vec3(.68,.74,.84),vec3(1.32,1.23,.94),lightPatch),nearLeaf);
+          diffuseColor.rgb*=1.+nearLeaf*.41*(fleck.g-.5);
+        }
         totalEmissiveRadiance+=diffuseColor.rgb*vec3(1.28,1.15,.64)*daylight*.21*pow(backLight,3.);
         roughnessFactor=.83-.36*rain;
       `)
@@ -202,8 +204,8 @@ export function climate(scene: T.Scene, worldExtent = extent, allowAurora = true
     const now = performance.now()
     const steady = t > previousTime && t - previousTime <= 0.1 &&
       now - previousWallTime < 500 &&
-      previousEye.distanceToSquared(camera.position) < 9 &&
-      Math.abs(previousRotation.dot(camera.quaternion)) > 0.9998 &&
+      previousEye.distanceToSquared(camera.position) < 64 &&
+      Math.abs(previousRotation.dot(camera.quaternion)) > 0.992 &&
       Math.abs(previousScale - camera.projectionMatrix.elements[5]) < 0.02 &&
       previousPeriod === options.period && previousForecast === options.forecast
     shadowTurn = steady && !shadowTurn
