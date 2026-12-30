@@ -1,5 +1,6 @@
 node_modules/
 dist/
+public/baked/
 .DS_Store
 previews/
 Skyward-history.bundle

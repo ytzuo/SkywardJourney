@@ -6,7 +6,8 @@ import { prepareGroves } from './groves'
 import { meadow, wheatRows } from './planting'
 import { driftingPoints, plume } from './particles'
 import { reliefNormals } from './relief'
-import { buildTerrainLod } from './terrainLod'
+import { buildTerrainLod, hydrateTerrainLod } from './terrainLod'
+import type { BakedWorldPack } from './bakedWorld'
 import { valleyGardens, campSite, lanes, laneGrade, walkLane, villageLots, decorateCottage, addDoorPath, ridgeTent, mailPost, onLane } from './lakeside'
 import { flyFormation } from './flocks'
 import { valleyRoads } from './roads'
@@ -94,7 +95,7 @@ export function clearance(x: number, z: number) {
   return Math.max(ground(x, z), surfaceHeight(x, z))
 }
 
-export function valley(scene: T.Scene) {
+export function valley(scene: T.Scene, baked?: BakedWorldPack) {
   let state = 4121
   function random() {
     state = (Math.imul(1664525, state) + 1013904223) >>> 0
@@ -132,9 +133,11 @@ export function valley(scene: T.Scene) {
     color.setHex(tint).multiplyScalar(gain)
     for (let j = 0; j < 3; j++, cursor += 3) color.toArray(rgb, cursor)
   }
-  const heights = new Float32Array((cells + 1) ** 2)
-  for (let i = 0; i <= cells; i++)
-    for (let j = 0; j <= cells; j++) heights[i * (cells + 1) + j] = ground(j * 10 - extent, i * 10 - extent)
+  const heights = baked ? baked.heights : new Float32Array((cells + 1) ** 2)
+  if (!baked) {
+    for (let i = 0; i <= cells; i++)
+      for (let j = 0; j <= cells; j++) heights[i * (cells + 1) + j] = ground(j * 10 - extent, i * 10 - extent)
+  }
   const land = (x: number, z: number) => [
     x,
     heights[((z + extent) / 10) * (cells + 1) + (x + extent) / 10],
@@ -174,14 +177,16 @@ export function valley(scene: T.Scene) {
   const shadeTerrain = reliefNormals(heights, extent)
   const terrain = group(scene)
   const grass = landscape(uniforms)
-  const terrainLod = buildTerrainLod({
-    terrain,
-    heights,
-    extent,
-    material: grass,
-    vertexColor: (x, y, z, out) => vertexTint([x, y, z], out),
-    shadeTerrain,
-  })
+  const terrainLod = baked
+    ? hydrateTerrainLod({ terrain, chunks: baked.terrainChunks, material: grass })
+    : buildTerrainLod({
+        terrain,
+        heights,
+        extent,
+        material: grass,
+        vertexColor: (x, y, z, out) => vertexTint([x, y, z], out),
+        shadeTerrain,
+      })
   let first = 0
   function flush() {
     if (cursor === first) return
@@ -915,9 +920,9 @@ export function valley(scene: T.Scene) {
   }
   shrubBelt(scene,foliage,'valley',heights,surfaceHeight,(x,z)=>
     abs(z+90)>10 && z> -1250 && !settled(x,z,3) && !valleyRoads.near(x,z,7) &&
-    hypot(x-119,z-105)>29 && hypot(x+155,z-100)>29 && hypot(x-75,z-402)>30)
+    hypot(x-119,z-105)>29 && hypot(x+155,z-100)>29 && hypot(x-75,z-402)>30, baked?.scrub)
   finishGrounding(scene,uniforms,0)
-  const updateGroves=prepareGroves(scene,foliage)
+  const updateGroves=prepareGroves(scene,foliage,[],baked?.impostors)
   water.setReflectionHook((active, eye) => {
     updateGroves.forReflection(active, eye)
     terrainLod.forReflection(active)

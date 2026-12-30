@@ -6,7 +6,8 @@ import { meadow } from './planting'
 import { driftingPoints } from './particles'
 import { prepareGroves } from './groves'
 import { reliefNormals } from './relief'
-import { buildTerrainLod } from './terrainLod'
+import { buildTerrainLod, hydrateTerrainLod } from './terrainLod'
+import type { BakedWorldPack } from './bakedWorld'
 import { datePalm } from './chapter2_moon'
 import { mirrorRoads } from './roads'
 import { railDistance } from './chapter2_line'
@@ -171,7 +172,7 @@ function buildMossyBoulderGeo() {
   return bakeCluster(g)
 }
 
-export function createChapter2World(scene: T.Scene) {
+export function createChapter2World(scene: T.Scene, baked?: BakedWorldPack) {
   let state = 8291
   function random() {
     state = (Math.imul(1664525, state) + 1013904223) >>> 0
@@ -197,10 +198,12 @@ export function createChapter2World(scene: T.Scene) {
     for (let j = 0; j < 3; j++, cursor += 3) color.toArray(rgb, cursor)
   }
 
-  const heights = new Float32Array((cells + 1) ** 2)
-  for (let i = 0; i <= cells; i++) {
-    for (let j = 0; j <= cells; j++) {
-      heights[i * (cells + 1) + j] = ch2Ground(j * 10 - extent, i * 10 - extent)
+  const heights = baked ? baked.heights : new Float32Array((cells + 1) ** 2)
+  if (!baked) {
+    for (let i = 0; i <= cells; i++) {
+      for (let j = 0; j <= cells; j++) {
+        heights[i * (cells + 1) + j] = ch2Ground(j * 10 - extent, i * 10 - extent)
+      }
     }
   }
 
@@ -217,14 +220,16 @@ export function createChapter2World(scene: T.Scene) {
   const shadeTerrain = reliefNormals(heights, extent)
   const terrain = group(scene)
   const terrainMat = landscape(uniforms, false)
-  const terrainLod = buildTerrainLod({
-    terrain,
-    heights,
-    extent,
-    material: terrainMat,
-    vertexColor: ch2VertexColor,
-    shadeTerrain,
-  })
+  const terrainLod = baked
+    ? hydrateTerrainLod({ terrain, chunks: baked.terrainChunks, material: terrainMat })
+    : buildTerrainLod({
+        terrain,
+        heights,
+        extent,
+        material: terrainMat,
+        vertexColor: ch2VertexColor,
+        shadeTerrain,
+      })
   let first = 0
   function flush() {
     if (cursor === first) return
@@ -1024,9 +1029,9 @@ export function createChapter2World(scene: T.Scene) {
   }
 
   const updateGrass=meadow(scene,uniforms,ch2SurfaceHeight,(x,z)=>abs(z)<920 && isClearLandmark(x,z),true)
-  shrubBelt(scene,foliage,'salt',heights,ch2SurfaceHeight,(x,z)=>isClearLandmark(x,z))
+  shrubBelt(scene,foliage,'salt',heights,ch2SurfaceHeight,(x,z)=>isClearLandmark(x,z), baked?.scrub)
   finishGrounding(scene,uniforms,1)
-  const updateGroves = prepareGroves(scene,foliage, [boulderMesh])
+  const updateGroves = prepareGroves(scene,foliage, [boulderMesh], baked?.impostors)
   water.setReflectionHook((active, eye) => {
     updateGroves.forReflection(active, eye)
     terrainLod.forReflection(active)

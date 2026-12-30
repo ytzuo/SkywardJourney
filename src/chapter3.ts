@@ -4,7 +4,8 @@ import { crown, frond } from './trees'
 import { meadow } from './planting'
 import { prepareGroves } from './groves'
 import { reliefNormals } from './relief'
-import { buildTerrainLod } from './terrainLod'
+import { buildTerrainLod, hydrateTerrainLod } from './terrainLod'
+import type { BakedWorldPack } from './bakedWorld'
 import * as T from 'three'
 import { climate } from './climate'
 import { createWater } from './water'
@@ -161,7 +162,7 @@ function buildFloweringTropicalGeo() {
   return bake(g).geometry
 }
 
-export function createChapter3World(scene: T.Scene) {
+export function createChapter3World(scene: T.Scene, baked?: BakedWorldPack) {
   let state = 9417
   function random() {
     state = (Math.imul(1664525, state) + 1013904223) >>> 0
@@ -179,10 +180,12 @@ export function createChapter3World(scene: T.Scene) {
   let cursor = 0
   const color = new T.Color()
 
-  const heights = new Float32Array((cells + 1) ** 2)
-  for (let i = 0; i <= cells; i++) {
-    for (let j = 0; j <= cells; j++) {
-      heights[i * (cells + 1) + j] = ch3Ground(j * 10 - extent, i * 10 - extent)
+  const heights = baked ? baked.heights : new Float32Array((cells + 1) ** 2)
+  if (!baked) {
+    for (let i = 0; i <= cells; i++) {
+      for (let j = 0; j <= cells; j++) {
+        heights[i * (cells + 1) + j] = ch3Ground(j * 10 - extent, i * 10 - extent)
+      }
     }
   }
 
@@ -200,24 +203,26 @@ export function createChapter3World(scene: T.Scene) {
   const terrain = group(scene)
   const terrainMat = archipelagoGround(uniforms)
   const fieldMat = archipelagoGround(uniforms, true)
-  const terrainLod = buildTerrainLod({
-    terrain,
-    heights,
-    extent,
-    material: terrainMat,
-    vertexColor: ch3VertexColor,
-    shadeTerrain,
-    detailed: {
-      isDetailedCell: detailedCell,
-      sampleHeight: terrainSample,
-      farmBounds: { minX: 1414, maxX: 1882, minZ: -236, maxZ: 206 },
-      farmMaterial: fieldMat,
-      farmAttrs: (x, z) => {
-        const mask = farmMask(x, z)
-        return mask ? [fieldCoordinate(x, z), mask, streamDistance(x, z)] : null
-      },
-    },
-  })
+  const terrainLod = baked
+    ? hydrateTerrainLod({ terrain, chunks: baked.terrainChunks, material: terrainMat, farmMaterial: fieldMat })
+    : buildTerrainLod({
+        terrain,
+        heights,
+        extent,
+        material: terrainMat,
+        vertexColor: ch3VertexColor,
+        shadeTerrain,
+        detailed: {
+          isDetailedCell: detailedCell,
+          sampleHeight: terrainSample,
+          farmBounds: { minX: 1414, maxX: 1882, minZ: -236, maxZ: 206 },
+          farmMaterial: fieldMat,
+          farmAttrs: (x, z) => {
+            const mask = farmMask(x, z)
+            return mask ? [fieldCoordinate(x, z), mask, streamDistance(x, z)] : null
+          },
+        },
+      })
   let first = 0
   function flush() {
     if (cursor === first) return
@@ -600,9 +605,9 @@ export function createChapter3World(scene: T.Scene) {
 
   const updateGrass=meadow(scene,uniforms,ch3SurfaceHeight,(x,z,h)=>farmMask(x,z)<.06 && isClearForTree(x,z,h,.48))
   shrubBelt(scene,foliage,'islands',heights,ch3SurfaceHeight,(x,z,h)=>
-    farmMask(x,z)<.02 && isClearForTree(x,z,h,.88))
+    farmMask(x,z)<.02 && isClearForTree(x,z,h,.88), baked?.scrub)
   finishGrounding(scene,uniforms,2)
-  const updateGroves = prepareGroves(scene,foliage)
+  const updateGroves = prepareGroves(scene,foliage,[],baked?.impostors)
   water.setReflectionHook((active, eye) => {
     updateGroves.forReflection(active, eye)
     terrainLod.forReflection(active)

@@ -1,5 +1,6 @@
 import * as T from 'three'
-import { createTreeImpostor } from './impostors'
+import type { BakedImpostorEntry } from './bakedWorld'
+import { buildImpostorFromEntry, createTreeImpostor, impostorKey } from './impostors'
 
 // Collapse dense crowns into a shared distant mesh. Average within each voxel
 // instead of snapping to grid centres so twigs do not grow boxy silhouettes.
@@ -60,7 +61,12 @@ type HorizonEntry = {
 
 // Instance transforms are static; keep full foliage on the approach and use
 // hysteresis at the edge. Reflection and shadow passes share the same choice.
-export function prepareGroves(scene: T.Scene, foliage: T.Material, extra: T.InstancedMesh[] = []) {
+export function prepareGroves(
+  scene: T.Scene,
+  foliage: T.Material,
+  extra: T.InstancedMesh[] = [],
+  bakedImpostors?: Map<string, BakedImpostorEntry>,
+) {
   const sources: T.InstancedMesh[] = []
   scene.traverse(o => {
     if (o instanceof T.InstancedMesh && o.material === foliage && o.count && !o.geometry.index &&
@@ -96,7 +102,8 @@ export function prepareGroves(scene: T.Scene, foliage: T.Material, extra: T.Inst
       } else {
         const triCount = (proxy.index ? proxy.index.count : proxy.getAttribute('position').count) / 3
         if (triCount > 180) {
-          const impostor = createTreeImpostor(full)
+          const cached = bakedImpostors?.get(impostorKey(full))
+          const impostor = cached ? buildImpostorFromEntry(cached) : createTreeImpostor(full)
           if (impostor) {
             horizons.set(full, { geometry: impostor.geometry, material: impostor.material })
           } else {

@@ -32,6 +32,7 @@ import {
 import { createChapter3World } from './chapter3'
 import type { PhenomenaLevels } from './music'
 import type { Flocks } from './soundscape'
+import type { BakedWorldPack } from './bakedWorld'
 
 export type ChapterId = 'ch1' | 'ch2' | 'ch3'
 
@@ -74,7 +75,7 @@ export type ChapterSpec = {
   mails: readonly AirMailMission[]
   stamps: readonly StampDef[]
   goldStampId: string
-  buildWorld: (scene: T.Scene) => WorldInstance
+  buildWorld: (scene: T.Scene, baked?: BakedWorldPack) => WorldInstance
   atlasSvg: string
 }
 

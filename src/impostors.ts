@@ -1,7 +1,14 @@
 import * as T from 'three'
+import type { BakedImpostorEntry } from './bakedWorld'
 
 const QUAD = 96
 const ATLAS = QUAD * 2
+
+let captureHook: ((key: string, entry: BakedImpostorEntry) => void) | undefined
+
+export function setImpostorCapture(fn?: (key: string, entry: BakedImpostorEntry) => void) {
+  captureHook = fn
+}
 
 function linearToSRGBByte(v: number): number {
   const c = v <= 0 ? 0 : v >= 1 ? 1 : v
@@ -51,7 +58,6 @@ function rasterizeQuadrant(
     if (Math.abs(area) < 1e-4) continue
     const invArea = 1 / area
 
-    // Subtle geometric shading from world Y height gradient so crowns have volume.
     const bx = pos.getX(i1) - pos.getX(i0)
     const by = pos.getY(i1) - pos.getY(i0)
     const bz = pos.getZ(i1) - pos.getZ(i0)
@@ -130,7 +136,6 @@ function rasterizeQuadrant(
       }
     }
   }
-  // Restore binary-clean alpha outside solid coverage (keep dilated RGB for bleed).
   for (let py = 0; py < QUAD; py++) {
     for (let px = 0; px < QUAD; px++) {
       if (zbuf[py * QUAD + px] === -Infinity) {
@@ -140,13 +145,17 @@ function rasterizeQuadrant(
   }
 }
 
-/**
- * Pure-TS 3-card crossed tree impostor baker (front + side + top-down cap).
- * Reduces distant trees from hundreds/thousands of triangles to 6 triangles.
- */
-export function createTreeImpostor(
-  source: T.BufferGeometry,
-): { geometry: T.BufferGeometry; material: T.MeshLambertMaterial } | null {
+export function impostorKey(source: T.BufferGeometry): string {
+  const pos = source.getAttribute('position')
+  if (!source.boundingBox) source.computeBoundingBox()
+  const bb = source.boundingBox!
+  return (
+    `${pos.count}_${bb.min.x.toFixed(2)}_${bb.min.y.toFixed(2)}_${bb.min.z.toFixed(2)}` +
+    `_${bb.max.x.toFixed(2)}_${bb.max.y.toFixed(2)}_${bb.max.z.toFixed(2)}`
+  )
+}
+
+export function bakeImpostorEntry(source: T.BufferGeometry): BakedImpostorEntry | null {
   const pos = source.getAttribute('position')
   const col = source.getAttribute('color')
   if (!pos || !col || pos.count < 12) return null
@@ -159,11 +168,7 @@ export function createTreeImpostor(
   const sz = bb.max.z - bb.min.z
   if (sx < 0.05 || sy < 0.05 || sz < 0.05) return null
 
-  const cx = (bb.min.x + bb.max.x) * 0.5
-  const cz = (bb.min.z + bb.max.z) * 0.5
-  const capY = bb.min.y + sy * 0.62
   const idx = source.index
-
   const rgba = new Uint8Array(ATLAS * ATLAS * 4)
 
   // Top-left (0, 0): Front view (+Z looking at XY plane)
@@ -173,7 +178,24 @@ export function createTreeImpostor(
   // Bottom-left (0, QUAD): Top-down crown cap (+Y looking at XZ plane)
   rasterizeQuadrant(rgba, 0, QUAD, pos, col, idx, 0, bb.min.x, sx, 2, bb.min.z, sz, 1, 1)
 
-  const texture = new T.DataTexture(rgba, ATLAS, ATLAS, T.RGBAFormat)
+  return {
+    width: ATLAS,
+    height: ATLAS,
+    bounds: [bb.min.x, bb.min.y, bb.min.z, bb.max.x, bb.max.y, bb.max.z],
+    rgba,
+  }
+}
+
+export function buildImpostorFromEntry(
+  entry: BakedImpostorEntry,
+): { geometry: T.BufferGeometry; material: T.MeshLambertMaterial } {
+  const [minX, minY, minZ, maxX, maxY, maxZ] = entry.bounds
+  const sy = maxY - minY
+  const cx = (minX + maxX) * 0.5
+  const cz = (minZ + maxZ) * 0.5
+  const capY = minY + sy * 0.62
+
+  const texture = new T.DataTexture(entry.rgba, entry.width, entry.height, T.RGBAFormat)
   texture.colorSpace = T.SRGBColorSpace
   texture.flipY = false
   texture.generateMipmaps = true
@@ -188,23 +210,19 @@ export function createTreeImpostor(
     side: T.DoubleSide,
   })
 
-  // 3 crossed quads = 12 vertices, 6 triangles.
   const positions = new Float32Array([
-    // Quad 1: XY plane at z = center.z (top-left quadrant UV 0..0.5, 0..0.5)
-    bb.min.x, bb.min.y, cz,
-    bb.max.x, bb.min.y, cz,
-    bb.max.x, bb.max.y, cz,
-    bb.min.x, bb.max.y, cz,
-    // Quad 2: ZY plane at x = center.x (top-right quadrant UV 0.5..1, 0..0.5)
-    cx, bb.min.y, bb.min.z,
-    cx, bb.min.y, bb.max.z,
-    cx, bb.max.y, bb.max.z,
-    cx, bb.max.y, bb.min.z,
-    // Quad 3: XZ horizontal crown cap at y = capY (bottom-left UV 0..0.5, 0.5..1)
-    bb.min.x, capY, bb.min.z,
-    bb.max.x, capY, bb.min.z,
-    bb.max.x, capY, bb.max.z,
-    bb.min.x, capY, bb.max.z,
+    minX, minY, cz,
+    maxX, minY, cz,
+    maxX, maxY, cz,
+    minX, maxY, cz,
+    cx, minY, minZ,
+    cx, minY, maxZ,
+    cx, maxY, maxZ,
+    cx, maxY, minZ,
+    minX, capY, minZ,
+    maxX, capY, minZ,
+    maxX, capY, maxZ,
+    minX, capY, maxZ,
   ])
   const normals = new Float32Array([
     0, 0.5, 0.866,  0, 0.5, 0.866,  0, 0.5, 0.866,  0, 0.5, 0.866,
@@ -231,4 +249,17 @@ export function createTreeImpostor(
   geometry.computeBoundingSphere()
 
   return { geometry, material }
+}
+
+/**
+ * Pure-TS 3-card crossed tree impostor baker (front + side + top-down cap).
+ * Reduces distant trees from hundreds/thousands of triangles to 6 triangles.
+ */
+export function createTreeImpostor(
+  source: T.BufferGeometry,
+): { geometry: T.BufferGeometry; material: T.MeshLambertMaterial } | null {
+  const entry = bakeImpostorEntry(source)
+  if (!entry) return null
+  captureHook?.(impostorKey(source), entry)
+  return buildImpostorFromEntry(entry)
 }

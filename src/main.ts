@@ -30,6 +30,7 @@ import { FlightInput } from './input'
 import { createAirMailSystem, findDropTarget, mailTargetPos } from './mail'
 import { createJournalUI, type NavTarget } from './journal'
 import { PerfHud } from './perfHud'
+import { loadBakedWorld } from './bakedWorld'
 import {
   allMailMissions,
   allStamps,
@@ -285,14 +286,25 @@ function syncHomeChapterUI() {
   })
 }
 
-function mountChapter(id: ChapterId, startFlight = false, sector = 0) {
+let mountSeq = 0
+async function mountChapter(id: ChapterId, startFlight = false, sector = 0) {
+  const seq = ++mountSeq
+  const startBtn = el('start') as HTMLButtonElement
+  startBtn.disabled = true
+  const slowTimer = window.setTimeout(() => {
+    if (seq === mountSeq) toast(`正在载入 ${chapters[id].title}…`)
+  }, 150)
+  const baked = await loadBakedWorld(id)
+  window.clearTimeout(slowTimer)
+  if (seq !== mountSeq) return false
+
   const prevOptions = world ? { ...world.options } : { period: 0, forecast: 0 }
   if (world) disposeScene(scene)
   chapterSpec = chapters[id]
   store.saveChapter(id)
   scene = new T.Scene()
   scene.add(cam)
-  world = chapterSpec.buildWorld(scene)
+  world = chapterSpec.buildWorld(scene, baked)
   world.options.period = prevOptions.period
   world.options.forecast = prevOptions.forecast
   trails = createFlightTrails(scene)
@@ -314,7 +326,10 @@ function mountChapter(id: ChapterId, startFlight = false, sector = 0) {
     chaseYaw = flight.yaw
     setMode('home')
   }
+  resize()
   renderer.compile(scene, cam)
+  startBtn.disabled = false
+  return true
 }
 
 function equipSmokeStyle(id: SmokeStyleId) {
@@ -500,6 +515,7 @@ function resize() {
 }
 
 function draw() {
+  if (!world) return
   const inCockpit = mode === 'flight' && store.flightView === 'cockpit'
   craft.setCockpitView(inCockpit)
   applyCameraPose({
@@ -626,6 +642,7 @@ function syncFlightButtons() {
 }
 
 function setMode(next: AppMode) {
+  if (!world || !trails || !airMail) return
   mode = next
   document.body.dataset.mode = mode
   input.reset()
@@ -663,6 +680,7 @@ function setMode(next: AppMode) {
 }
 
 function start(index = 0) {
+  if (!world || !trails || !airMail) return
   if (craft.id === 'monoplane' && !store.isMonoplaneUnlocked()) {
     mountCraftObject('biplane')
     syncHomeHangarUI()
@@ -1045,6 +1063,7 @@ function savePhoto() {
 }
 
 function togglePhoto() {
+  if (!world || !trails) return
   if (mode !== 'home' && !journal.getModal()) setMode(mode === 'flight' ? 'photo' : 'flight')
 }
 
@@ -1177,8 +1196,9 @@ const journal = createJournalUI({
     goal = next
   },
   onSwitchChapter: (id, startFlight = false) => {
-    mountChapter(id, startFlight, 0)
-    toast(`已切换至 ${chapters[id].badge} · ${chapters[id].title}`)
+    void mountChapter(id, startFlight, 0).then((ok) => {
+      if (ok) toast(`已切换至 ${chapters[id].badge} · ${chapters[id].title}`)
+    })
   },
   onStart: start,
   onSetMode: setMode,
@@ -1208,8 +1228,9 @@ document.querySelectorAll<HTMLButtonElement>('[data-home-ch]').forEach((b) => {
   b.onclick = () => {
     const id = b.dataset.homeCh as ChapterId
     if (id === chapterSpec.id) return
-    mountChapter(id, false)
-    toast(`已切换至 ${chapters[id].badge} · ${chapters[id].title}`)
+    void mountChapter(id, false).then((ok) => {
+      if (ok) toast(`已切换至 ${chapters[id].badge} · ${chapters[id].title}`)
+    })
   }
 })
 
@@ -1268,5 +1289,5 @@ window.addEventListener('resize', () => {
   if (journal.getModal() === 'journal' && journal.getFilter() === '航图与任务') journal.openJournal()
 })
 
-mountChapter(store.chapter, false)
+void mountChapter(store.chapter, false)
 resize()
