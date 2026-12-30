@@ -132,6 +132,8 @@ export function arcadeStreet(root: T.Object3D, arch: T.MeshStandardMaterial) {
           batch.name = batchName
           list.forEach((mat, j) => batch.setMatrixAt(j, mat))
           batch.castShadow = batch.receiveShadow = true
+          batch.matrixAutoUpdate = false
+          batch.updateMatrix()
           batch.computeBoundingBox()
           if (hasDetail) streets.set(geo, [batch.boundingBox!])
           reflMeshes.push({ mesh: batch, bounds: batch.boundingBox! })
@@ -149,6 +151,8 @@ export function arcadeStreet(root: T.Object3D, arch: T.MeshStandardMaterial) {
         }
       })
       batch.castShadow = batch.receiveShadow = true
+      batch.matrixAutoUpdate = false
+      batch.updateMatrix()
       batch.computeBoundingBox()
       if (hasDetail) {
         // Shared geometry needs the full range if any of its rows is nearby.
@@ -176,6 +180,8 @@ export function arcadeStreet(root: T.Object3D, arch: T.MeshStandardMaterial) {
       const geometry = facade(parts)
       const batch = new T.Mesh(geometry, arch)
       batch.castShadow = batch.receiveShadow = true
+      batch.matrixAutoUpdate = false
+      batch.updateMatrix()
       district.add(batch)
       geometry.computeBoundingBox()
       streets.set(geometry, [geometry.boundingBox!])

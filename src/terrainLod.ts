@@ -211,7 +211,7 @@ export function buildTerrainLod(opts: TerrainLodOptions): TerrainLodHandle {
     material,
     vertexColor,
     shadeTerrain,
-    chunkCells = 40,
+    chunkCells = 64,
     skirtDepth = 4.0,
     detailed,
   } = opts

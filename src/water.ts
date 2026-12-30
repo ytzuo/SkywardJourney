@@ -428,6 +428,8 @@ export function createWater(
   })
   surface.rotation.x = -Math.PI / 2
   surface.name = 'water'
+  surface.matrixAutoUpdate = false
+  surface.updateMatrix()
   const render = surface.onBeforeRender
   const target = surface.getRenderTarget()
   const size = new T.Vector2()

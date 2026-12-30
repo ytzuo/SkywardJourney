@@ -44,8 +44,8 @@ export function climate(scene: T.Scene, worldExtent = extent, allowAurora = true
   const light = new T.DirectionalLight()
   light.castShadow = true
   light.shadow.autoUpdate = false
-  const shadowSize = 2048
-  const shadowRange = 460
+  const shadowSize = 1536
+  const shadowRange = 360
   light.shadow.mapSize.set(shadowSize, shadowSize)
   Object.assign(light.shadow.camera, {
     left: -shadowRange,
@@ -250,9 +250,9 @@ export function climate(scene: T.Scene, worldExtent = extent, allowAurora = true
     if (camFwd.lengthSq() > 1e-4) camFwd.normalize()
     else camFwd.set(0, 0, -1)
     focus.set(
-      camera.position.x + camFwd.x * 180,
+      camera.position.x + camFwd.x * 145,
       T.MathUtils.clamp(camera.position.y * 0.35, 0, 140),
-      camera.position.z + camFwd.z * 180,
+      camera.position.z + camFwd.z * 145,
     )
     if (Math.abs(lightDir.y) > 0.999) lightX.set(1, 0, 0)
     else lightX.crossVectors(worldUp, lightDir).normalize()

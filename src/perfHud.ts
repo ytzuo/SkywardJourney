@@ -65,6 +65,8 @@ export class PerfHud {
 
   private logicBuf = new Float64Array(WINDOW_SIZE)
   private renderBuf = new Float64Array(WINDOW_SIZE)
+  private callsBuf = new Float64Array(WINDOW_SIZE)
+  private trisBuf = new Float64Array(WINDOW_SIZE)
   private cpuIdx = 0
   private cpuCount = 0
 
@@ -174,6 +176,8 @@ export class PerfHud {
       const logicMs = this.logicStart > 0 ? Math.max(0, this.renderStart - this.logicStart) : 0
       pushRing(this.logicBuf, this.cpuIdx, logicMs)
       pushRing(this.renderBuf, this.cpuIdx, submitMs)
+      pushRing(this.callsBuf, this.cpuIdx, this.renderer.info.render.calls)
+      pushRing(this.trisBuf, this.cpuIdx, this.renderer.info.render.triangles)
       this.cpuIdx = (this.cpuIdx + 1) % WINDOW_SIZE
       if (this.cpuCount < WINDOW_SIZE) this.cpuCount++
       this.renderStart = 0
@@ -226,7 +230,8 @@ export class PerfHud {
     const submit = statsOf(this.renderBuf, this.cpuCount)
     const gpu = this.ext ? statsOf(this.gpuBuf, this.gpuCount) : null
     const info = this.renderer.info
-    const trisK = Math.round(info.render.triangles / 1000)
+    const calls = statsOf(this.callsBuf, this.cpuCount).avg
+    const trisK = Math.round(statsOf(this.trisBuf, this.cpuCount).avg / 1000)
     const programs = info.programs?.length ?? 0
     const warn = this.isSoftware ? ' [SOFTWARE!]' : ''
     const gpuLine = !this.ext
@@ -240,6 +245,6 @@ export class PerfHud {
       `BUF  ${this.bufW}×${this.bufH}  DPR:${this.dpr.toFixed(2)}  ${aaText}\n` +
       `CPU  logic ${logic.avg.toFixed(1)}ms + submit ${submit.avg.toFixed(1)}ms\n` +
       `${gpuLine}\n` +
-      `DRAW ${info.render.calls} calls · ${trisK}K tris · ${programs} prog  [F3]`
+      `DRAW ${Math.round(calls)} calls · ${trisK}K tris · ${programs} prog  [F3]`
   }
 }

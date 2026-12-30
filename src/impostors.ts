@@ -1,6 +1,6 @@
 import * as T from 'three'
 
-const QUAD = 128
+const QUAD = 96
 const ATLAS = QUAD * 2
 
 function linearToSRGBByte(v: number): number {

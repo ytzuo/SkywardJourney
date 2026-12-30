@@ -162,7 +162,7 @@ export function landscape(uniforms: Sky, snowCap = true) {
     meadowBase*=1.+arid*.082*ripple;
     `}
     vec3 meadow=meadowBase*(1.+mottling+.58*(fleck.b-.5)+.33*(fine.b-.5));
-    meadow*=1.+.054*sin(.48*p.x+.29*p.y+windTime*2.2+fleck.r)*(.6+rain);
+    if(distanceFade>.001) meadow*=1.+.054*sin(.48*p.x+.29*p.y+windTime*2.2+fleck.r)*(.6+rain);
     meadow+=vec3(.064,.033,.002)*smoothstep(.65,.94,broad.r);
     // The mill rows and paths now have physical meshes. Keep their former
     // painted footprints off the new village and the second chapter.
@@ -189,7 +189,8 @@ export function landscape(uniforms: Sky, snowCap = true) {
     // Soft drifting cloud shadows sweeping across sunlit hillsides and valleys.
     vec2 cloudUv=(p+vec2(-windTime*14.,windTime*7.5))/420.;
     float c1=texture2D(detailTex,cloudUv).b;
-    float c2=texture2D(detailTex,cloudUv*2.17+vec2(.31,-.19)).b;
+    float c2=c1;
+    if(distanceFade>.001) c2=texture2D(detailTex,cloudUv*2.17+vec2(.31,-.19)).b;
     float cloudShadow=smoothstep(.46,.76,c1*.6+c2*.4)*daylight*(1.-cloud*.72)*(1.-rain*.8);
     diffuseColor.rgb*=1.-.22*cloudShadow;
   `,
@@ -226,7 +227,7 @@ export function archipelagoGround(uniforms: Sky, farm=false) {
     // Subtle organic grain across coastal grasses, rainforest slopes & savanna
     float grassMask=smoothstep(2.6,6.0,height)*(1.-smoothstep(74.,115.,height));
     vec3 grassTex=base*(1.+mottling*1.28+.62*(fleck.b-.5)+.38*(fine.b-.5));
-    grassTex*=1.+.048*sin(.42*p.x+.31*p.y+windTime*2.0+fleck.r)*(.5+rain);
+    if(distFade>.001) grassTex*=1.+.048*sin(.42*p.x+.31*p.y+windTime*2.0+fleck.r)*(.5+rain);
     float slopeStrata=sin(height*.95+broad.r*2.4)*distFade;
     grassTex=mix(grassTex,grassTex*vec3(.82,.78,.68)*(1.+.08*slopeStrata),smoothstep(.45,.92,abs(dFdy(height))*2.8)*grassMask*.35);
     vec3 col=mix(base*(1.+mottling*.72),grassTex,grassMask);
@@ -305,7 +306,8 @@ export function archipelagoGround(uniforms: Sky, farm=false) {
     // Soft drifting tropical cloud shadows across islands and ridges
     vec2 cloudUv=(p+vec2(-windTime*13.,windTime*7.2))/440.;
     float c1=texture2D(detailTex,cloudUv).b;
-    float c2=texture2D(detailTex,cloudUv*2.17+vec2(.31,-.19)).b;
+    float c2=c1;
+    if(distFade>.001) c2=texture2D(detailTex,cloudUv*2.17+vec2(.31,-.19)).b;
     float cloudShadow=smoothstep(.46,.76,c1*.6+c2*.4)*daylight*(1.-cloud*.72)*(1.-rain*.8);
     col*=1.-.21*cloudShadow;
     diffuseColor.rgb=col;
