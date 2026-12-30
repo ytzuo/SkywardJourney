@@ -76,7 +76,8 @@ export function shrubBelt(scene:T.Scene, foliage:T.Material, region:Region,
     if(!matrices.length)continue
     const plants=new T.InstancedMesh(snowy?winter:model,foliage,matrices.length)
     plants.name=snowy?'snow-scrub':'slope-scrub'
-    plants.castShadow=plants.receiveShadow=true
+    plants.castShadow=false
+    plants.receiveShadow=true
     plants.layers.set(detailLayer)
     matrices.forEach((m,i)=>{
       plants.setMatrixAt(i,m)

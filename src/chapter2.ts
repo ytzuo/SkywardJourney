@@ -6,6 +6,7 @@ import { meadow } from './planting'
 import { driftingPoints } from './particles'
 import { prepareGroves } from './groves'
 import { reliefNormals } from './relief'
+import { buildTerrainLod } from './terrainLod'
 import { datePalm } from './chapter2_moon'
 import { mirrorRoads } from './roads'
 import { railDistance } from './chapter2_line'
@@ -182,7 +183,7 @@ export function createChapter2World(scene: T.Scene) {
   const { uniforms, foliage } = weather
   const extent = ch2Extent
   const cells = extent / 5
-  const capacity = 18 * (cells * cells + 4 * cells) + 66 * 70 * 9
+  const capacity = 18 * (4 * cells) + 66 * 70 * 9
   const pos = new Float32Array(capacity)
   const rgb = new Float32Array(capacity)
   let cursor = 0
@@ -202,11 +203,6 @@ export function createChapter2World(scene: T.Scene) {
       heights[i * (cells + 1) + j] = ch2Ground(j * 10 - extent, i * 10 - extent)
     }
   }
-  const land = (x: number, z: number) => [
-    x,
-    heights[((z + extent) / 10) * (cells + 1) + (x + extent) / 10],
-    z,
-  ]
 
   function face(a: number[], b: number[], c: number[]) {
     pos.set(a, cursor)
@@ -221,33 +217,29 @@ export function createChapter2World(scene: T.Scene) {
   const shadeTerrain = reliefNormals(heights, extent)
   const terrain = group(scene)
   const terrainMat = landscape(uniforms, false)
+  const terrainLod = buildTerrainLod({
+    terrain,
+    heights,
+    extent,
+    material: terrainMat,
+    vertexColor: ch2VertexColor,
+    shadeTerrain,
+  })
   let first = 0
   function flush() {
     if (cursor === first) return
     const geometry = new T.BufferGeometry()
     geometry.setAttribute('position', new T.BufferAttribute(pos.subarray(first, cursor), 3))
-    geometry.setAttribute('color', new T.BufferAttribute(rgb.subarray(first, cursor), 3))
+    const colBytes = new Uint8Array(cursor - first)
+    for (let i = first; i < cursor; i++) colBytes[i - first] = Math.max(0, Math.min(255, Math.round(rgb[i] * 255)))
+    geometry.setAttribute('color', new T.BufferAttribute(colBytes, 3, true))
     shadeTerrain(geometry)
     const patch = new T.Mesh(geometry, terrainMat)
     patch.receiveShadow = true
+    patch.matrixAutoUpdate = false
+    patch.updateMatrix()
     terrain.add(patch)
     first = cursor
-  }
-
-  for (let ox = -extent; ox < extent; ox += 490) {
-    for (let oz = -extent; oz < extent; oz += 490) {
-      for (let x = ox; x < Math.min(ox + 490, extent); x += 10) {
-        for (let z = oz; z < Math.min(oz + 490, extent); z += 10) {
-          const a = land(x, z),
-            b = land(x + 10, z),
-            c = land(x + 10, z + 10),
-            d = land(x, z + 10)
-          face(a, d, b)
-          face(d, c, b)
-        }
-      }
-      flush()
-    }
   }
 
   // Rim skirt into distant horizon
@@ -1035,7 +1027,10 @@ export function createChapter2World(scene: T.Scene) {
   shrubBelt(scene,foliage,'salt',heights,ch2SurfaceHeight,(x,z)=>isClearLandmark(x,z))
   finishGrounding(scene,uniforms,1)
   const updateGroves = prepareGroves(scene,foliage, [boulderMesh])
-  water.setReflectionHook(updateGroves.forReflection)
+  water.setReflectionHook((active, eye) => {
+    updateGroves.forReflection(active, eye)
+    terrainLod.forReflection(active)
+  })
   return {
     items: landmarks.items,
     flocks,
@@ -1050,6 +1045,7 @@ export function createChapter2World(scene: T.Scene) {
       const { dark, cloud, step, refreshReflection } = weather.update(t, camera)
       updateGrass(camera.position)
       updateGroves(camera.position)
+      terrainLod.update(camera.position)
       dust.position.set(28 * sin(t * 0.23), 2 * sin(t * 0.6), 6 * cos(t * 0.28))
       dust.visible = dark < 0.99 && uniforms.rain.value < 0.99
       thermals.animate(t, 1 - dark, !!planePos)

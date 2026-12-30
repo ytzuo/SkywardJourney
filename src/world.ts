@@ -6,6 +6,7 @@ import { prepareGroves } from './groves'
 import { meadow, wheatRows } from './planting'
 import { driftingPoints, plume } from './particles'
 import { reliefNormals } from './relief'
+import { buildTerrainLod } from './terrainLod'
 import { valleyGardens, campSite, lanes, laneGrade, walkLane, villageLots, decorateCottage, addDoorPath, ridgeTent, mailPost, onLane } from './lakeside'
 import { flyFormation } from './flocks'
 import { valleyRoads } from './roads'
@@ -118,11 +119,10 @@ export function valley(scene: T.Scene) {
   const weather = climate(scene)
   const { foliage, uniforms } = weather
   // Shared triangular terrain, sampled at the same coordinates as surface objects.
-  // Two triangles per cell, plus a skirt and the distant peak ring.
   const cells = extent / 5
-  const capacity = 18 * (cells * cells + 4 * cells) + 55 * 70 * 9
-  const pos = new Float32Array(capacity),
-    rgb = new Float32Array(capacity)
+  const rimCapacity = 18 * (4 * cells) + 55 * 70 * 9
+  const pos = new Float32Array(rimCapacity),
+    rgb = new Float32Array(rimCapacity)
   let cursor = 0
   const color = new T.Color()
   function tri(a: number[], b: number[], c: number[], tint: number, gain = 1) {
@@ -158,8 +158,6 @@ export function valley(scene: T.Scene) {
     return out
   }
   function face(a: number[], b: number[], c: number[]) {
-    // Preserve PRNG progression so village, trees and rocks keep their original layout.
-    random()
     pos.set(a, cursor)
     pos.set(b, cursor + 3)
     pos.set(c, cursor + 6)
@@ -168,51 +166,38 @@ export function valley(scene: T.Scene) {
     vertexTint(c, color).toArray(rgb, cursor + 6)
     cursor += 9
   }
-  for (let x = -860; x < 860; x += 10)
-    for (let z = -860; z < 860; z += 10) {
-      const a = land(x, z),
-        b = land(x + 10, z),
-        c = land(x + 10, z + 10),
-        d = land(x, z + 10)
-      face(a, d, b)
-      face(d, c, b)
-    }
-  const groundEnd = cursor
+  // Preserve PRNG progression so village, trees and rocks keep their original layout.
+  for (let i = 0; i < 172 * 172 * 2; i++) random()
   // Generate the extension with an independent stream. The original village
   // and trees retain their locations across map updates.
   const innerSeed = state
-  // Separate spatial batches share the same vertex buffers. Frustum culling
-  // and the photo raycaster can skip whole patches on the opposite coast.
   const shadeTerrain = reliefNormals(heights, extent)
   const terrain = group(scene)
   const grass = landscape(uniforms)
+  const terrainLod = buildTerrainLod({
+    terrain,
+    heights,
+    extent,
+    material: grass,
+    vertexColor: (x, y, z, out) => vertexTint([x, y, z], out),
+    shadeTerrain,
+  })
   let first = 0
   function flush() {
     if (cursor === first) return
     const geometry = new T.BufferGeometry()
     geometry.setAttribute('position', new T.BufferAttribute(pos.subarray(first, cursor), 3))
-    geometry.setAttribute('color', new T.BufferAttribute(rgb.subarray(first, cursor), 3))
+    const colBytes = new Uint8Array(cursor - first)
+    for (let i = first; i < cursor; i++) colBytes[i - first] = Math.max(0, Math.min(255, Math.round(rgb[i] * 255)))
+    geometry.setAttribute('color', new T.BufferAttribute(colBytes, 3, true))
     shadeTerrain(geometry)
     const patch = new T.Mesh(geometry, grass)
     patch.receiveShadow = true
+    patch.matrixAutoUpdate = false
+    patch.updateMatrix()
     terrain.add(patch)
     first = cursor
   }
-  flush()
-  for (let ox = -extent; ox < extent; ox += 490)
-    for (let oz = -extent; oz < extent; oz += 490) {
-      for (let x = ox; x < Math.min(ox + 490, extent); x += 10)
-        for (let z = oz; z < Math.min(oz + 490, extent); z += 10) {
-          if (x >= -860 && x < 860 && z >= -860 && z < 860) continue
-          const a = land(x, z),
-            b = land(x + 10, z),
-            c = land(x + 10, z + 10),
-            d = land(x, z + 10)
-          face(a, d, b)
-          face(d, c, b)
-        }
-      flush()
-    }
   // Lower the rim into the distant foothills beyond the turn-back zone.
   for (const sign of [-1, 1])
     for (const swap of [false, true]) {
@@ -276,31 +261,38 @@ export function valley(scene: T.Scene) {
     lots.some(l=>(l.x-x)**2+(l.z-z)**2<(8+margin)**2)
   const scatter = group(scene)
   const terrainSeed = state
-  for (let i = 0; i < groundEnd; i += 9) {
-    const x = pos[i],
-      z = pos[i + 2]
-    if (abs(x) > 390 || abs(z) > 675 || random() > 0.14) continue
-    let u = random() * 0.6,
-      v = random() * (1 - u)
-    const sample = (axis: number) =>
-      pos[i + axis] * (1 - u - v) + pos[i + axis + 3] * u + pos[i + axis + 6] * v
-    const px = sample(0),
-      y = sample(1),
-      pz = sample(2)
-    if (y < 0 || settled(px,pz,2) || (px > 82 && px < 184 && pz > 65 && pz < 163)) continue
-    if (y < 3.2 || (y > 74 && random() < 0.25)) {
-      const r = 0.75 + random() * 1.6
-      oval(scatter, pick([0x8b8073, 0xbdab8d, 0x81847d]), px, y - 0.3, pz, r * 1.4, r * 0.82, r, 5)
-    } else if (y < 55 && abs(pz) < 330) {
-      const tint = pick([0xffe68a, 0xf9f4d9, 0xff9744])
-      for (let k = 0; k < 4; k++) {
-        u = random() * 0.5
-        v = random() * 0.5
-        const tx = sample(0),
-          ty = sample(1),
-          tz = sample(2)
-        tube(scatter, 0x6a903b, tx, ty + 0.22, tz, 0.08, 0.36, 0.86, 4)
-        if (k % 2 === 0) oval(scatter, tint, tx, ty + 0.59, tz, 0.32, 0.23, 0.32, 4)
+  for (let gx = -860; gx < 860; gx += 10) {
+    for (let gz = -860; gz < 860; gz += 10) {
+      const a = land(gx, gz),
+        b = land(gx + 10, gz),
+        c = land(gx + 10, gz + 10),
+        d = land(gx, gz + 10)
+      for (const [p0, p1, p2] of [[a, d, b], [d, c, b]]) {
+        const x = p0[0],
+          z = p0[2]
+        if (abs(x) > 390 || abs(z) > 675 || random() > 0.14) continue
+        let u = random() * 0.6,
+          v = random() * (1 - u)
+        const sample = (axis: number) => p0[axis] * (1 - u - v) + p1[axis] * u + p2[axis] * v
+        const px = sample(0),
+          y = sample(1),
+          pz = sample(2)
+        if (y < 0 || settled(px, pz, 2) || (px > 82 && px < 184 && pz > 65 && pz < 163)) continue
+        if (y < 3.2 || (y > 74 && random() < 0.25)) {
+          const r = 0.75 + random() * 1.6
+          oval(scatter, pick([0x8b8073, 0xbdab8d, 0x81847d]), px, y - 0.3, pz, r * 1.4, r * 0.82, r, 5)
+        } else if (y < 55 && abs(pz) < 330) {
+          const tint = pick([0xffe68a, 0xf9f4d9, 0xff9744])
+          for (let k = 0; k < 4; k++) {
+            u = random() * 0.5
+            v = random() * 0.5
+            const tx = sample(0),
+              ty = sample(1),
+              tz = sample(2)
+            tube(scatter, 0x6a903b, tx, ty + 0.22, tz, 0.08, 0.36, 0.86, 4)
+            if (k % 2 === 0) oval(scatter, tint, tx, ty + 0.59, tz, 0.32, 0.23, 0.32, 4)
+          }
+        }
       }
     }
   }
@@ -926,7 +918,10 @@ export function valley(scene: T.Scene) {
     hypot(x-119,z-105)>29 && hypot(x+155,z-100)>29 && hypot(x-75,z-402)>30)
   finishGrounding(scene,uniforms,0)
   const updateGroves=prepareGroves(scene,foliage)
-  water.setReflectionHook(updateGroves.forReflection)
+  water.setReflectionHook((active, eye) => {
+    updateGroves.forReflection(active, eye)
+    terrainLod.forReflection(active)
+  })
   const updateGrass=meadow(scene,uniforms,surfaceHeight,(x,z,y)=>!(z< -740 && Math.abs(x)<708 && y>69) && !settled(x,z,1) && !valleyRoads.near(x,z,5))
   const updateWheat=wheatRows(scene,uniforms,surfaceHeight)
   return {
@@ -941,6 +936,7 @@ export function valley(scene: T.Scene) {
     animate(t: number, camera: T.Camera, planePos?: T.Vector3) {
       const { dark, rain, cloud, mist, step, refreshReflection } = weather.update(t, camera)
       updateGroves(camera.position)
+      terrainLod.update(camera.position)
       updateGrass(camera.position)
       updateWheat(camera.position)
       wildlife(t, camera.position, dark, rain, planePos)

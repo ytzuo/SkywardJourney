@@ -4,6 +4,7 @@ import { crown, frond } from './trees'
 import { meadow } from './planting'
 import { prepareGroves } from './groves'
 import { reliefNormals } from './relief'
+import { buildTerrainLod } from './terrainLod'
 import * as T from 'three'
 import { climate } from './climate'
 import { createWater } from './water'
@@ -172,10 +173,7 @@ export function createChapter3World(scene: T.Scene) {
   const { uniforms, foliage } = weather
   const extent = ch3Extent
   const cells = extent / 5
-  let fineCells = 0
-  for (let x = -extent; x < extent; x += 10)
-    for (let z = -extent; z < extent; z += 10) if (detailedCell(x,z)) fineCells++
-  const capacity = 18 * (cells * cells + 4 * cells + 15 * fineCells)
+  const capacity = 18 * (4 * cells)
   const pos = new Float32Array(capacity)
   const rgb = new Float32Array(capacity)
   let cursor = 0
@@ -187,11 +185,6 @@ export function createChapter3World(scene: T.Scene) {
       heights[i * (cells + 1) + j] = ch3Ground(j * 10 - extent, i * 10 - extent)
     }
   }
-  const land = (x: number, z: number) => [
-    x,
-    heights[((z + extent) / 10) * (cells + 1) + (x + extent) / 10],
-    z,
-  ]
 
   function face(a: number[], b: number[], c: number[]) {
     pos.set(a, cursor)
@@ -207,62 +200,39 @@ export function createChapter3World(scene: T.Scene) {
   const terrain = group(scene)
   const terrainMat = archipelagoGround(uniforms)
   const fieldMat = archipelagoGround(uniforms, true)
+  const terrainLod = buildTerrainLod({
+    terrain,
+    heights,
+    extent,
+    material: terrainMat,
+    vertexColor: ch3VertexColor,
+    shadeTerrain,
+    detailed: {
+      isDetailedCell: detailedCell,
+      sampleHeight: terrainSample,
+      farmBounds: { minX: 1414, maxX: 1882, minZ: -236, maxZ: 206 },
+      farmMaterial: fieldMat,
+      farmAttrs: (x, z) => {
+        const mask = farmMask(x, z)
+        return mask ? [fieldCoordinate(x, z), mask, streamDistance(x, z)] : null
+      },
+    },
+  })
   let first = 0
   function flush() {
     if (cursor === first) return
     const geometry = new T.BufferGeometry()
     geometry.setAttribute('position', new T.BufferAttribute(pos.subarray(first, cursor), 3))
-    geometry.setAttribute('color', new T.BufferAttribute(rgb.subarray(first, cursor), 3))
+    const colBytes = new Uint8Array(cursor - first)
+    for (let i = first; i < cursor; i++) colBytes[i - first] = Math.max(0, Math.min(255, Math.round(rgb[i] * 255)))
+    geometry.setAttribute('color', new T.BufferAttribute(colBytes, 3, true))
     shadeTerrain(geometry)
     const patch = new T.Mesh(geometry, terrainMat)
-    geometry.computeBoundingBox()
-    const bounds = geometry.boundingBox!
-    if (bounds.max.x > 1414 && bounds.min.x < 1882 && bounds.max.z > -236 && bounds.min.z < 206) {
-      const data = new Float32Array(cursor-first)
-      for (let i=first;i<cursor;i+=3) {
-        const x=pos[i], z=pos[i+2]
-        const mask=farmMask(x,z)
-        if (!mask) continue
-        data[i-first]=fieldCoordinate(x,z)
-        data[i-first+1]=mask
-        data[i-first+2]=streamDistance(x,z)
-      }
-      geometry.setAttribute('farm',new T.BufferAttribute(data,3))
-      patch.material = fieldMat
-      patch.name = 'irrigated-paddies'
-    }
     patch.receiveShadow = true
+    patch.matrixAutoUpdate = false
+    patch.updateMatrix()
     terrain.add(patch)
     first = cursor
-  }
-
-  for (let ox = -extent; ox < extent; ox += 490) {
-    for (let oz = -extent; oz < extent; oz += 490) {
-      for (let x = ox; x < Math.min(ox + 490, extent); x += 10) {
-        for (let z = oz; z < Math.min(oz + 490, extent); z += 10) {
-          if (detailedCell(x,z)) {
-            const grid: number[][] = []
-            for (let j = 0; j <= 4; j++) for (let i = 0; i <= 4; i++) {
-              const u = x + i * 2.5, v = z + j * 2.5
-              grid.push([u,terrainSample(u,v),v])
-              if (i && j) {
-                const k = grid.length - 1
-                face(grid[k-6],grid[k-1],grid[k-5])
-                face(grid[k-1],grid[k],grid[k-5])
-              }
-            }
-            continue
-          }
-          const a = land(x, z),
-            b = land(x + 10, z),
-            c = land(x + 10, z + 10),
-            d = land(x, z + 10)
-          face(a, d, b)
-          face(d, c, b)
-        }
-      }
-      flush()
-    }
   }
 
   // Underwater rim skirt extending smoothly beneath the open tropical horizon
@@ -635,6 +605,7 @@ export function createChapter3World(scene: T.Scene) {
   const updateGroves = prepareGroves(scene,foliage)
   water.setReflectionHook((active, eye) => {
     updateGroves.forReflection(active, eye)
+    terrainLod.forReflection(active)
     landmarks.forReflectionDetail(active, eye)
   })
   return {
@@ -653,6 +624,7 @@ export function createChapter3World(scene: T.Scene) {
       landmarks.updateRice(camera.position)
       landmarks.updateDetail(camera)
       updateGroves(camera.position)
+      terrainLod.update(camera.position)
       const daylight = 1 - dark
       const nightLevel = Math.max(0, Math.min(1, (dark - 0.35) / 0.45))
       lanternUniforms.clock.value = t
