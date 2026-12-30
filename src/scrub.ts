@@ -1,6 +1,7 @@
 import * as T from 'three'
 import { bake, group, mesh, oval, taperRod } from './shapes'
 import { crown } from './trees'
+import { detailLayer } from './water'
 
 type Region='valley'|'salt'|'islands'
 const {sin,cos,hypot}=Math
@@ -36,7 +37,7 @@ export function shrubBelt(scene:T.Scene, foliage:T.Material, region:Region,
   heights:Float32Array, height:(x:number,z:number)=>number,
   clear:(x:number,z:number,y:number)=>boolean) {
   const n=Math.sqrt(heights.length), half=(n-1)*5
-  const batches=new Map<number,T.Matrix4[]>()
+  const slopeMatrices:T.Matrix4[]=[], snowMatrices:T.Matrix4[]=[]
   const dummy=new T.Object3D(),up=new T.Vector3(0,1,0),normal=new T.Vector3()
   let seed=0x412c
   const rand=()=>((seed=Math.imul(seed,1664525)+1013904223)>>>0)/4294967296
@@ -66,18 +67,17 @@ export function shrubBelt(scene:T.Scene, foliage:T.Material, region:Region,
       dummy.scale.set(size,size*(.69+.49*rand()),size*(.78+.41*rand()))
       dummy.updateMatrix()
       const snowy=region==='valley' && v< -750 && Math.abs(u)<700 && y>75-5*sin(.08*u)
-      const key=Math.floor(u/245)*512+Math.floor(v/245)+(snowy?100000:0)
-      if(!batches.has(key))batches.set(key,[])
-      batches.get(key)!.push(dummy.matrix.clone())
+      ;(snowy?snowMatrices:slopeMatrices).push(dummy.matrix.clone())
     }
   }
   const model=bush(region), tint=new T.Color()
   const winter=region==='valley'?bush(region,true):model
-  for(const [key,matrices] of batches){
-    const snowy=key>50000
+  for(const [snowy,matrices] of [[false,slopeMatrices],[true,snowMatrices]] as const){
+    if(!matrices.length)continue
     const plants=new T.InstancedMesh(snowy?winter:model,foliage,matrices.length)
     plants.name=snowy?'snow-scrub':'slope-scrub'
     plants.castShadow=plants.receiveShadow=true
+    plants.layers.set(detailLayer)
     matrices.forEach((m,i)=>{
       plants.setMatrixAt(i,m)
       tint.setRGB(.68+rand()*.58,.77+rand()*.34,.67+rand()*.48)

@@ -1,4 +1,5 @@
 import { plantGeometry, plantMaterial } from './planting'
+import { detailLayer } from './water'
 import { plume } from './particles'
 import { tropicalFlock } from './flocks'
 import { inlandWater } from './chapter3_water'
@@ -1060,6 +1061,7 @@ export function buildChapter3Landmarks(
   }),shoots.length)
   plants.name='rice-shoots'
   plants.receiveShadow=true
+  plants.layers.set(detailLayer)
   root.add(plants)
   const ripe=plantGeometry('rice'), mat=plantMaterial(weather,126)
   const matrix=new T.Matrix4(), tint=new T.Color(), size=new T.Vector3()
@@ -1069,6 +1071,7 @@ export function buildChapter3Landmarks(
     const grain=new T.InstancedMesh(ripe,mat,plot.length)
     grain.name='rice-panicles'
     grain.receiveShadow=true
+    grain.layers.set(detailLayer)
     grain.count=0
     for(const [x,maturity,z] of plot){
       const scale=.89+.13*sin(index*3.07)+.38*maturity
@@ -1446,10 +1449,7 @@ export function buildChapter3Landmarks(
   }
   for(const site of quarters)buildQuarter(districts[site.region],shops,site)
   shops.build()
-  for (const district of districts) {
-    const batch = bake(district, arch)
-    batch.castShadow = batch.receiveShadow = true
-  }
+  for (const district of districts) shops.bakeDistrict(district)
 
   const dynamicMailTargets = new Map<string, T.Vector3>([['ch3_pinisi_mail', pinisiItem.point]])
 
@@ -1513,6 +1513,8 @@ export function buildChapter3Landmarks(
     items,
     flocks,
     updateRice,
+    updateDetail: shops.updateDetail,
+    forReflectionDetail: shops.forReflection,
     wakeBoats: fleet.wakeBoats,
     dynamicMailTargets,
     animate,

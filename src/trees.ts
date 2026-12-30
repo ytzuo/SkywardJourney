@@ -119,7 +119,10 @@ export function valleyTreeModels() {
   ) {
     const g = group()
     tube(g, barkDark, 0, trunkH * 0.5, 0, trunkTop, trunkBot, trunkH, 5)
+    const far = group()
+    tube(far, barkDark, 0, trunkH * 0.5, 0, trunkTop, trunkBot, trunkH, 5)
     tiers.forEach(([y, r, h, ox, oz, shade], idx) => {
+      tube(far, tintHex(baseColor, shade), ox, y, oz, 0, r * .94, h, sides).rotation.y = idx * .55
       needles(g,tintHex(baseColor,shade*1.12),ox,y,oz,r,h,idx)
       // Scalloped, alternating bough tips break up the triangular outline.
       const tier = tube(g, tintHex(baseColor, shade), ox, y, oz, 0, r, h, sides*2)
@@ -136,7 +139,9 @@ export function valleyTreeModels() {
       tier.rotation.z = ox * 0.22
       tier.rotation.x = -oz * 0.22
     })
-    return bake(g)
+    const tree = bake(g)
+    tree.geometry.userData.distant = bake(far).geometry
+    return tree
   }
 
   // Model 0: Tall slender alpine spruce (0x175746)
@@ -279,7 +284,16 @@ export function snowPineModel() {
     return bake(g)
   }
   const tree=spruce(true)
-  tree.geometry.userData.distant=spruce(false).geometry
+  const mid = spruce(false).geometry
+  tree.geometry.userData.distant = mid
+  const far = group()
+  tube(far,0x493531,0,4.9,0,.09,.51,10.7,5)
+  for (let j=0; j<6; j++) {
+    const f=j/5, y=3.8+6.65*f, radius=3.4-2.65*f
+    tube(far,0x214941,0,y-.55,0,0,radius,2.9,7).rotation.y=j*2.41
+    tube(far,0xe3effa,0,y-.1,0,0,radius*.86,2.62,7).rotation.y=j*2.41
+  }
+  mid.userData.distant = bake(far).geometry
   return tree
 }
 

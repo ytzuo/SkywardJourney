@@ -11,7 +11,7 @@ import { mirrorRoads } from './roads'
 import { railDistance } from './chapter2_line'
 import * as T from 'three'
 import { climate } from './climate'
-import { createWater } from './water'
+import { createWater, detailLayer } from './water'
 import { architecture, landscape, rockFinish } from './surfaces'
 import { group, oval, tube, taperRod, bake, tau } from './shapes'
 import { animateWavers, type Waver } from './people'
@@ -104,6 +104,17 @@ function buildHighlandPineGeo() {
   return bake(g).geometry
 }
 
+// The same clusters and colour patches, with one less subdivision at distance.
+function bakeCluster(g: T.Group) {
+  const proxy = g.clone()
+  for (const child of proxy.children) {
+    if (child instanceof T.Mesh) child.geometry = new T.IcosahedronGeometry(1, 0)
+  }
+  const full = bake(g).geometry
+  full.userData.distant = bake(proxy).geometry
+  return full
+}
+
 function buildHighlandScrubGeo() {
   const g = new T.Group()
   // Lush golden-olive highland tussock grass + purple/amber heather cushions + pebble
@@ -113,7 +124,7 @@ function buildHighlandScrubGeo() {
   blossomPuff(g, 0x9974ad, 0.65, 1.25, -0.55, 1.15, 0.62, 1.1, 0.7, 0.12)
   blossomPuff(g, 0xd8ac48, -0.65, 1.15, 0.75, 1.05, 0.56, 1.0, 1.8, -0.08)
   blossomPuff(g, 0x56606a, -1.65, 0.45, 0.95, 0.95, 0.58, 0.85, 0.5, 0.15)
-  return bake(g).geometry
+  return bakeCluster(g)
 }
 
 function buildOliveTreeGeo() {
@@ -145,7 +156,7 @@ function buildDesertScrubGeo() {
   blossomPuff(g, 0x667b44, 1.35, 0.5, -0.75, 1.25, 0.58, 1.2, 2.3, 0.1)
   blossomPuff(g, 0xc47e48, -0.5, 0.55, 1.1, 1.25, 0.75, 1.1, 0.9, 0.15)
   blossomPuff(g, 0xd89c62, 0.95, 0.42, 1.2, 0.85, 0.52, 0.8, 1.9, -0.12)
-  return bake(g).geometry
+  return bakeCluster(g)
 }
 
 function buildMossyBoulderGeo() {
@@ -156,7 +167,7 @@ function buildMossyBoulderGeo() {
   blossomPuff(g, 0x3e4652, -1.45, 0.62, -0.75, 1.35, 0.88, 1.25, 2.2, 0.1)
   blossomPuff(g, 0x769150, 0.1, 1.85, -0.1, 1.55, 0.55, 1.4, 0.8, 0.06)
   blossomPuff(g, 0x8aa05a, 1.55, 1.3, 0.75, 0.95, 0.42, 0.9, 1.9, -0.08)
-  return bake(g).geometry
+  return bakeCluster(g)
 }
 
 export function createChapter2World(scene: T.Scene) {
@@ -859,6 +870,7 @@ export function createChapter2World(scene: T.Scene) {
     scrubMesh.setMatrixAt(scrubMesh.count++, dummy.matrix)
   }
   scrubMesh.receiveShadow = true
+  scrubMesh.layers.set(detailLayer)
   scene.add(scrubMesh)
 
   // 6c. Sunlit Olive & Umbrella Trees (820 trees blanketing East Crimson Hills & Mirror Lake Shores!)
@@ -901,6 +913,7 @@ export function createChapter2World(scene: T.Scene) {
     desertScrubMesh.setMatrixAt(desertScrubMesh.count++, dummy.matrix)
   }
   desertScrubMesh.receiveShadow = true
+  desertScrubMesh.layers.set(detailLayer)
   scene.add(desertScrubMesh)
 
   // 6f. Sculpted Volcanic Basalt & Mossy Highland Boulder Outcrops (950 clusters across West Plateau & ridges!)
@@ -933,6 +946,7 @@ export function createChapter2World(scene: T.Scene) {
   }
   boulderMesh.castShadow = true
   boulderMesh.receiveShadow = true
+  boulderMesh.layers.set(detailLayer)
   scene.add(boulderMesh)
 
   // Drifting amber-lit cumulus, low valley clouds & high sunlit cirrus wisps
@@ -992,6 +1006,7 @@ export function createChapter2World(scene: T.Scene) {
   const dustGeo = new T.BufferGeometry()
   dustGeo.setAttribute('position', new T.BufferAttribute(dustPos, 3))
   const dust = driftingPoints(dustGeo,uniforms)
+  dust.layers.set(detailLayer)
   scene.add(dust)
 
   const phenomena: PhenomenaLevels = { rainbow: 0, meteors: 0, lanterns: 0, aurora: 0 }
@@ -1019,7 +1034,8 @@ export function createChapter2World(scene: T.Scene) {
   const updateGrass=meadow(scene,uniforms,ch2SurfaceHeight,(x,z)=>abs(z)<920 && isClearLandmark(x,z),true)
   shrubBelt(scene,foliage,'salt',heights,ch2SurfaceHeight,(x,z)=>isClearLandmark(x,z))
   finishGrounding(scene,uniforms,1)
-  const updateGroves = prepareGroves(scene,foliage)
+  const updateGroves = prepareGroves(scene,foliage, [boulderMesh])
+  water.setReflectionHook(updateGroves.forReflection)
   return {
     items: landmarks.items,
     flocks,
@@ -1031,7 +1047,7 @@ export function createChapter2World(scene: T.Scene) {
     phenomena,
     dynamicMailTargets: landmarks.dynamicMailTargets,
     animate(t: number, camera: T.Camera, planePos?: T.Vector3) {
-      const { dark, cloud, step } = weather.update(t, camera)
+      const { dark, cloud, step, refreshReflection } = weather.update(t, camera)
       updateGrass(camera.position)
       updateGroves(camera.position)
       dust.position.set(28 * sin(t * 0.23), 2 * sin(t * 0.6), 6 * cos(t * 0.28))
@@ -1039,7 +1055,7 @@ export function createChapter2World(scene: T.Scene) {
       thermals.animate(t, 1 - dark, !!planePos)
       landmarks.animate(t)
       animateWavers(wavers, t, planePos)
-      water.update(t)
+      water.update(t, refreshReflection)
       clouds.rotation.y = t * 0.009
       clouds.position.y = 2.4 * sin(t * 0.14)
       cloudsLow.rotation.y = t * 0.012

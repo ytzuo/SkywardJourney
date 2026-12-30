@@ -1,4 +1,5 @@
 import * as T from 'three'
+import { detailLayer } from './water'
 
 type Species = 'grass' | 'wheat' | 'rice'
 type Sky = Record<string,T.IUniform>
@@ -78,6 +79,7 @@ export function wheatRows(scene:T.Scene,sky:Sky,height:(x:number,z:number)=>numb
   const crop=new T.InstancedMesh(plantGeometry('wheat'),plantMaterial(sky,240),6000)
   crop.name='wheat-ears'
   crop.receiveShadow=true
+  crop.layers.set(detailLayer)
   crop.count=0
   const dummy=new T.Object3D(), tint=new T.Color()
   for(let row=0;row<10;row++) for(let col=0;col<7;col++){
@@ -107,6 +109,7 @@ export function meadow(scene:T.Scene,sky:Sky,height:(x:number,z:number)=>number,
     const batch=new T.InstancedMesh(geo,mat,480)
     batch.name='meadow'
     batch.receiveShadow=true
+    batch.layers.set(detailLayer)
     batch.count=0
     scene.add(batch)
     return {batch,x:Infinity,z:Infinity}

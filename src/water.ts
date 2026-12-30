@@ -3,6 +3,8 @@ import * as T from 'three'
 import { Reflector } from 'three/addons/objects/Reflector.js'
 import { extent } from './frontier'
 
+export const detailLayer = 1
+
 // PlaneGeometry uses the same triangle diagonal as the terrain. Keep the last
 // shoreline row intact and add a separate outer row for the open ocean.
 function waterGeometry(heights: Float32Array, eastSea: boolean, worldExtent = extent, allAroundSea = false) {
@@ -251,7 +253,11 @@ const fragmentShader = `
       vec2 uv=mirror.xy/mirror.w;
       float distScale=mix(.14,.022,inSalt)+.12*inBay;
       vec2 distortion=vec2(slope.x,slope.y*1.5)*distScale;
-      vec3 rawRefl=sRGBTransferEOTF(texture2D(tDiffuse,clamp(uv+distortion,.002,.998))).rgb;
+      // Fade only the salt mirror near the edge of the cached projection.
+      vec2 projectedUV=uv+distortion;
+      vec2 margin=min(projectedUV,1.-projectedUV);
+      float coverage=smoothstep(.002,.014,min(margin.x,margin.y));
+      vec3 rawRefl=sRGBTransferEOTF(texture2D(tDiffuse,clamp(projectedUV,.002,.998))).rgb;
       vec3 mirrorSkyTint=mix(vec3(.24,.40,.72),vec3(.64,.88,.99),daylight);
       mirrorSkyTint=mix(mirrorSkyTint,vec3(1.,.76,.74),sunset*.55);
       vec3 reflected=mix(rawRefl,rawRefl*mirrorSkyTint*1.12,inSalt*.55);
@@ -259,7 +265,7 @@ const fragmentShader = `
       // Balanced glass-mirror reflectivity so both crisp reflections and crystal-aqua salt polygons shine together
       float saltRefl=clamp(.44+.38*fresnel+.10*sunset-.18*shallows*shallows,0.,.84);
       float seaRefl=clamp(.26+.52*fresnel+.14*sunset,0.,.82);
-      float refl=mix(seaRefl,saltRefl,inSalt);
+      float refl=mix(seaRefl,saltRefl*coverage,inSalt);
       col=mix(col,reflected,refl);
 
       // Crisp crystalline sun sparkle & delicate pearlescent salt-frost shoreline rim
@@ -377,22 +383,44 @@ export function createWater(
   const size = new T.Vector2()
   const frustum = new T.Frustum(),
     clip = new T.Matrix4()
+  let refresh = true, valid = false
+  let reflectionHook: ((active: boolean) => void) | undefined
   surface.onBeforeRender = function (renderer, scene, camera, geometry, material, group) {
     // The water mesh spans the map. Skip its extra scene pass if no wet
     // patch is in view, including upward-looking photos and tight zooms.
     frustum.setFromProjectionMatrix(clip.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse))
-    if (!patches.some((patch) => frustum.intersectsBox(patch))) return
+    if (!patches.some((patch) => frustum.intersectsBox(patch))) {
+      valid = false
+      return
+    }
     renderer.getDrawingBufferSize(size)
     reflectionSize(size)
+    // Reflector owns both the texture and its projector matrix. Keep them
+    // together on a skipped pass, but never sample an uninitialised target.
+    if (valid && !refresh && target.width === size.x && target.height === size.y) return
     target.setSize(size.x, size.y)
     if (!renderer.extensions.has('EXT_color_buffer_float')) target.texture.type = T.UnsignedByteType
-    render.call(this, renderer, scene, camera, geometry, material, group)
+    surface.getReflectionCamera(camera).layers.disable(detailLayer)
+    reflectionHook?.(true)
+    try {
+      render.call(this, renderer, scene, camera, geometry, material, group)
+    } finally {
+      reflectionHook?.(false)
+    }
+    valid = true
   }
-  function update(t: number) {
+  function update(t: number, refreshReflection = true) {
+    refresh = refreshReflection
     clock.value = t
     boats.forEach(({ position, rotation }, i) => {
       wakes[i].set(position.x, position.z, Math.cos(rotation.y), -Math.sin(rotation.y))
     })
   }
-  return { surface, update }
+  return {
+    surface,
+    update,
+    setReflectionHook(hook?: (active: boolean) => void) {
+      reflectionHook = hook
+    },
+  }
 }

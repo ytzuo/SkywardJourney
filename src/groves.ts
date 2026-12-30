@@ -54,21 +54,36 @@ function distantCrown(source: T.BufferGeometry) {
 
 // Instance transforms are static; keep full foliage on the approach and use
 // hysteresis at the edge. Reflection and shadow passes share the same choice.
-export function prepareGroves(scene:T.Scene, foliage:T.Material) {
+export function prepareGroves(scene:T.Scene, foliage:T.Material, extra: T.InstancedMesh[] = []) {
   const sources:T.InstancedMesh[]=[]
   scene.traverse(o=>{
     if(o instanceof T.InstancedMesh && o.material===foliage && o.count && !o.geometry.index &&
       o.geometry.getAttribute('color') && o.geometry.getAttribute('position').count>=720) sources.push(o)
   })
+  sources.push(...extra)
   const proxies=new Map<T.BufferGeometry,T.BufferGeometry>()
-  const batches:{mesh:T.InstancedMesh; full:T.BufferGeometry; low:T.BufferGeometry; bounds:T.Box3}[]=[]
+  const batches:{mesh:T.InstancedMesh; full:T.BufferGeometry; low:T.BufferGeometry; horizon:T.BufferGeometry; bounds:T.Box3}[]=[]
   const mat=new T.Matrix4(),color=new T.Color()
   for(const source of sources) {
     const full=source.geometry
     if(!proxies.has(full)) proxies.set(full,distantCrown(full))
     const low=proxies.get(full)!
-    const dense=full.getAttribute('position').count>4500
-    const span=dense?145:420
+    const horizon: T.BufferGeometry = low.userData.distant ?? low
+    const verts = full.getAttribute('position').count
+    const dense = verts > 4500
+    const baseSpan = verts > 12000 ? 180 : dense ? 240 : 420
+    const target = verts > 12000 ? 28 : dense ? 65 : 90
+    let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity
+    for(let i=0;i<source.count;i++) {
+      source.getMatrixAt(i,mat)
+      const x = mat.elements[12], z = mat.elements[14]
+      if(x<minX) minX=x
+      if(x>maxX) maxX=x
+      if(z<minZ) minZ=z
+      if(z>maxZ) maxZ=z
+    }
+    const area = Math.max(1, (maxX - minX) * (maxZ - minZ))
+    const span = Math.min(480, Math.max(baseSpan, Math.sqrt((area * target) / Math.max(1, source.count))))
     const chunks=new Map<number,number[]>()
     const parent=source.parent!
     source.updateWorldMatrix(true,false)
@@ -87,10 +102,11 @@ export function prepareGroves(scene:T.Scene, foliage:T.Material) {
     for(const ids of chunks.values()) {
       let mesh=source
       if(chunks.size>1) {
-        mesh=new T.InstancedMesh(full,foliage,ids.length)
+        mesh=new T.InstancedMesh(full,source.material,ids.length)
         mesh.castShadow=source.castShadow
         mesh.receiveShadow=source.receiveShadow
         mesh.name=source.name
+        mesh.layers.mask=source.layers.mask
         mesh.applyMatrix4(source.matrix)
         ids.forEach((i,k)=>{
           source.getMatrixAt(i,mat)
@@ -104,15 +120,42 @@ export function prepareGroves(scene:T.Scene, foliage:T.Material) {
       }
       mesh.computeBoundingBox()
       mesh.computeBoundingSphere()
-      batches.push({mesh,full,low,bounds:mesh.boundingBox!.clone().applyMatrix4(source.matrixWorld)})
-      mesh.addEventListener('dispose',()=>{full.dispose(); if(low!==full)low.dispose()})
+      batches.push({mesh,full,low,horizon,bounds:mesh.boundingBox!.clone().applyMatrix4(source.matrixWorld)})
+      mesh.addEventListener('dispose',()=>{full.dispose(); if(low!==full)low.dispose(); if(horizon!==low)horizon.dispose()})
     }
     if(chunks.size>1)parent.remove(source)
   }
-  return (eye:T.Vector3)=>{
-    for(const {mesh,full,low,bounds} of batches) {
+  let reflecting = false
+  const saved: (T.BufferGeometry | undefined)[] = new Array(batches.length)
+  const update = (eye:T.Vector3)=>{
+    for(const {mesh,full,low,horizon,bounds} of batches) {
       const far=full.getAttribute('position').count>4500 ? 205 : 550
-      mesh.geometry=bounds.distanceToPoint(eye)>(mesh.geometry===low?far*.86:far)?low:full
+      const distance = bounds.distanceToPoint(eye)
+      if (distance <= (mesh.geometry===full ? far : far*.86)) mesh.geometry = full
+      else mesh.geometry = distance > (mesh.geometry===horizon ? 560 : 650) ? horizon : low
     }
   }
+  function forReflection(active: boolean) {
+    if (active && !reflecting) {
+      reflecting = true
+      for (let i = 0; i < batches.length; i++) {
+        const { mesh, horizon } = batches[i]
+        if ((mesh.layers.mask & 1) !== 0 && mesh.geometry !== horizon) {
+          saved[i] = mesh.geometry
+          mesh.geometry = horizon
+        } else {
+          saved[i] = undefined
+        }
+      }
+    } else if (!active && reflecting) {
+      reflecting = false
+      for (let i = 0; i < batches.length; i++) {
+        if (saved[i]) {
+          batches[i].mesh.geometry = saved[i]!
+          saved[i] = undefined
+        }
+      }
+    }
+  }
+  return Object.assign(update, { forReflection })
 }

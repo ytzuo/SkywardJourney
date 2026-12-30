@@ -133,7 +133,7 @@ export const matte = new T.MeshStandardMaterial({
   side: T.DoubleSide,
   roughness: 0.9,
 })
-export function bake(g: T.Group, surface?: T.MeshStandardMaterial) {
+export function bakeParts(g: T.Group, surface?: T.MeshStandardMaterial) {
   g.updateWorldMatrix(true, true)
   const inv = g.matrixWorld.clone().invert()
   const parts: T.BufferGeometry[] = []
@@ -164,7 +164,12 @@ export function bake(g: T.Group, surface?: T.MeshStandardMaterial) {
     parts.push(geo)
     o.geometry.dispose()
   })
-  const result = new T.Mesh(mergeGeometries(parts), surface ?? matte)
-  g.clear().add(result)
+  g.clear()
+  return parts
+}
+
+export function bake(g: T.Group, surface?: T.MeshStandardMaterial) {
+  const result = new T.Mesh(mergeGeometries(bakeParts(g, surface)), surface ?? matte)
+  g.add(result)
   return result
 }

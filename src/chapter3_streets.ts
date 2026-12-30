@@ -2,11 +2,49 @@ import { arcade,frontage,stairs,wallLight } from './frontage'
 import { mark } from './grounding'
 import { deckHeight, islandHome, type Style } from './chapter3_villages'
 import * as T from 'three'
-import { bake, box, group } from './shapes'
+import { bake, bakeParts, box, group } from './shapes'
 import { finish } from './surfaces'
 import { straitsHouse } from './chapter3_houses'
 import { addPalmTree } from './trees'
 import { ch3SurfaceHeight as height, quarterEdge, hamlets, type quarters } from './chapter3_terrain'
+
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
+
+// Put small, complete ornaments last. One contiguous draw range can then
+// omit them without duplicating the vertex buffers or cutting any faces.
+function hasLitFinish(part: T.BufferGeometry) {
+  const finish = part.getAttribute('finish')
+  if (!finish) return false
+  // surfaces.ts stores the material kind in the third component.
+  for (let i = 0; i < finish.count; i++)
+    if (finish.getZ(i) === 6) return true
+  return false
+}
+
+function facade(parts: T.BufferGeometry[]) {
+  const shell: T.BufferGeometry[] = [], detail: T.BufferGeometry[] = []
+  const size = new T.Vector3()
+  let shellCount = 0
+  for (const part of parts) {
+    if (!part.boundingBox) part.computeBoundingBox()
+    part.boundingBox!.getSize(size)
+    if (Math.max(size.x, size.y, size.z) < 1.45 && !hasLitFinish(part)) detail.push(part)
+    else {
+      shell.push(part)
+      shellCount += part.attributes.position.count
+    }
+  }
+  const geometry = mergeGeometries(shell.concat(detail))
+  geometry.userData.shellCount = shellCount || geometry.attributes.position.count
+  return geometry
+}
+
+function updateFacade(geometry: T.BufferGeometry, distance: number) {
+  // Hysteresis keeps the whole street from flickering at the transition.
+  const threshold = geometry.drawRange.count === Infinity ? 350 : 310
+  geometry.setDrawRange(0, distance > threshold ? geometry.userData.shellCount : Infinity)
+}
+
 
 // Share the detailed shutters, reliefs and joinery across each district.
 export function arcadeStreet(root: T.Object3D, arch: T.MeshStandardMaterial) {
@@ -16,7 +54,7 @@ export function arcadeStreet(root: T.Object3D, arch: T.MeshStandardMaterial) {
     finish(box(unit,0x938672,0,-1.6,0,14.4,3.2,10),'stone')
     straitsHouse(unit,14,10,8.4 + (i%3)*0.93,i+3,wall,
       [0x335958,0x714438,0x405567][i%3],[0x914e36,0x775042,0x785a49][i%3],i%2===0)
-    return bake(unit,arch).geometry
+    return facade(bakeParts(unit,arch))
   })
   const batches = new Map<T.Object3D, Map<T.BufferGeometry,T.Matrix4[]>>()
   const homes = new Map<string,T.BufferGeometry>()
@@ -63,6 +101,7 @@ export function arcadeStreet(root: T.Object3D, arch: T.MeshStandardMaterial) {
     }
     rows.get(geometry)!.push(mat)
   }
+  const streets = new Map<T.BufferGeometry, T.Box3[]>()
   function build() {
     for (const rows of batches.values()) rows.forEach((matrices,geometry)=>{
       const batch = new T.InstancedMesh(geometry,arch,matrices.length)
@@ -75,10 +114,65 @@ export function arcadeStreet(root: T.Object3D, arch: T.MeshStandardMaterial) {
         }
       })
       batch.castShadow = batch.receiveShadow = true
+      if (batch.name === 'straits-row') {
+        batch.computeBoundingBox()
+        // Shared geometry needs the full range if any of its rows is nearby.
+        const bounds = streets.get(geometry) ?? []
+        bounds.push(batch.boundingBox!)
+        streets.set(geometry, bounds)
+      }
       root.add(batch)
     })
   }
-  return {place,build}
+  // The old district-wide meshes forced even streets behind the camera
+  // through all three passes. Keep each primitive in a single spatial tile.
+  function bakeDistrict(district: T.Group) {
+    const tiles = new Map<string, T.BufferGeometry[]>()
+    const center = new T.Vector3()
+    for (const part of bakeParts(district, arch)) {
+      part.computeBoundingBox()
+      part.boundingBox!.getCenter(center)
+      const key = Math.floor(center.x / 160) + ',' + Math.floor(center.z / 160)
+      if (!tiles.has(key)) tiles.set(key, [])
+      tiles.get(key)!.push(part)
+    }
+    for (const parts of tiles.values()) {
+      const geometry = facade(parts)
+      const batch = new T.Mesh(geometry, arch)
+      batch.castShadow = batch.receiveShadow = true
+      district.add(batch)
+      geometry.computeBoundingBox()
+      streets.set(geometry, [geometry.boundingBox!])
+    }
+  }
+
+  function updateDetail(camera: T.Camera) {
+    // Account for the narrower photo lens. Districts and rows use world coordinates.
+    const scale = Math.min(1, 2 / camera.projectionMatrix.elements[5])
+    for (const [geometry, boxes] of streets) {
+      let nearest = Infinity
+      for (const bounds of boxes)
+        nearest = Math.min(nearest, bounds.distanceToPoint(camera.position))
+      updateFacade(geometry, nearest * scale)
+    }
+  }
+  let reflecting = false
+  const savedRanges = new Map<T.BufferGeometry, number>()
+  function forReflection(active: boolean) {
+    if (active && !reflecting) {
+      reflecting = true
+      savedRanges.clear()
+      for (const geometry of streets.keys()) {
+        savedRanges.set(geometry, geometry.drawRange.count)
+        geometry.setDrawRange(0, geometry.userData.shellCount)
+      }
+    } else if (!active && reflecting) {
+      reflecting = false
+      for (const [geometry, count] of savedRanges) geometry.setDrawRange(0, count)
+      savedRanges.clear()
+    }
+  }
+  return {place, build, bakeDistrict, updateDetail, forReflection}
 }
 
 // Stone streets follow the same triangulated surface as the foundations.

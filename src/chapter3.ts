@@ -447,22 +447,15 @@ export function createChapter3World(scene: T.Scene) {
   }
 
   function addInstanced(geo: T.BufferGeometry, matrices: T.Matrix4[]) {
-    const chunks = new Map<string,T.Matrix4[]>()
-    for (const mat of matrices) {
-      const key = Math.floor(mat.elements[12]/400)+','+Math.floor(mat.elements[14]/400)
-      if (!chunks.has(key)) chunks.set(key,[])
-      chunks.get(key)!.push(mat)
-    }
-    for (const instances of chunks.values()) {
-      const m = new T.InstancedMesh(geo, foliage, instances.length)
-      instances.forEach((mat,i) => {
-        m.setMatrixAt(i,mat)
-        const v = 0.7 + (i * 0.618 % 1)*0.5
-        m.setColorAt(i,new T.Color(v,0.55+v*0.46,1.2-v*0.31))
-      })
-      m.castShadow = m.receiveShadow = true
-      scene.add(m)
-    }
+    if (!matrices.length) return
+    const m = new T.InstancedMesh(geo, foliage, matrices.length)
+    matrices.forEach((mat,i) => {
+      m.setMatrixAt(i,mat)
+      const v = 0.7 + (i * 0.618 % 1)*0.5
+      m.setColorAt(i,new T.Color(v,0.55+v*0.46,1.2-v*0.31))
+    })
+    m.castShadow = m.receiveShadow = true
+    scene.add(m)
   }
   const dipterocarp = new T.Group()
   // Keep a connected trunk and seven distinct crowns in the distance.
@@ -627,6 +620,10 @@ export function createChapter3World(scene: T.Scene) {
     farmMask(x,z)<.02 && isClearForTree(x,z,h,.88))
   finishGrounding(scene,uniforms,2)
   const updateGroves = prepareGroves(scene,foliage)
+  water.setReflectionHook((active) => {
+    updateGroves.forReflection(active)
+    landmarks.forReflectionDetail(active)
+  })
   return {
     items: landmarks.items,
     flocks: landmarks.flocks,
@@ -638,9 +635,10 @@ export function createChapter3World(scene: T.Scene) {
     phenomena,
     dynamicMailTargets: landmarks.dynamicMailTargets,
     animate(t: number, camera: T.Camera, planePos?: T.Vector3) {
-      const { dark, cloud, step, mist, rain } = weather.update(t, camera)
+      const { dark, cloud, step, mist, rain, refreshReflection } = weather.update(t, camera)
       updateGrass(camera.position)
       landmarks.updateRice(camera.position)
+      landmarks.updateDetail(camera)
       updateGroves(camera.position)
       const daylight = 1 - dark
       const nightLevel = Math.max(0, Math.min(1, (dark - 0.35) / 0.45))
@@ -650,7 +648,7 @@ export function createChapter3World(scene: T.Scene) {
       thermals.animate(t, daylight, !!planePos)
       landmarks.animate(t, daylight, planePos, mist + .5*rain)
       animateWavers(wavers, t, planePos)
-      water.update(t)
+      water.update(t, refreshReflection)
 
       clouds.rotation.y = t * 0.009
       clouds.position.y = 2.4 * sin(t * 0.14)

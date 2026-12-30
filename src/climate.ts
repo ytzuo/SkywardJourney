@@ -1,6 +1,7 @@
 import { rainField } from './particles'
 import { detailTexture } from './detailTexture'
 import { extent } from './frontier'
+import { detailLayer } from './water'
 import * as T from 'three'
 import { matte, tau } from './shapes'
 
@@ -42,6 +43,7 @@ export function climate(scene: T.Scene, worldExtent = extent, allowAurora = true
   const options = { period: 0, forecast: 0 }
   const light = new T.DirectionalLight()
   light.castShadow = true
+  light.shadow.autoUpdate = false
   const shadowSize = 2048
   const shadowRange = 460
   light.shadow.mapSize.set(shadowSize, shadowSize)
@@ -174,6 +176,7 @@ export function climate(scene: T.Scene, worldExtent = extent, allowAurora = true
       `)
   }
   const drops = rainField(uniforms)
+  drops.layers.set(detailLayer)
   scene.add(drops)
   const tint = new T.Color(),
     mistTint = new T.Color(0xc1d1df)
@@ -185,7 +188,35 @@ export function climate(scene: T.Scene, worldExtent = extent, allowAurora = true
   const camFwd = new T.Vector3()
   const focus = new T.Vector3()
   const texelWorld = (shadowRange * 2) / shadowSize
+  // Reuse each secondary pass for at most one frame. Camera cuts, paused
+  // photo framing and changes to the sky need both passes immediately.
+  const previousEye = new T.Vector3()
+  const previousRotation = new T.Quaternion()
+  let previousScale = 0
+  let previousTime = -Infinity, previousPeriod = -1, previousForecast = -1
+  let shadowTurn = false
+  let previousWallTime = -Infinity
   function update(t: number, camera: T.Camera) {
+    camera.layers.enable(detailLayer)
+    // Simulation dt is capped at 60 ms. Detect long suspensions independently.
+    const now = performance.now()
+    const steady = t > previousTime && t - previousTime <= 0.1 &&
+      now - previousWallTime < 500 &&
+      previousEye.distanceToSquared(camera.position) < 9 &&
+      Math.abs(previousRotation.dot(camera.quaternion)) > 0.9998 &&
+      Math.abs(previousScale - camera.projectionMatrix.elements[5]) < 0.02 &&
+      previousPeriod === options.period && previousForecast === options.forecast
+    shadowTurn = steady && !shadowTurn
+    if (!steady || shadowTurn) light.shadow.needsUpdate = true
+    const refreshReflection = !shadowTurn
+    previousEye.copy(camera.position)
+    previousRotation.copy(camera.quaternion)
+    previousScale = camera.projectionMatrix.elements[5]
+    previousTime = t
+    previousWallTime = now
+    previousPeriod = options.period
+    previousForecast = options.forecast
+
     const {
       phase,
       daylight: d,
@@ -263,7 +294,7 @@ export function climate(scene: T.Scene, worldExtent = extent, allowAurora = true
     drops.visible = r > 0.001
     drops.geometry.instanceCount=Math.ceil(3200*r)
 
-    return { dark: 1 - d, rain: r, cloud: c, mist, step }
+    return { dark: 1 - d, rain: r, cloud: c, mist, step, refreshReflection }
   }
   return { options, uniforms, foliage, cloudMaterial, update }
 }

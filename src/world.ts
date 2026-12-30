@@ -926,6 +926,7 @@ export function valley(scene: T.Scene) {
     hypot(x-119,z-105)>29 && hypot(x+155,z-100)>29 && hypot(x-75,z-402)>30)
   finishGrounding(scene,uniforms,0)
   const updateGroves=prepareGroves(scene,foliage)
+  water.setReflectionHook(updateGroves.forReflection)
   const updateGrass=meadow(scene,uniforms,surfaceHeight,(x,z,y)=>!(z< -740 && Math.abs(x)<708 && y>69) && !settled(x,z,1) && !valleyRoads.near(x,z,5))
   const updateWheat=wheatRows(scene,uniforms,surfaceHeight)
   return {
@@ -938,7 +939,7 @@ export function valley(scene: T.Scene) {
     cloudMist,
     phenomena: phenomena.state,
     animate(t: number, camera: T.Camera, planePos?: T.Vector3) {
-      const { dark, rain, cloud, mist, step } = weather.update(t, camera)
+      const { dark, rain, cloud, mist, step, refreshReflection } = weather.update(t, camera)
       updateGroves(camera.position)
       updateGrass(camera.position)
       updateWheat(camera.position)
@@ -994,7 +995,7 @@ export function valley(scene: T.Scene) {
       coralSloop.animate(t)
       sloop.point.copy(coralSloop.boat.position)
       sloop.point.y += 14
-      water.update(t)
+      water.update(t, refreshReflection)
       blades.rotation.z = t * 0.47 + 0.6
       clouds.rotation.y = t * 0.0095
       clouds.position.y = 2.6 * sin(t * 0.14)
