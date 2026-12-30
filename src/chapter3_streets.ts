@@ -67,7 +67,7 @@ export function arcadeStreet(root: T.Object3D, arch: T.MeshStandardMaterial) {
       if (!homes.has(key)) {
         const unit = new T.Group()
         islandHome(unit, style, design)
-        geometry=bake(unit,arch).geometry
+        geometry=facade(bakeParts(unit,arch))
         geometry.name=key
         homes.set(key,geometry)
       }
@@ -114,7 +114,7 @@ export function arcadeStreet(root: T.Object3D, arch: T.MeshStandardMaterial) {
         }
       })
       batch.castShadow = batch.receiveShadow = true
-      if (batch.name === 'straits-row') {
+      if (geometry.userData.shellCount && geometry.userData.shellCount < geometry.attributes.position.count) {
         batch.computeBoundingBox()
         // Shared geometry needs the full range if any of its rows is nearby.
         const bounds = streets.get(geometry) ?? []

@@ -29,25 +29,62 @@ function waterGeometry(heights: Float32Array, eastSea: boolean, worldExtent = ex
     for (let i = 0; i <= cells; i++) vertices.setY(i, farEdge)
   }
   lake.setAttribute('depthBelow', new T.BufferAttribute(depth, 1))
-  const indices = lake.index!.array
+  const rows = cells + 1
+  const done = new Uint8Array(cells * rows)
   const wet: number[] = []
   const patches = new Map<number, T.Box3>()
   const point = new T.Vector3()
-  for (let i = 0; i < indices.length; i += 3) {
-    const a = indices[i],
-      b = indices[i + 1],
-      c = indices[i + 2]
-    if (Math.max(depth[a], depth[b], depth[c]) <= 0) continue
-    wet.push(a, b, c)
-    const key = Math.floor(a / stride / 16) * stride + Math.floor((a % stride) / 16)
+  const addPatchPt = (key: number, n: number) => {
     let patch = patches.get(key)
     if (!patch) {
       patch = new T.Box3()
       patches.set(key, patch)
     }
-    for (let j = i; j < i + 3; j++) {
-      const n = indices[j]
-      patch.expandByPoint(point.set(vertices.getX(n), 0, -vertices.getY(n)))
+    patch.expandByPoint(point.set(vertices.getX(n), 0, -vertices.getY(n)))
+  }
+  // Merge interior flat deep-ocean blocks (depth >= 14m including 1-vertex halo)
+  // into single quads; shoreline, shallow and outer skirt cells keep exact diagonals.
+  const canMerge = (r0: number, c0: number, size: number) => {
+    for (let r = r0; r < r0 + size; r++)
+      for (let c = c0; c < c0 + size; c++)
+        if (done[r * cells + c]) return false
+    for (let r = r0 - 1; r <= r0 + size + 1; r++) {
+      for (let c = c0 - 1; c <= c0 + size + 1; c++) {
+        if (depth[r * stride + c] < 14) return false
+      }
+    }
+    return true
+  }
+  for (const size of [8, 4]) {
+    for (let r0 = 1; r0 + size <= cells - 1; r0 += size) {
+      for (let c0 = 1; c0 + size <= cells - 1; c0 += size) {
+        if (!canMerge(r0, c0, size)) continue
+        const tl = r0 * stride + c0
+        const tr = tl + size
+        const bl = (r0 + size) * stride + c0
+        const br = bl + size
+        wet.push(tl, bl, tr, bl, br, tr)
+        const key = Math.floor(r0 / 16) * stride + Math.floor(c0 / 16)
+        addPatchPt(key, tl); addPatchPt(key, tr); addPatchPt(key, bl); addPatchPt(key, br)
+        for (let r = r0; r < r0 + size; r++)
+          for (let c = c0; c < c0 + size; c++)
+            done[r * cells + c] = 1
+      }
+    }
+  }
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cells; c++) {
+      if (done[r * cells + c]) continue
+      const tl = r * stride + c
+      const tr = tl + 1
+      const bl = tl + stride
+      const br = bl + 1
+      const key = Math.floor(tl / stride / 16) * stride + Math.floor((tl % stride) / 16)
+      for (const [a, b, d] of [[tl, bl, tr], [bl, br, tr]]) {
+        if (Math.max(depth[a], depth[b], depth[d]) <= 0) continue
+        wet.push(a, b, d)
+        addPatchPt(key, a); addPatchPt(key, b); addPatchPt(key, d)
+      }
     }
   }
   lake.setIndex(wet)

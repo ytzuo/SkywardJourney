@@ -305,6 +305,7 @@ function mountChapter(id: ChapterId, startFlight = false, sector = 0) {
     chaseYaw = flight.yaw
     setMode('home')
   }
+  renderer.compile(scene, cam)
 }
 
 function equipSmokeStyle(id: SmokeStyleId) {

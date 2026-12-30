@@ -131,6 +131,7 @@ export const matte = new T.MeshStandardMaterial({
   vertexColors: true,
   flatShading: false,
   side: T.DoubleSide,
+  shadowSide: T.FrontSide,
   roughness: 0.9,
 })
 export function bakeParts(g: T.Group, surface?: T.MeshStandardMaterial) {

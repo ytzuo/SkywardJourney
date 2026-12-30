@@ -55,6 +55,8 @@ const grain = pigment()
 type Sky = Record<string, T.IUniform>
 function painted(uniforms: Sky, key: string, vertex: 'position' | 'finish', fragment: string, farm = false) {
   const m = matte.clone()
+  if (vertex === 'finish') m.shadowSide = T.FrontSide
+  else m.shadowSide = T.DoubleSide
   m.customProgramCacheKey = () => key
   m.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms,{streetIndex:{value:null},streetMap:{value:null},
@@ -318,29 +320,119 @@ export function rockFinish(mesh: T.Mesh, kind: 'sandstone' | 'basalt') {
 }
 
 export function finish(mesh: T.Mesh<T.BoxGeometry | T.CylinderGeometry>, kind: keyof typeof finishes) {
-  // Profile actual clay ribs across the ridge. Only broad thin roof sheets
-  // receive extra segments. Gable ends, fascia and zinc sheets stay flat.
-  let acrossZ = false
+  // Profile actual clay ribs across the ridge only on the visible top surface
+  // and ribbed eave lips; bottom and flat gable ends stay 2 triangles each.
   if (kind === 'tile' && mesh.geometry instanceof T.BoxGeometry) {
-    const {width:w,height:h,depth:d}=mesh.geometry.parameters
-    if (Math.min(w,d)>1.4 && Math.max(w,d)>3 && h<1.25) {
-      acrossZ=d>w
-      const count=Math.min(48,Math.max(4,Math.round(Math.max(w,d)/0.68)))
-      const sheet=new T.BoxGeometry(w,h,d,acrossZ?1:count*4,1,acrossZ?count*4:1)
-      const {position,normal}=sheet.attributes
-      for(let i=0;i<position.count;i++) {
-        if(position.getY(i)<0) continue
-        const u=acrossZ ? position.getZ(i)/d : position.getX(i)/w
-        const angle=(u+.5)*count*Math.PI*2
-        position.setY(i,h*.5+.081*(1-Math.cos(angle)))
-        if(normal.getY(i)>.9) {
-          const slope=-.081*Math.sin(angle)*count*2*Math.PI/Math.max(w,d)
-          const len=Math.hypot(1,slope)
-          normal.setXYZ(i,acrossZ?0:slope/len,1/len,acrossZ?slope/len:0)
-        }
+    const { width: w, height: h, depth: d } = mesh.geometry.parameters
+    if (Math.min(w, d) > 1.4 && Math.max(w, d) > 3 && h < 1.25) {
+      const acrossZ = d > w
+      const span = acrossZ ? d : w
+      const count = Math.min(48, Math.max(4, Math.round(span / 0.68)))
+      const segs = count * 2
+      const hx = w * 0.5, hy = h * 0.5, hz = d * 0.5
+      const pos: number[] = [], nrm: number[] = [], uv: number[] = [], det: number[] = [], idx: number[] = []
+      const pushV = (x: number, y: number, z: number, nx: number, ny: number, nz: number, u: number, v: number, du: number, dv: number) => {
+        pos.push(x, y, z); nrm.push(nx, ny, nz); uv.push(u, v); det.push(du, dv, finishes.tile)
+        return pos.length / 3 - 1
       }
+      const ribY = (t: number) => hy + 0.081 * (1 - Math.cos(t * count * Math.PI * 2))
+      const ribSlope = (t: number) => (-0.081 * Math.sin(t * count * Math.PI * 2) * count * Math.PI * 2) / span
+      if (!acrossZ) {
+        const topBase = pos.length / 3
+        for (let k = 0; k <= segs; k++) {
+          const t = k / segs, x = -hx + t * w, y = ribY(t), sl = ribSlope(t), len = Math.hypot(1, sl)
+          pushV(x, y, -hz, sl / len, 1 / len, 0, t, 1, t * w, d)
+          pushV(x, y, hz, sl / len, 1 / len, 0, t, 0, t * w, 0)
+        }
+        for (let k = 0; k < segs; k++) {
+          const a = topBase + 2 * k
+          idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2)
+        }
+        // Bottom (-Y)
+        const b0 = pushV(-hx, -hy, -hz, 0, -1, 0, 0, 0, 0, 0)
+        const b1 = pushV(hx, -hy, -hz, 0, -1, 0, 1, 0, w, 0)
+        const b2 = pushV(-hx, -hy, hz, 0, -1, 0, 0, 1, 0, d)
+        const b3 = pushV(hx, -hy, hz, 0, -1, 0, 1, 1, w, d)
+        idx.push(b0, b1, b2, b1, b3, b2)
+        // Front ribbed lip (+Z) & Back ribbed lip (-Z)
+        for (const s of [1, -1]) {
+          const base = pos.length / 3
+          const z = s * hz
+          for (let k = 0; k <= segs; k++) {
+            const t = k / segs, x = -hx + t * w, y = ribY(t)
+            pushV(x, y, z, 0, 0, s, t, 1, t * w, h)
+            pushV(x, -hy, z, 0, 0, s, t, 0, t * w, 0)
+          }
+          for (let k = 0; k < segs; k++) {
+            const a = base + 2 * k
+            if (s > 0) idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2)
+            else idx.push(a, a + 2, a + 1, a + 1, a + 2, a + 3)
+          }
+        }
+        // Flat gable/ridge ends (+X, -X)
+        const px0 = pushV(hx, -hy, hz, 1, 0, 0, 0, 0, 0, 0)
+        const px1 = pushV(hx, -hy, -hz, 1, 0, 0, 1, 0, d, 0)
+        const px2 = pushV(hx, hy, hz, 1, 0, 0, 0, 1, 0, h)
+        const px3 = pushV(hx, hy, -hz, 1, 0, 0, 1, 1, d, h)
+        idx.push(px0, px1, px2, px1, px3, px2)
+        const nx0 = pushV(-hx, -hy, -hz, -1, 0, 0, 0, 0, 0, 0)
+        const nx1 = pushV(-hx, -hy, hz, -1, 0, 0, 1, 0, d, 0)
+        const nx2 = pushV(-hx, hy, -hz, -1, 0, 0, 0, 1, 0, h)
+        const nx3 = pushV(-hx, hy, hz, -1, 0, 0, 1, 1, d, h)
+        idx.push(nx0, nx1, nx2, nx1, nx3, nx2)
+      } else {
+        const topBase = pos.length / 3
+        for (let k = 0; k <= segs; k++) {
+          const t = k / segs, z = -hz + t * d, y = ribY(t), sl = ribSlope(t), len = Math.hypot(1, sl)
+          pushV(-hx, y, z, 0, 1 / len, sl / len, 0, 1 - t, t * d, 0)
+          pushV(hx, y, z, 0, 1 / len, sl / len, 1, 1 - t, t * d, w)
+        }
+        for (let k = 0; k < segs; k++) {
+          const a = topBase + 2 * k
+          idx.push(a, a + 2, a + 1, a + 1, a + 2, a + 3)
+        }
+        // Bottom (-Y)
+        const b0 = pushV(-hx, -hy, -hz, 0, -1, 0, 0, 0, 0, 0)
+        const b1 = pushV(hx, -hy, -hz, 0, -1, 0, 1, 0, w, 0)
+        const b2 = pushV(-hx, -hy, hz, 0, -1, 0, 0, 1, 0, d)
+        const b3 = pushV(hx, -hy, hz, 0, -1, 0, 1, 1, w, d)
+        idx.push(b0, b1, b2, b1, b3, b2)
+        // Side ribbed lips (+X, -X)
+        for (const s of [1, -1]) {
+          const base = pos.length / 3
+          const x = s * hx
+          for (let k = 0; k <= segs; k++) {
+            const t = k / segs, z = -hz + t * d, y = ribY(t)
+            pushV(x, y, z, s, 0, 0, t, 1, t * d, h)
+            pushV(x, -hy, z, s, 0, 0, t, 0, t * d, 0)
+          }
+          for (let k = 0; k < segs; k++) {
+            const a = base + 2 * k
+            if (s > 0) idx.push(a, a + 2, a + 1, a + 1, a + 2, a + 3)
+            else idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2)
+          }
+        }
+        // Flat ends (+Z, -Z)
+        const pz0 = pushV(-hx, -hy, hz, 0, 0, 1, 0, 0, 0, 0)
+        const pz1 = pushV(hx, -hy, hz, 0, 0, 1, 1, 0, w, 0)
+        const pz2 = pushV(-hx, hy, hz, 0, 0, 1, 0, 1, 0, h)
+        const pz3 = pushV(hx, hy, hz, 0, 0, 1, 1, 1, w, h)
+        idx.push(pz0, pz1, pz2, pz1, pz3, pz2)
+        const nz0 = pushV(hx, -hy, -hz, 0, 0, -1, 0, 0, 0, 0)
+        const nz1 = pushV(-hx, -hy, -hz, 0, 0, -1, 1, 0, w, 0)
+        const nz2 = pushV(hx, hy, -hz, 0, 0, -1, 0, 1, 0, h)
+        const nz3 = pushV(-hx, hy, -hz, 0, 0, -1, 1, 1, w, h)
+        idx.push(nz0, nz1, nz2, nz1, nz3, nz2)
+      }
+      const sheet = new T.BufferGeometry()
+      sheet.setAttribute('position', new T.Float32BufferAttribute(pos, 3))
+      sheet.setAttribute('normal', new T.Float32BufferAttribute(nrm, 3))
+      sheet.setAttribute('uv', new T.Float32BufferAttribute(uv, 2))
+      sheet.setAttribute('finish', new T.Float32BufferAttribute(det, 3))
+      sheet.setIndex(idx)
       mesh.geometry.dispose()
-      mesh.geometry=sheet
+      ;(mesh as T.Mesh<T.BufferGeometry>).geometry = sheet
+      return mesh
     }
   }
   const geo = mesh.geometry
@@ -361,10 +453,6 @@ export function finish(mesh: T.Mesh<T.BoxGeometry | T.CylinderGeometry>, kind: k
     }
     detail[3 * i] = uv.getX(i) * w
     detail[3 * i + 1] = uv.getY(i) * h
-    if (acrossZ && geo.attributes.normal.getY(i)>.5) {
-      detail[3*i] = uv.getY(i)*h
-      detail[3*i+1] = uv.getX(i)*w
-    }
     detail[3 * i + 2] = finishes[kind]
   }
   geo.setAttribute('finish', new T.BufferAttribute(detail, 3))

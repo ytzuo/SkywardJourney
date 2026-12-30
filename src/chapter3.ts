@@ -479,7 +479,20 @@ export function createChapter3World(scene: T.Scene) {
     if(i<4)taperRod(dipterocarp,0x614331,.41,.78,[.22,3,0],[x*.51,-.8,z*.51],6)
   }
   const rainforest=bake(dipterocarp).geometry
-  rainforest.userData.distant=bake(silhouette).geometry
+  const midRainforest=bake(silhouette).geometry
+  const horizonSil=group()
+  taperRod(horizonSil,0x634730,.85,.38,[0,-1,0],[0,12,0],4)
+  for(const [hx,hy,hz,sx,sy,sz,col] of [
+    [-1.4,12.2,0.6,5.8,3.6,5.2,0x317143],
+    [1.8,14.0,-0.8,5.1,3.2,4.7,0x488345],
+  ] as const){
+    const puff=new T.Mesh(new T.IcosahedronGeometry(1,0),new T.MeshStandardMaterial({color:col}))
+    puff.position.set(hx,hy,hz)
+    puff.scale.set(sx,sy,sz)
+    horizonSil.add(puff)
+  }
+  midRainforest.userData.distant=bake(horizonSil).geometry
+  rainforest.userData.distant=midRainforest
   addInstanced(rainforest,crowns)
   addInstanced(palmGeo, palmMatrices)
   addInstanced(jungleGeo, jungleMatrices)

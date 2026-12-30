@@ -2,14 +2,14 @@ import * as T from 'three'
 
 // Collapse dense crowns into a shared distant mesh. Average within each voxel
 // instead of snapping to grid centres so twigs do not grow boxy silhouettes.
-function distantCrown(source: T.BufferGeometry) {
-  if(source.userData.distant) return source.userData.distant as T.BufferGeometry
+function distantCrown(source: T.BufferGeometry, grid = 7): T.BufferGeometry {
+  if(grid === 7 && source.userData.distant) return source.userData.distant as T.BufferGeometry
   const p=source.getAttribute('position'), col=source.getAttribute('color')
   source.computeBoundingBox()
   const {min,max}=source.boundingBox!
   const remap:number[]=[], vertices:number[]=[], colors:number[]=[], weights:number[]=[]
   const cell=new Map<number,number>()
-  const coord=(v:number,a:number,b:number)=>Math.floor(7*(v-a)/Math.max(.001,b-a))
+  const coord=(v:number,a:number,b:number)=>Math.floor(grid*(v-a)/Math.max(.001,b-a))
   for(let i=0;i<p.count;i++) {
     const x=p.getX(i),y=p.getY(i),z=p.getZ(i)
     const key=coord(x,min.x,max.x)+16*coord(y,min.y,max.y)+256*coord(z,min.z,max.z)
@@ -66,7 +66,17 @@ export function prepareGroves(scene:T.Scene, foliage:T.Material, extra: T.Instan
   const mat=new T.Matrix4(),color=new T.Color()
   for(const source of sources) {
     const full=source.geometry
-    if(!proxies.has(full)) proxies.set(full,distantCrown(full))
+    if(!proxies.has(full)) {
+      const proxy = distantCrown(full, 7)
+      if (!proxy.userData.distant) {
+        const triCount = (proxy.index ? proxy.index.count : proxy.getAttribute('position').count) / 3
+        if (triCount > 180) {
+          const coarse = distantCrown(full, 4)
+          if (coarse !== full && coarse !== proxy) proxy.userData.distant = coarse
+        }
+      }
+      proxies.set(full, proxy)
+    }
     const low=proxies.get(full)!
     const horizon: T.BufferGeometry = low.userData.distant ?? low
     const verts = full.getAttribute('position').count
