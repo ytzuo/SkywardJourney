@@ -137,6 +137,7 @@ export function prepareGroves(scene:T.Scene, foliage:T.Material, extra: T.Instan
   }
   let reflecting = false
   const saved: (T.BufferGeometry | undefined)[] = new Array(batches.length)
+  const savedVis: (boolean | undefined)[] = new Array(batches.length)
   const update = (eye:T.Vector3)=>{
     for(const {mesh,full,low,horizon,bounds} of batches) {
       const far=full.getAttribute('position').count>4500 ? 205 : 550
@@ -145,16 +146,27 @@ export function prepareGroves(scene:T.Scene, foliage:T.Material, extra: T.Instan
       else mesh.geometry = distance > (mesh.geometry===horizon ? 560 : 650) ? horizon : low
     }
   }
-  function forReflection(active: boolean) {
+  function forReflection(active: boolean, eye?: T.Vector3) {
     if (active && !reflecting) {
       reflecting = true
       for (let i = 0; i < batches.length; i++) {
-        const { mesh, horizon } = batches[i]
-        if ((mesh.layers.mask & 1) !== 0 && mesh.geometry !== horizon) {
-          saved[i] = mesh.geometry
-          mesh.geometry = horizon
+        const { mesh, horizon, bounds } = batches[i]
+        if ((mesh.layers.mask & 1) !== 0) {
+          if (eye && bounds.distanceToPoint(eye) > 1750) {
+            savedVis[i] = mesh.visible
+            mesh.visible = false
+            saved[i] = undefined
+          } else if (mesh.geometry !== horizon) {
+            saved[i] = mesh.geometry
+            mesh.geometry = horizon
+            savedVis[i] = undefined
+          } else {
+            saved[i] = undefined
+            savedVis[i] = undefined
+          }
         } else {
           saved[i] = undefined
+          savedVis[i] = undefined
         }
       }
     } else if (!active && reflecting) {
@@ -163,6 +175,10 @@ export function prepareGroves(scene:T.Scene, foliage:T.Material, extra: T.Instan
         if (saved[i]) {
           batches[i].mesh.geometry = saved[i]!
           saved[i] = undefined
+        }
+        if (savedVis[i] !== undefined) {
+          batches[i].mesh.visible = savedVis[i]!
+          savedVis[i] = undefined
         }
       }
     }

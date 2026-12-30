@@ -42,20 +42,23 @@ function waterGeometry(heights: Float32Array, eastSea: boolean, worldExtent = ex
     }
     patch.expandByPoint(point.set(vertices.getX(n), 0, -vertices.getY(n)))
   }
-  // Merge interior flat deep-ocean blocks (depth >= 14m including 1-vertex halo)
-  // into single quads; shoreline, shallow and outer skirt cells keep exact diagonals.
+  // Merge interior flat deep-ocean blocks (min depth >= 8m, depth spread <= 0.6m
+  // including 1-vertex halo) into single quads; shoreline and shallow cells keep exact diagonals.
   const canMerge = (r0: number, c0: number, size: number) => {
     for (let r = r0; r < r0 + size; r++)
       for (let c = c0; c < c0 + size; c++)
         if (done[r * cells + c]) return false
+    let minD = Infinity, maxD = -Infinity
     for (let r = r0 - 1; r <= r0 + size + 1; r++) {
       for (let c = c0 - 1; c <= c0 + size + 1; c++) {
-        if (depth[r * stride + c] < 14) return false
+        const dv = depth[r * stride + c]
+        if (dv < minD) minD = dv
+        if (dv > maxD) maxD = dv
       }
     }
-    return true
+    return minD >= 8 && maxD - minD <= 0.6
   }
-  for (const size of [8, 4]) {
+  for (const size of [16, 8, 4]) {
     for (let r0 = 1; r0 + size <= cells - 1; r0 += size) {
       for (let c0 = 1; c0 + size <= cells - 1; c0 += size) {
         if (!canMerge(r0, c0, size)) continue
@@ -143,7 +146,9 @@ const fragmentShader = `
     return (1.-smoothstep(.008,.037,abs(r-age*.34)))*(1.-age)*smoothstep(0.,.1,age);
   }
   float foamTrail(vec2 p, vec4 ship, float size, float chop){
-    vec2 delta=(p-ship.xy)/size;
+    vec2 rel=p-ship.xy;
+    if(dot(rel,rel)>5625.) return 0.;
+    vec2 delta=rel/size;
     float aft=-dot(delta,ship.zw);
     float across=abs(dot(delta,vec2(-ship.w,ship.z)));
     float edge=abs(across-.4-.23*aft+.13*chop);
@@ -159,10 +164,14 @@ const fragmentShader = `
     // Counter-propagating capillary waves disturb the reflected image and
     // break up the foam. The salt mirror keeps its own much smaller amplitude.
     float nearWave=1.-smoothstep(64.,320.,dist);
-    vec4 ripples=texture2D(capillaryMap,p*vec2(.065,.102)+clock*vec2(.041,-.015));
-    vec4 crossing=texture2D(capillaryMap,p.yx*.047+clock*vec2(.014,.028));
-    vec2 microWave=(ripples.rg+crossing.gr-1.)*nearWave*.049;
-    float foamGrain=1.+nearWave*(.74*(ripples.r-.5)+.53*(crossing.g-.5));
+    vec2 microWave=vec2(0.);
+    float foamGrain=1.;
+    if(nearWave>0.001){
+      vec4 ripples=texture2D(capillaryMap,p*vec2(.065,.102)+clock*vec2(.041,-.015));
+      vec4 crossing=texture2D(capillaryMap,p.yx*.047+clock*vec2(.014,.028));
+      microWave=(ripples.rg+crossing.gr-1.)*nearWave*.049;
+      foamGrain=1.+nearWave*(.74*(ripples.r-.5)+.53*(crossing.g-.5));
+    }
 
     if(saltMode > 1.5){
       // Chapter 3 water: Maritime Southeast Asian Archipelago
@@ -351,9 +360,11 @@ const fragmentShader = `
     float banks=sin(p.x*.059+p.y*.034)+.55*sin(p.x*.038-p.y*.076);
     vec3 col=mix(deep,shelf,clamp(shallows+.07*banks+.08,0.,1.));
     // Narrow caustics on sandbars, fading at the deep edge.
-    vec2 caustic=p*.83+slope*2.8;
-    float net=sin(caustic.x+sin(caustic.y*1.2+clock*.42))+sin(caustic.y-.38*clock);
-    col+=vec3(.19,.19,.11)*(1.-smoothstep(.0,.19,abs(net)))*shallows*(1.-smoothstep(55.,180.,dist));
+    if(dist<185.){
+      vec2 caustic=p*.83+slope*2.8;
+      float net=sin(caustic.x+sin(caustic.y*1.2+clock*.42))+sin(caustic.y-.38*clock);
+      col+=vec3(.19,.19,.11)*(1.-smoothstep(.0,.19,abs(net)))*shallows*(1.-smoothstep(55.,180.,dist));
+    }
     col+=.015*chop+.31*slope.y;
     col*=mix(vec3(.17,.28,.46),vec3(1.),daylight)*(1.-.35*cloud);
     vec2 uv=mirror.xy/mirror.w;
@@ -421,7 +432,7 @@ export function createWater(
   const frustum = new T.Frustum(),
     clip = new T.Matrix4()
   let refresh = true, valid = false
-  let reflectionHook: ((active: boolean) => void) | undefined
+  let reflectionHook: ((active: boolean, eye?: T.Vector3) => void) | undefined
   surface.onBeforeRender = function (renderer, scene, camera, geometry, material, group) {
     // The water mesh spans the map. Skip its extra scene pass if no wet
     // patch is in view, including upward-looking photos and tight zooms.
@@ -438,7 +449,7 @@ export function createWater(
     target.setSize(size.x, size.y)
     if (!renderer.extensions.has('EXT_color_buffer_float')) target.texture.type = T.UnsignedByteType
     surface.getReflectionCamera(camera).layers.disable(detailLayer)
-    reflectionHook?.(true)
+    reflectionHook?.(true, camera.position)
     try {
       render.call(this, renderer, scene, camera, geometry, material, group)
     } finally {
@@ -456,7 +467,7 @@ export function createWater(
   return {
     surface,
     update,
-    setReflectionHook(hook?: (active: boolean) => void) {
+    setReflectionHook(hook?: (active: boolean, eye?: T.Vector3) => void) {
       reflectionHook = hook
     },
   }

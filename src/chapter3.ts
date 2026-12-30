@@ -633,9 +633,9 @@ export function createChapter3World(scene: T.Scene) {
     farmMask(x,z)<.02 && isClearForTree(x,z,h,.88))
   finishGrounding(scene,uniforms,2)
   const updateGroves = prepareGroves(scene,foliage)
-  water.setReflectionHook((active) => {
-    updateGroves.forReflection(active)
-    landmarks.forReflectionDetail(active)
+  water.setReflectionHook((active, eye) => {
+    updateGroves.forReflection(active, eye)
+    landmarks.forReflectionDetail(active, eye)
   })
   return {
     items: landmarks.items,

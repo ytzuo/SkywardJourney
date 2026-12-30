@@ -28,7 +28,10 @@ function facade(parts: T.BufferGeometry[]) {
   for (const part of parts) {
     if (!part.boundingBox) part.computeBoundingBox()
     part.boundingBox!.getSize(size)
-    if (Math.max(size.x, size.y, size.z) < 1.45 && !hasLitFinish(part)) detail.push(part)
+    const maxD = Math.max(size.x, size.y, size.z)
+    const minD = Math.min(size.x, size.y, size.z)
+    const midD = size.x + size.y + size.z - maxD - minD
+    if (!hasLitFinish(part) && (maxD < 1.45 || (midD < 0.38 && minD < 0.25))) detail.push(part)
     else {
       shell.push(part)
       shellCount += part.attributes.position.count
@@ -102,10 +105,42 @@ export function arcadeStreet(root: T.Object3D, arch: T.MeshStandardMaterial) {
     rows.get(geometry)!.push(mat)
   }
   const streets = new Map<T.BufferGeometry, T.Box3[]>()
+  const reflMeshes: { mesh: T.Object3D; bounds: T.Box3 }[] = []
+  function viewGeometry(source: T.BufferGeometry) {
+    const view = new T.BufferGeometry()
+    for (const [k, attr] of Object.entries(source.attributes)) view.setAttribute(k, attr)
+    if (source.index) view.setIndex(source.index)
+    view.userData.shellCount = source.userData.shellCount
+    view.name = source.name
+    return view
+  }
   function build() {
     for (const rows of batches.values()) rows.forEach((matrices,geometry)=>{
+      const batchName = models.includes(geometry) ? 'straits-row' : 'island-homes'
+      const hasDetail = Boolean(geometry.userData.shellCount && geometry.userData.shellCount < geometry.attributes.position.count)
+      if (batchName === 'straits-row' && matrices.length >= 20) {
+        const cells = new Map<string, T.Matrix4[]>()
+        for (const mat of matrices) {
+          const key = Math.floor(mat.elements[12] / 240) + ',' + Math.floor(mat.elements[14] / 240)
+          const list = cells.get(key)
+          if (list) list.push(mat)
+          else cells.set(key, [mat])
+        }
+        for (const list of cells.values()) {
+          const geo = hasDetail ? viewGeometry(geometry) : geometry
+          const batch = new T.InstancedMesh(geo, arch, list.length)
+          batch.name = batchName
+          list.forEach((mat, j) => batch.setMatrixAt(j, mat))
+          batch.castShadow = batch.receiveShadow = true
+          batch.computeBoundingBox()
+          if (hasDetail) streets.set(geo, [batch.boundingBox!])
+          reflMeshes.push({ mesh: batch, bounds: batch.boundingBox! })
+          root.add(batch)
+        }
+        return
+      }
       const batch = new T.InstancedMesh(geometry,arch,matrices.length)
-      batch.name = models.includes(geometry) ? 'straits-row' : 'island-homes'
+      batch.name = batchName
       matrices.forEach((mat,j)=>{
         batch.setMatrixAt(j,mat)
         if (geometry.name.startsWith('malay') || geometry.name.startsWith('flores')) {
@@ -114,13 +149,14 @@ export function arcadeStreet(root: T.Object3D, arch: T.MeshStandardMaterial) {
         }
       })
       batch.castShadow = batch.receiveShadow = true
-      if (geometry.userData.shellCount && geometry.userData.shellCount < geometry.attributes.position.count) {
-        batch.computeBoundingBox()
+      batch.computeBoundingBox()
+      if (hasDetail) {
         // Shared geometry needs the full range if any of its rows is nearby.
         const bounds = streets.get(geometry) ?? []
         bounds.push(batch.boundingBox!)
         streets.set(geometry, bounds)
       }
+      reflMeshes.push({ mesh: batch, bounds: batch.boundingBox! })
       root.add(batch)
     })
   }
@@ -143,6 +179,7 @@ export function arcadeStreet(root: T.Object3D, arch: T.MeshStandardMaterial) {
       district.add(batch)
       geometry.computeBoundingBox()
       streets.set(geometry, [geometry.boundingBox!])
+      reflMeshes.push({ mesh: batch, bounds: geometry.boundingBox! })
     }
   }
 
@@ -158,18 +195,30 @@ export function arcadeStreet(root: T.Object3D, arch: T.MeshStandardMaterial) {
   }
   let reflecting = false
   const savedRanges = new Map<T.BufferGeometry, number>()
-  function forReflection(active: boolean) {
+  const savedVisible: { mesh: T.Object3D; visible: boolean }[] = []
+  function forReflection(active: boolean, eye?: T.Vector3) {
     if (active && !reflecting) {
       reflecting = true
       savedRanges.clear()
+      savedVisible.length = 0
       for (const geometry of streets.keys()) {
         savedRanges.set(geometry, geometry.drawRange.count)
         geometry.setDrawRange(0, geometry.userData.shellCount)
+      }
+      if (eye) {
+        for (const item of reflMeshes) {
+          if (item.mesh.visible && item.bounds.distanceToPoint(eye) > 1600) {
+            savedVisible.push({ mesh: item.mesh, visible: item.mesh.visible })
+            item.mesh.visible = false
+          }
+        }
       }
     } else if (!active && reflecting) {
       reflecting = false
       for (const [geometry, count] of savedRanges) geometry.setDrawRange(0, count)
       savedRanges.clear()
+      for (const item of savedVisible) item.mesh.visible = item.visible
+      savedVisible.length = 0
     }
   }
   return {place, build, bakeDistrict, updateDetail, forReflection}
