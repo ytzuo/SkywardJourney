@@ -118,7 +118,8 @@ const sandstone = `
       vec3 q=vAirPoint;
       vec2 plane=q.xz+q.y*vec2(.28,-.42);
       vec4 erosion=texture2D(detailTex,plane/47.);
-      vec4 gritRock=texture2D(detailTex,plane/6.);
+      vec4 gritRock=vec4(.5);
+      if(length(vViewPosition)<420.) gritRock=texture2D(detailTex,plane/6.);
       float bed=q.y+.035*q.x+2.6*sin(q.z*.033+q.x*.014)+.85*sin(q.x*.08)+1.55*erosion.r;
       float band=sin(bed*.37+.6*sin(bed*.18))+.47*sin(.92*bed+1.2);
       float fineBed=sin(3.15*bed+2.*erosion.b)*(1.-smoothstep(.3,1.1,fwidth(bed)));
@@ -246,7 +247,7 @@ export function archipelagoGround(uniforms: Sky, farm=false) {
     float portMask=(1.-smoothstep(200.,265.,abs(p.y)))*smoothstep(-275.,-240.,p.x)*(1.-smoothstep(-34.,-22.,p.x))*smoothstep(2.0,3.0,height)*(1.-smoothstep(21.5,23.5,height));
     float benchMask=(1.-smoothstep(4.6,5.8,height))+smoothstep(10.2,11.0,height)*(1.-smoothstep(12.6,13.6,height))+smoothstep(18.2,19.0,height)*(1.-smoothstep(21.2,22.4,height));
     portMask*=clamp(benchMask,0.,1.);
-    if(portMask>.001){
+    if(portMask>.001 && distFade>.001){
       vec2 tileUv=p/2.6;
       vec2 cellId=floor(tileUv+vec2(0.,.5*mod(floor(tileUv.x),2.)));
       vec2 tf=fract(tileUv+vec2(0.,.5*mod(floor(tileUv.x),2.)));
@@ -473,11 +474,13 @@ export function architecture(uniforms: Sky) {
     `
     vec2 uv=vSurface.xy;
     float kind=vSurface.z;
-    vec4 dust=texture2D(pigment,uv/6.);
+    float archDist=length(vViewPosition);
+    vec4 dust=vec4(.5);
+    if(archDist<460.) dust=texture2D(pigment,uv/6.);
     vec4 wash=texture2D(pigment,uv/19.+vec2(.17,.43));
     float value=1.;
     vec3 warmTint=vec3(1.);
-    if(kind>.5 && kind<6.5){
+    if(kind>.5 && kind<6.5 && (archDist<460. || kind>4.5)){
       vec2 size=kind<1.5?vec2(2.65,1.24):kind<2.5?vec2(3.2,2.4):vec2(.68,.56);
       vec2 cell=uv/size;
       vec2 aa=fwidth(cell);

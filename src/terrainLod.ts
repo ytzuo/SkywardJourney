@@ -211,7 +211,7 @@ export function buildTerrainLod(opts: TerrainLodOptions): TerrainLodHandle {
     material,
     vertexColor,
     shadeTerrain,
-    chunkCells = 64,
+    chunkCells = 48,
     skirtDepth = 4.0,
     detailed,
   } = opts
@@ -437,14 +437,14 @@ export function buildTerrainLod(opts: TerrainLodOptions): TerrainLodHandle {
       const cur = c.level
       let next: 0 | 1 | 2 = cur
       if (cur === 0) {
-        if (dist > 1150) next = 2
-        else if (dist > 520) next = 1
+        if (dist > 920) next = 2
+        else if (dist > 420) next = 1
       } else if (cur === 1) {
-        if (dist < 460) next = 0
-        else if (dist > 1150) next = 2
+        if (dist < 370) next = 0
+        else if (dist > 920) next = 2
       } else {
-        if (dist < 460) next = 0
-        else if (dist < 1040) next = 1
+        if (dist < 370) next = 0
+        else if (dist < 820) next = 1
       }
       if (next !== cur) applyLevel(c, next)
     }

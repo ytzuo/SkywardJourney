@@ -391,9 +391,9 @@ const fragmentShader = `
   }`
 
 // Reuse the drawing-buffer dimensions, including portrait screens and DPR.
-export function reflectionSize(size: T.Vector2) {
-  const scale = Math.min(0.5, 720 / Math.max(size.x, size.y))
-  return size.multiplyScalar(scale).round().clampScalar(1, 720)
+export function reflectionSize(size: T.Vector2, cap = 720) {
+  const scale = Math.min(0.5, cap / Math.max(size.x, size.y))
+  return size.multiplyScalar(scale).round().clampScalar(1, cap)
 }
 
 export function createWater(
@@ -446,7 +446,7 @@ export function createWater(
       return
     }
     renderer.getDrawingBufferSize(size)
-    reflectionSize(size)
+    reflectionSize(size, mode === 1 ? 720 : 480)
     // Reflector owns both the texture and its projector matrix. Keep them
     // together on a skipped pass, but never sample an uninitialised target.
     if (valid && !refresh && target.width === size.x && target.height === size.y) return

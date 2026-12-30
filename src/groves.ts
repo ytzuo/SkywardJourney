@@ -129,7 +129,7 @@ export function prepareGroves(scene: T.Scene, foliage: T.Material, extra: T.Inst
       if (z > maxZ) maxZ = z
     }
     const area = Math.max(1, (maxX - minX) * (maxZ - minZ))
-    const spanCap = verts > 8000 && (source.layers.mask & 1) !== 0 ? 220 : 480
+    const spanCap = verts > 4500 && (source.layers.mask & 1) !== 0 ? 240 : 480
     const span = Math.min(spanCap, Math.max(baseSpan, Math.sqrt((area * target) / Math.max(1, source.count))))
     const chunks = new Map<number, number[]>()
     const parent = source.parent!
