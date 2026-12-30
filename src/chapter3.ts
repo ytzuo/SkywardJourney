@@ -5,7 +5,13 @@ import { meadow } from './planting'
 import { prepareGroves } from './groves'
 import { reliefNormals } from './relief'
 import { buildTerrainLod, hydrateTerrainLod } from './terrainLod'
-import type { BakedWorldPack } from './bakedWorld'
+import type { BakedGroveBatch, BakedWorldPack } from './bakedWorld'
+
+let ch3GroveCapture: ((groves: Record<string, BakedGroveBatch>) => void) | undefined
+
+export function setCh3GroveCapture(fn?: (groves: Record<string, BakedGroveBatch>) => void) {
+  ch3GroveCapture = fn
+}
 import * as T from 'three'
 import { climate } from './climate'
 import { createWater } from './water'
@@ -317,118 +323,136 @@ export function createChapter3World(scene: T.Scene, baked?: BakedWorldPack) {
     [-1700, 0, 576, 687, 242, 475], // West Sacred Temple Island
   ]
 
-  const palmMatrices: T.Matrix4[] = []
-  const jungleMatrices: T.Matrix4[] = []
-  const mangroveMatrices: T.Matrix4[] = []
-  const flowerMatrices: T.Matrix4[] = []
+  let groveData: Record<string, BakedGroveBatch>
+  if (baked?.groves) {
+    groveData = baked.groves
+  } else {
+    const palmMatrices: T.Matrix4[] = []
+    const jungleMatrices: T.Matrix4[] = []
+    const mangroveMatrices: T.Matrix4[] = []
+    const flowerMatrices: T.Matrix4[] = []
 
-  const curatedFlowers: [number, number, number][] = [
-    [-156, -42, 1.05], [-156, 42, 1.1], [-244, -46, 1.15], [-244, 46, 1.0],
-    [-162, -126, 0.92], [-162, 128, 0.95], [-242, -138, 1.0], [-240, 134, 0.98],
-    [-1600, -24, 1.05], [-1600, -128, 1.05], [-1712, -26, 1.1], [-1712, -124, 1.05],
-    [-1396, -24, 0.95], [-1396, 62, 0.95], [1676, 136, 1.05], [1846, 136, 1.05],
-    [1676, 256, 0.98], [1846, 256, 0.98],
-  ]
-  for (const [fx, fz, fsc] of curatedFlowers) {
-    const fh = ch3SurfaceHeight(fx, fz)
-    if (fh < 2.0) continue
-    dummy.position.set(fx, fh - 0.35, fz)
-    dummy.rotation.set(0, random() * tau, 0)
-    dummy.scale.setScalar(fsc)
-    dummy.updateMatrix()
-    flowerMatrices.push(dummy.matrix.clone())
-  }
+    const curatedFlowers: [number, number, number][] = [
+      [-156, -42, 1.05], [-156, 42, 1.1], [-244, -46, 1.15], [-244, 46, 1.0],
+      [-162, -126, 0.92], [-162, 128, 0.95], [-242, -138, 1.0], [-240, 134, 0.98],
+      [-1600, -24, 1.05], [-1600, -128, 1.05], [-1712, -26, 1.1], [-1712, -124, 1.05],
+      [-1396, -24, 0.95], [-1396, 62, 0.95], [1676, 136, 1.05], [1846, 136, 1.05],
+      [1676, 256, 0.98], [1846, 256, 0.98],
+    ]
+    for (const [fx, fz, fsc] of curatedFlowers) {
+      const fh = ch3SurfaceHeight(fx, fz)
+      if (fh < 2.0) continue
+      dummy.position.set(fx, fh - 0.35, fz)
+      dummy.rotation.set(0, random() * tau, 0)
+      dummy.scale.setScalar(fsc)
+      dummy.updateMatrix()
+      flowerMatrices.push(dummy.matrix.clone())
+    }
 
-  for (const [cx, cz, rx, rz, palmGoal, jungleGoal] of islandBoxes) {
-    let pCount = 0
-    let jCount = 0
-    for (let i = 0; i < (palmGoal + jungleGoal) * 6 && (pCount < palmGoal || jCount < jungleGoal); i++) {
-      const x = cx + (random() - 0.5) * 2 * rx
-      const z = cz + (random() - 0.5) * 2 * rz
-      const h = ch3SurfaceHeight(x, z)
-      // Coconut palms favor coastal sands, rice terrace bunds & mid-low elevations
-      const isEastTerrace = cx > 1000 && hypot((x - 1630) / 230, (z + 15) / 205) < 1.0
-      if (isEastTerrace || (z > 1040 && h > 68)) continue
-      if (pCount < palmGoal && (h < 18 || random() < 0.09) && h < 66) {
-        if (!isClearForTree(x, z, h, 0.88)) continue
-        const grad = Math.max(
-          abs(ch3SurfaceHeight(x + 2, z) - ch3SurfaceHeight(x - 2, z)),
-          abs(ch3SurfaceHeight(x, z + 2) - ch3SurfaceHeight(x, z - 2)),
-        ) / 4
-        dummy.position.set(x, h - 0.85 - grad * 0.75, z)
-        dummy.rotation.set(0, random() * tau, (random() - 0.5) * 0.14)
-        dummy.scale.setScalar(0.85 + random() * 0.65)
-        dummy.updateMatrix()
-        palmMatrices.push(dummy.matrix.clone())
-        pCount++
-      } else if (jCount < jungleGoal && h >= 8 && h < 115 && !isEastTerrace) {
-        if (!isClearForTree(x, z, h, 0.62)) continue
-        const grad = Math.max(
-          abs(ch3SurfaceHeight(x + 3, z) - ch3SurfaceHeight(x - 3, z)),
-          abs(ch3SurfaceHeight(x, z + 3) - ch3SurfaceHeight(x, z - 3)),
-        ) / 6
-        dummy.position.set(x, h - 1.6 - grad * 1.6, z)
-        dummy.rotation.set(0, random() * tau, 0)
-        dummy.scale.setScalar(1.0 + random() * 0.95)
-        dummy.updateMatrix()
-        if (flowerMatrices.length < 180 && h < 72 && random() < 0.085) {
-          flowerMatrices.push(dummy.matrix.clone())
-        } else {
-          jungleMatrices.push(dummy.matrix.clone())
+    for (const [cx, cz, rx, rz, palmGoal, jungleGoal] of islandBoxes) {
+      let pCount = 0
+      let jCount = 0
+      for (let i = 0; i < (palmGoal + jungleGoal) * 6 && (pCount < palmGoal || jCount < jungleGoal); i++) {
+        const x = cx + (random() - 0.5) * 2 * rx
+        const z = cz + (random() - 0.5) * 2 * rz
+        const h = ch3SurfaceHeight(x, z)
+        // Coconut palms favor coastal sands, rice terrace bunds & mid-low elevations
+        const isEastTerrace = cx > 1000 && hypot((x - 1630) / 230, (z + 15) / 205) < 1.0
+        if (isEastTerrace || (z > 1040 && h > 68)) continue
+        if (pCount < palmGoal && (h < 18 || random() < 0.09) && h < 66) {
+          if (!isClearForTree(x, z, h, 0.88)) continue
+          const grad = Math.max(
+            abs(ch3SurfaceHeight(x + 2, z) - ch3SurfaceHeight(x - 2, z)),
+            abs(ch3SurfaceHeight(x, z + 2) - ch3SurfaceHeight(x, z - 2)),
+          ) / 4
+          dummy.position.set(x, h - 0.85 - grad * 0.75, z)
+          dummy.rotation.set(0, random() * tau, (random() - 0.5) * 0.14)
+          dummy.scale.setScalar(0.85 + random() * 0.65)
+          dummy.updateMatrix()
+          palmMatrices.push(dummy.matrix.clone())
+          pCount++
+        } else if (jCount < jungleGoal && h >= 8 && h < 115 && !isEastTerrace) {
+          if (!isClearForTree(x, z, h, 0.62)) continue
+          const grad = Math.max(
+            abs(ch3SurfaceHeight(x + 3, z) - ch3SurfaceHeight(x - 3, z)),
+            abs(ch3SurfaceHeight(x, z + 3) - ch3SurfaceHeight(x, z - 3)),
+          ) / 6
+          dummy.position.set(x, h - 1.6 - grad * 1.6, z)
+          dummy.rotation.set(0, random() * tau, 0)
+          dummy.scale.setScalar(1.0 + random() * 0.95)
+          dummy.updateMatrix()
+          if (flowerMatrices.length < 180 && h < 72 && random() < 0.085) {
+            flowerMatrices.push(dummy.matrix.clone())
+          } else {
+            jungleMatrices.push(dummy.matrix.clone())
+          }
+          jCount++
         }
-        jCount++
       }
     }
-  }
 
-  // Mixed lowland canopy with occasional emergent dipterocarps.
-  // A jittered lattice fills the ridges missed by the random coastal samples.
-  const crowns: T.Matrix4[] = []
-  for (const [cx,cz,rx,rz] of islandBoxes) {
-    for (let i = cx-rx-90; i < cx+rx+90; i += 13) {
-      for (let j = cz-rz-90; j < cz+rz+90; j += 13) {
-        const x = i + random()*10, z = j + random()*10
-        const h = ch3SurfaceHeight(x,z)
-        if (h < 8 || (z > 1040 && h > 65) || !isClearForTree(x,z,h,1.18)) continue
-        if (hypot((x-1630)/230,(z+15)/205) < 1 || (x > -1380 && x < -1180 && z < -85 && z > -370)) continue
-        if (random() < 0.16 + 0.14*sin(x/38)*cos(z/28)) continue
-        const emergent = random() < 0.15
-        const r = 0.69 + random()*0.64
-        dummy.position.set(x,h-1.8,z)
-        dummy.scale.set(r, emergent ? 1.42+r*0.55 : 0.4+r*0.52, r)
-        dummy.rotation.set(0,random()*tau,0)
-        dummy.updateMatrix()
-        crowns.push(dummy.matrix.clone())
+    // Mixed lowland canopy with occasional emergent dipterocarps.
+    const crowns: T.Matrix4[] = []
+    for (const [cx, cz, rx, rz] of islandBoxes) {
+      for (let i = cx - rx - 90; i < cx + rx + 90; i += 13) {
+        for (let j = cz - rz - 90; j < cz + rz + 90; j += 13) {
+          const x = i + random() * 10, z = j + random() * 10
+          const h = ch3SurfaceHeight(x, z)
+          if (h < 8 || (z > 1040 && h > 65) || !isClearForTree(x, z, h, 1.18)) continue
+          if (hypot((x - 1630) / 230, (z + 15) / 205) < 1 || (x > -1380 && x < -1180 && z < -85 && z > -370)) continue
+          if (random() < 0.16 + 0.14 * sin(x / 38) * cos(z / 28)) continue
+          const emergent = random() < 0.15
+          const r = 0.69 + random() * 0.64
+          dummy.position.set(x, h - 1.8, z)
+          dummy.scale.set(r, emergent ? 1.42 + r * 0.55 : 0.4 + r * 0.52, r)
+          dummy.rotation.set(0, random() * tau, 0)
+          dummy.updateMatrix()
+          crowns.push(dummy.matrix.clone())
+        }
       }
     }
+
+    // Coastal mangroves tucked into shallow sheltered island shorelines (h in [-1.4, 1.4])
+    for (let i = 0; i < 1600 && mangroveMatrices.length < 240; i++) {
+      const boxSpec = islandBoxes[i % islandBoxes.length]
+      const x = boxSpec[0] + (random() - 0.5) * 2 * boxSpec[2]
+      const z = boxSpec[1] + (random() - 0.5) * 2 * boxSpec[3]
+      const h = ch3SurfaceHeight(x, z)
+      if (h < -1.4 || h > 1.35) continue
+      if (x > -140 && x < 210 && z > -165 && z < 320) continue
+      if (hypot(x + 1275, z + 165) < 75 || hypot(x - 1265, z + 25) < 75) continue
+      if (hypot(x + 65, z + 1355) < 75 || hypot(x - 135, z - 1305) < 75) continue
+      dummy.position.set(x, 0.2, z)
+      dummy.rotation.set(0, random() * tau, 0)
+      dummy.scale.setScalar(0.95 + random() * 0.65)
+      dummy.updateMatrix()
+      mangroveMatrices.push(dummy.matrix.clone())
+    }
+
+    const pack = (list: T.Matrix4[]): BakedGroveBatch => {
+      const arr = new Float32Array(list.length * 16)
+      for (let i = 0; i < list.length; i++) list[i].toArray(arr, i * 16)
+      return { count: list.length, matrices: arr }
+    }
+    groveData = {
+      crowns: pack(crowns),
+      palm: pack(palmMatrices),
+      jungle: pack(jungleMatrices),
+      mangrove: pack(mangroveMatrices),
+      flower: pack(flowerMatrices),
+    }
+    ch3GroveCapture?.(groveData)
   }
 
-  // Coastal mangroves tucked into shallow sheltered island shorelines (h in [-1.4, 1.4])
-  for (let i = 0; i < 1600 && mangroveMatrices.length < 240; i++) {
-    const boxSpec = islandBoxes[i % islandBoxes.length]
-    const x = boxSpec[0] + (random() - 0.5) * 2 * boxSpec[2]
-    const z = boxSpec[1] + (random() - 0.5) * 2 * boxSpec[3]
-    const h = ch3SurfaceHeight(x, z)
-    if (h < -1.4 || h > 1.35) continue
-    // Keep harbors, piers & Clan Jetties unobstructed
-    if (x > -140 && x < 210 && z > -165 && z < 320) continue
-    if (hypot(x + 1275, z + 165) < 75 || hypot(x - 1265, z + 25) < 75) continue
-    if (hypot(x + 65, z + 1355) < 75 || hypot(x - 135, z - 1305) < 75) continue
-    dummy.position.set(x, 0.2, z)
-    dummy.rotation.set(0, random() * tau, 0)
-    dummy.scale.setScalar(0.95 + random() * 0.65)
-    dummy.updateMatrix()
-    mangroveMatrices.push(dummy.matrix.clone())
-  }
-
-  function addInstanced(geo: T.BufferGeometry, matrices: T.Matrix4[]) {
-    if (!matrices.length) return
-    const m = new T.InstancedMesh(geo, foliage, matrices.length)
-    matrices.forEach((mat,i) => {
-      m.setMatrixAt(i,mat)
-      const v = 0.7 + (i * 0.618 % 1)*0.5
-      m.setColorAt(i,new T.Color(v,0.55+v*0.46,1.2-v*0.31))
-    })
+  function addInstanced(geo: T.BufferGeometry, batch: BakedGroveBatch | undefined) {
+    if (!batch || !batch.count) return
+    const m = new T.InstancedMesh(geo, foliage, batch.count)
+    m.instanceMatrix.array.set(batch.matrices)
+    m.instanceMatrix.needsUpdate = true
+    for (let i = 0; i < batch.count; i++) {
+      const v = 0.7 + ((i * 0.618) % 1) * 0.5
+      m.setColorAt(i, new T.Color(v, 0.55 + v * 0.46, 1.2 - v * 0.31))
+    }
     m.castShadow = m.receiveShadow = true
     scene.add(m)
   }
@@ -455,24 +479,13 @@ export function createChapter3World(scene: T.Scene, baked?: BakedWorldPack) {
   }
   const rainforest=bake(dipterocarp).geometry
   const midRainforest=bake(silhouette).geometry
-  const horizonSil=group()
-  taperRod(horizonSil,0x634730,.85,.38,[0,-1,0],[0,12,0],4)
-  for(const [hx,hy,hz,sx,sy,sz,col] of [
-    [-1.4,12.2,0.6,5.8,3.6,5.2,0x317143],
-    [1.8,14.0,-0.8,5.1,3.2,4.7,0x488345],
-  ] as const){
-    const puff=new T.Mesh(new T.IcosahedronGeometry(1,0),new T.MeshStandardMaterial({color:col}))
-    puff.position.set(hx,hy,hz)
-    puff.scale.set(sx,sy,sz)
-    horizonSil.add(puff)
-  }
-  midRainforest.userData.distant=bake(horizonSil).geometry
   rainforest.userData.distant=midRainforest
-  addInstanced(rainforest,crowns)
-  addInstanced(palmGeo, palmMatrices)
-  addInstanced(jungleGeo, jungleMatrices)
-  addInstanced(mangroveGeo, mangroveMatrices)
-  addInstanced(flowerGeo, flowerMatrices)
+  rainforest.userData.useImpostorHorizon=true
+  addInstanced(rainforest, groveData.crowns)
+  addInstanced(palmGeo, groveData.palm)
+  addInstanced(jungleGeo, groveData.jungle)
+  addInstanced(mangroveGeo, groveData.mangrove)
+  addInstanced(flowerGeo, groveData.flower)
 
   // ==========================================================================
   // Tropical Trade-Wind Cumulus Clouds & Monsoon Cloud Sea
@@ -521,7 +534,7 @@ export function createChapter3World(scene: T.Scene, baked?: BakedWorldPack) {
   // ==========================================================================
   const arch = architecture(uniforms)
   const wavers: Waver[] = []
-  const landmarks = buildChapter3Landmarks(scene, arch, foliage, ch3SurfaceHeight, wavers, uniforms)
+  const landmarks = buildChapter3Landmarks(scene, arch, foliage, ch3SurfaceHeight, wavers, uniforms, baked?.rice)
 
   // Mode 2 = Maritime Southeast Asian Archipelago water (turquoise coral reefs + deep indigo straits + ship wakes!)
   const water = createWater(heights, uniforms, landmarks.wakeBoats, 2, ch3Extent)

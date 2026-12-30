@@ -45,6 +45,20 @@ export type BakedScrubData = {
   snow?: BakedScrubSet
 }
 
+export type BakedGroveBatch = {
+  count: number
+  matrices: Float32Array
+}
+
+export type BakedRiceData = {
+  count: number
+  plotOffsets: Uint32Array
+  x: Float32Array
+  y: Float32Array
+  z: Float32Array
+  maturity: Float32Array
+}
+
 export type BakedWorldPack = {
   chapter: string
   extent: number
@@ -53,6 +67,8 @@ export type BakedWorldPack = {
   terrainChunks: BakedTerrainChunk[]
   impostors: Map<string, BakedImpostorEntry>
   scrub?: BakedScrubData
+  groves?: Record<string, BakedGroveBatch>
+  rice?: BakedRiceData
 }
 
 type SliceRef = { offset: number; length: number }
@@ -100,10 +116,19 @@ type Manifest = {
     slope?: { count: number; matrices: SliceRef; colors: SliceRef }
     snow?: { count: number; matrices: SliceRef; colors: SliceRef }
   }
+  groves?: Record<string, { count: number; matrices: SliceRef }>
+  rice?: {
+    count: number
+    plotOffsets: SliceRef
+    x: SliceRef
+    y: SliceRef
+    z: SliceRef
+    maturity: SliceRef
+  }
 }
 
 const MAGIC = 0x57594b53 // 'SKYW' little-endian
-const VERSION = 1
+const VERSION = 2
 const HEADER_BYTES = 16
 
 const align4 = (n: number) => (n + 3) & ~3
@@ -112,7 +137,7 @@ export function serializeBakedWorld(pack: BakedWorldPack): Uint8Array {
   const parts: Uint8Array[] = []
   let byteCursor = 0
 
-  const add = (arr: Float32Array | Int8Array | Uint8Array): SliceRef => {
+  const add = (arr: Float32Array | Int8Array | Uint8Array | Uint32Array): SliceRef => {
     const pad = align4(byteCursor) - byteCursor
     if (pad > 0) {
       parts.push(new Uint8Array(pad))
@@ -123,6 +148,14 @@ export function serializeBakedWorld(pack: BakedWorldPack): Uint8Array {
     parts.push(view)
     byteCursor += view.byteLength
     return { offset, length: arr.length }
+  }
+
+  let manifestGroves: Manifest['groves']
+  if (pack.groves) {
+    manifestGroves = {}
+    for (const [key, batch] of Object.entries(pack.groves)) {
+      manifestGroves[key] = { count: batch.count, matrices: add(batch.matrices) }
+    }
   }
 
   const manifest: Manifest = {
@@ -184,6 +217,17 @@ export function serializeBakedWorld(pack: BakedWorldPack): Uint8Array {
             : undefined,
         }
       : undefined,
+    groves: manifestGroves,
+    rice: pack.rice
+      ? {
+          count: pack.rice.count,
+          plotOffsets: add(pack.rice.plotOffsets),
+          x: add(pack.rice.x),
+          y: add(pack.rice.y),
+          z: add(pack.rice.z),
+          maturity: add(pack.rice.maturity),
+        }
+      : undefined,
   }
 
   const jsonBytes = new TextEncoder().encode(JSON.stringify(manifest))
@@ -220,6 +264,7 @@ export function parseBakedWorld(buffer: ArrayBuffer): BakedWorldPack {
   ) as Manifest
 
   const readF32 = (r: SliceRef) => new Float32Array(buffer, payloadBase + r.offset, r.length)
+  const readU32 = (r: SliceRef) => new Uint32Array(buffer, payloadBase + r.offset, r.length)
   const readI8 = (r: SliceRef) => new Int8Array(buffer, payloadBase + r.offset, r.length)
   const readU8 = (r: SliceRef) => new Uint8Array(buffer, payloadBase + r.offset, r.length)
 
@@ -282,6 +327,25 @@ export function parseBakedWorld(buffer: ArrayBuffer): BakedWorldPack {
       }
     : undefined
 
+  let groves: Record<string, BakedGroveBatch> | undefined
+  if (manifest.groves) {
+    groves = {}
+    for (const [key, entry] of Object.entries(manifest.groves)) {
+      groves[key] = { count: entry.count, matrices: readF32(entry.matrices) }
+    }
+  }
+
+  const rice: BakedRiceData | undefined = manifest.rice
+    ? {
+        count: manifest.rice.count,
+        plotOffsets: readU32(manifest.rice.plotOffsets),
+        x: readF32(manifest.rice.x),
+        y: readF32(manifest.rice.y),
+        z: readF32(manifest.rice.z),
+        maturity: readF32(manifest.rice.maturity),
+      }
+    : undefined
+
   return {
     chapter: manifest.chapter,
     extent: manifest.extent,
@@ -290,6 +354,8 @@ export function parseBakedWorld(buffer: ArrayBuffer): BakedWorldPack {
     terrainChunks,
     impostors,
     scrub,
+    groves,
+    rice,
   }
 }
 

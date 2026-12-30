@@ -98,24 +98,21 @@ export function prepareGroves(
 
       if (proxy.userData.distant) {
         horizons.set(full, { geometry: proxy.userData.distant as T.BufferGeometry })
+      } else if (full.userData.useImpostorHorizon || (!hasManualDistant && ((proxy.index ? proxy.index.count : proxy.getAttribute('position').count) / 3) > 180)) {
+        const cached = bakedImpostors?.get(impostorKey(full))
+        const impostor = cached ? buildImpostorFromEntry(cached) : createTreeImpostor(full)
+        if (impostor) {
+          horizons.set(full, { geometry: impostor.geometry, material: impostor.material })
+        } else {
+          const coarse = distantCrown(full, 4)
+          const chosen = coarse !== full && coarse !== proxy ? coarse : proxy
+          proxy.userData.distant = chosen
+          horizons.set(full, { geometry: chosen })
+        }
       } else if (hasManualDistant) {
         horizons.set(full, { geometry: proxy })
       } else {
-        const triCount = (proxy.index ? proxy.index.count : proxy.getAttribute('position').count) / 3
-        if (triCount > 180) {
-          const cached = bakedImpostors?.get(impostorKey(full))
-          const impostor = cached ? buildImpostorFromEntry(cached) : createTreeImpostor(full)
-          if (impostor) {
-            horizons.set(full, { geometry: impostor.geometry, material: impostor.material })
-          } else {
-            const coarse = distantCrown(full, 4)
-            const chosen = coarse !== full && coarse !== proxy ? coarse : proxy
-            proxy.userData.distant = chosen
-            horizons.set(full, { geometry: chosen })
-          }
-        } else {
-          horizons.set(full, { geometry: proxy })
-        }
+        horizons.set(full, { geometry: proxy })
       }
     }
     const low = proxies.get(full)!

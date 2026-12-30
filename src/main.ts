@@ -336,6 +336,12 @@ async function mountChapter(id: ChapterId, startFlight = false, sector = 0) {
     await loading.yieldPaint()
     if (seq !== mountSeq) return false
 
+    // Attach player aircraft to scene during warmup so its lacquer/glass shaders
+    // and VBOs compile behind the loading screen rather than on Start click.
+    cam.remove(craft.plane)
+    scene.add(craft.plane)
+    craft.plane.scale.setScalar(1)
+    craft.plane.position.set(dep.x, dep.y, dep.z)
     warmupSceneGpu(renderer, scene, cam)
     if (startFlight) {
       start(sector)

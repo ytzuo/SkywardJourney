@@ -10,6 +10,8 @@ type SavedObject = {
   obj: T.Object3D
   frustumCulled: boolean
   visible: boolean
+  instCount?: number
+  geoInstCount?: number
 }
 
 type SavedSwap = {
@@ -67,15 +69,23 @@ export function warmupSceneGpu(
     cam.layers.enable(detailLayer)
     scene.traverse((obj) => {
       if (!(obj instanceof T.Mesh || obj instanceof T.Points || obj instanceof T.Line)) return
-      savedObjects.push({ obj, frustumCulled: obj.frustumCulled, visible: obj.visible })
+      const geo = obj.geometry as T.BufferGeometry | undefined
+      const saved: SavedObject = { obj, frustumCulled: obj.frustumCulled, visible: obj.visible }
+      savedObjects.push(saved)
       if (obj.name === 'water') waters.push(obj)
 
-      const geo = obj.geometry as T.BufferGeometry | undefined
-      const instEmpty = obj instanceof T.InstancedMesh && obj.count === 0
-      const instGeoEmpty =
-        geo instanceof T.InstancedBufferGeometry && geo.instanceCount === 0
       obj.frustumCulled = false
-      if (geo && !instEmpty && !instGeoEmpty) {
+      // Temporarily bump empty instanced pools (e.g. meadow, spray, rain) to 1
+      // so their shaders compile during warmup instead of on first flight use.
+      if (obj instanceof T.InstancedMesh && obj.count === 0 && obj.instanceMatrix.count >= 1) {
+        saved.instCount = obj.count
+        obj.count = 1
+        obj.visible = true
+      } else if (geo instanceof T.InstancedBufferGeometry && geo.instanceCount === 0) {
+        saved.geoInstCount = geo.instanceCount
+        geo.instanceCount = 1
+        obj.visible = true
+      } else if (geo) {
         obj.visible = true
       }
 
@@ -134,6 +144,7 @@ export function warmupSceneGpu(
         if (swapped) renderer.render(scene, cam)
       }
     }
+    renderer.compile(scene, cam)
   } finally {
     for (const s of savedSwaps) {
       s.mesh.geometry = s.geometry
@@ -142,6 +153,13 @@ export function warmupSceneGpu(
     for (const s of savedObjects) {
       s.obj.frustumCulled = s.frustumCulled
       s.obj.visible = s.visible
+      if (s.instCount !== undefined && s.obj instanceof T.InstancedMesh) {
+        s.obj.count = s.instCount
+      }
+      if (s.geoInstCount !== undefined) {
+        const g = (s.obj as T.Mesh).geometry
+        if (g instanceof T.InstancedBufferGeometry) g.instanceCount = s.geoInstCount
+      }
     }
     cam.layers.mask = prevLayerMask
     renderer.shadowMap.autoUpdate = prevShadowAuto

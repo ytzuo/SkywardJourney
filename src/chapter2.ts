@@ -7,7 +7,13 @@ import { driftingPoints } from './particles'
 import { prepareGroves } from './groves'
 import { reliefNormals } from './relief'
 import { buildTerrainLod, hydrateTerrainLod } from './terrainLod'
-import type { BakedWorldPack } from './bakedWorld'
+import type { BakedGroveBatch, BakedWorldPack } from './bakedWorld'
+
+let ch2GroveCapture: ((groves: Record<string, BakedGroveBatch>) => void) | undefined
+
+export function setCh2GroveCapture(fn?: (groves: Record<string, BakedGroveBatch>) => void) {
+  ch2GroveCapture = fn
+}
 import { datePalm } from './chapter2_moon'
 import { mirrorRoads } from './roads'
 import { railDistance } from './chapter2_line'
@@ -782,165 +788,192 @@ export function createChapter2World(scene: T.Scene, baked?: BakedWorldPack) {
     return true
   }
 
+  const packMesh = (m: T.InstancedMesh): BakedGroveBatch => ({
+    count: m.count,
+    matrices: new Float32Array(m.instanceMatrix.array.subarray(0, m.count * 16)),
+  })
+  const applyMesh = (m: T.InstancedMesh, b: BakedGroveBatch) => {
+    m.count = b.count
+    m.instanceMatrix.array.set(b.matrices)
+    m.instanceMatrix.needsUpdate = true
+  }
+
   // 6a. Wind-Bent Highland Pines (1,200 trees: West Basalt Plateau, Airship Port ring, Mirror Lake hills!)
   const highlandPineMesh = new T.InstancedMesh(buildHighlandPineGeo(), foliage, 1200)
-  highlandPineMesh.count = 0
-  // Curated ring of wind-sculpted highland pines hugging the Airship Port cliff rim!
-  for (let i = 0; i < 42 && highlandPineMesh.count < 1200; i++) {
-    const a = (i * tau) / 42 + (random() - 0.5) * 0.12
-    const r = 92 + random() * 68
-    const x = -1760 + cos(a) * r
-    const z = -65 + sin(a) * r
-    const h = ch2SurfaceHeight(x, z)
-    if (h < 35 || !isClearLandmark(x, z)) continue
-    dummy.position.set(x, h - 0.8, z)
-    dummy.rotation.set(0, (random() - 0.5) * 0.6, 0)
-    dummy.scale.setScalar(1.05 + random() * 0.85)
-    dummy.updateMatrix()
-    highlandPineMesh.setMatrixAt(highlandPineMesh.count++, dummy.matrix)
-  }
-  for (let i = 0; i < 3600 && highlandPineMesh.count < 1200; i++) {
-    const zone = i % 3
-    let x: number, z: number
-    if (zone === 0) {
-      // West Basalt Wind Plateau & canyon ledges
-      x = -760 - random() * 1580
-      z = (random() - 0.5) * 2100
-    } else if (zone === 1) {
-      // Mirror Lake surrounding green meadows & foothills
-      const a = random() * tau
-      const r = 560 + random() * 540
-      x = cos(a) * r
-      z = sin(a) * r
-    } else {
-      x = -760 - random() * 1450
-      z = 470 + random() * 570
+  // 6b. Highland Heather, Golden Tussock Grass & Wildflower Scrub (2,400 lush ground tufts!)
+  const scrubMesh = new T.InstancedMesh(buildHighlandScrubGeo(), foliage, 2400)
+  // 6c. Sunlit Olive & Umbrella Trees (820 trees!)
+  const oliveMesh = new T.InstancedMesh(buildOliveTreeGeo(), foliage, 820)
+  // 6d. Desert Sage Scrub & Sandstone Boulder Clusters (1,400 formations!)
+  const desertScrubMesh = new T.InstancedMesh(buildDesertScrubGeo(), foliage, 1400)
+  // 6f. Sculpted Volcanic Basalt & Mossy Highland Boulder Outcrops (950 clusters!)
+  const boulderMesh = new T.InstancedMesh(buildMossyBoulderGeo(), hoodooMat, 950)
+
+  if (baked?.groves) {
+    if (baked.groves.highlandPine) applyMesh(highlandPineMesh, baked.groves.highlandPine)
+    if (baked.groves.scrub) applyMesh(scrubMesh, baked.groves.scrub)
+    if (baked.groves.olive) applyMesh(oliveMesh, baked.groves.olive)
+    if (baked.groves.desertScrub) applyMesh(desertScrubMesh, baked.groves.desertScrub)
+    if (baked.groves.boulder) applyMesh(boulderMesh, baked.groves.boulder)
+  } else {
+    highlandPineMesh.count = 0
+    for (let i = 0; i < 42 && highlandPineMesh.count < 1200; i++) {
+      const a = (i * tau) / 42 + (random() - 0.5) * 0.12
+      const r = 92 + random() * 68
+      const x = -1760 + cos(a) * r
+      const z = -65 + sin(a) * r
+      const h = ch2SurfaceHeight(x, z)
+      if (h < 35 || !isClearLandmark(x, z)) continue
+      dummy.position.set(x, h - 0.8, z)
+      dummy.rotation.set(0, (random() - 0.5) * 0.6, 0)
+      dummy.scale.setScalar(1.05 + random() * 0.85)
+      dummy.updateMatrix()
+      highlandPineMesh.setMatrixAt(highlandPineMesh.count++, dummy.matrix)
     }
-    const h = ch2SurfaceHeight(x, z)
-    if (h < 7 || h > 152 || !isClearLandmark(x, z)) continue
-    dummy.position.set(x, h - 0.9, z)
-    dummy.rotation.set(0, random() * tau, 0)
-    dummy.scale.setScalar(0.95 + random() * 1.15)
-    dummy.updateMatrix()
-    highlandPineMesh.setMatrixAt(highlandPineMesh.count++, dummy.matrix)
+    for (let i = 0; i < 3600 && highlandPineMesh.count < 1200; i++) {
+      const zone = i % 3
+      let x: number, z: number
+      if (zone === 0) {
+        x = -760 - random() * 1580
+        z = (random() - 0.5) * 2100
+      } else if (zone === 1) {
+        const a = random() * tau
+        const r = 560 + random() * 540
+        x = cos(a) * r
+        z = sin(a) * r
+      } else {
+        x = -760 - random() * 1450
+        z = 470 + random() * 570
+      }
+      const h = ch2SurfaceHeight(x, z)
+      if (h < 7 || h > 152 || !isClearLandmark(x, z)) continue
+      dummy.position.set(x, h - 0.9, z)
+      dummy.rotation.set(0, random() * tau, 0)
+      dummy.scale.setScalar(0.95 + random() * 1.15)
+      dummy.updateMatrix()
+      highlandPineMesh.setMatrixAt(highlandPineMesh.count++, dummy.matrix)
+    }
+
+    scrubMesh.count = 0
+    for (let i = 0; i < 160 && scrubMesh.count < 2400; i++) {
+      const a = random() * tau
+      const r = 88 + random() * 260
+      const x = -1760 + cos(a) * r
+      const z = -65 + sin(a) * r
+      const h = ch2SurfaceHeight(x, z)
+      if (h < 18 || !isClearLandmark(x, z)) continue
+      dummy.position.set(x, h - 0.35, z)
+      dummy.rotation.set(0, random() * tau, 0)
+      dummy.scale.setScalar(1.0 + random() * 1.25)
+      dummy.updateMatrix()
+      scrubMesh.setMatrixAt(scrubMesh.count++, dummy.matrix)
+    }
+    for (let i = 0; i < 6200 && scrubMesh.count < 2400; i++) {
+      const pickZone = i % 3
+      let x: number, z: number
+      if (pickZone === 0) {
+        x = -720 - random() * 1650
+        z = (random() - 0.5) * 2300
+      } else if (pickZone === 1) {
+        x = (random() - 0.5) * 1800
+        z = (random() - 0.5) * 1800
+      } else {
+        x = 680 + random() * 1150
+        z = (random() - 0.5) * 2200
+      }
+      const h = ch2SurfaceHeight(x, z)
+      if (h < 4.5 || h > 165 || !isClearLandmark(x, z)) continue
+      dummy.position.set(x, h - 0.35, z)
+      dummy.rotation.set(0, random() * tau, 0)
+      dummy.scale.setScalar(0.95 + random() * 1.45)
+      dummy.updateMatrix()
+      scrubMesh.setMatrixAt(scrubMesh.count++, dummy.matrix)
+    }
+
+    oliveMesh.count = 0
+    for (let i = 0; i < 2400 && oliveMesh.count < 820; i++) {
+      const eastSide = i % 3 !== 0
+      const x = eastSide ? 660 + random() * 1180 : (random() - 0.5) * 1550
+      const z = eastSide ? (random() - 0.5) * 2100 : (random() - 0.5) * 1500
+      const h = ch2SurfaceHeight(x, z)
+      if (h < 5.5 || h > 132 || !isClearLandmark(x, z)) continue
+      dummy.position.set(x, h - 0.85, z)
+      dummy.rotation.set(0, random() * tau, 0)
+      dummy.scale.setScalar(0.95 + random() * 1.1)
+      dummy.updateMatrix()
+      oliveMesh.setMatrixAt(oliveMesh.count++, dummy.matrix)
+    }
+
+    desertScrubMesh.count = 0
+    const up = new T.Vector3(0, 1, 0), slope = new T.Vector3()
+    for (let i = 0; i < 3400 && desertScrubMesh.count < 1400; i++) {
+      const x = (random() - 0.5) * 2400
+      const z = -720 - random() * 1650
+      const h = ch2SurfaceHeight(x, z)
+      if (h < 5 || h > 158 || !isClearLandmark(x, z)) continue
+      const dx = ch2SurfaceHeight(x - 2, z) - ch2SurfaceHeight(x + 2, z)
+      const dz = ch2SurfaceHeight(x, z - 2) - ch2SurfaceHeight(x, z + 2)
+      if (hypot(dx, dz) > 3) continue
+      dummy.quaternion.setFromUnitVectors(up, slope.set(dx, 4, dz).normalize())
+      dummy.rotateY(random() * tau)
+      const scale = .95 + random() * 1.4
+      dummy.position.set(x, h - .26 * scale, z)
+      dummy.scale.setScalar(scale)
+      dummy.updateMatrix()
+      desertScrubMesh.setMatrixAt(desertScrubMesh.count++, dummy.matrix)
+    }
+
+    boulderMesh.count = 0
+    for (let i = 0; i < 70 && boulderMesh.count < 950; i++) {
+      const a = random() * tau
+      const r = 90 + random() * 195
+      const x = -1760 + cos(a) * r
+      const z = -65 + sin(a) * r
+      const h = ch2SurfaceHeight(x, z)
+      if (h < 22 || !isClearLandmark(x, z)) continue
+      dummy.position.set(x, h - 0.45, z)
+      dummy.rotation.set(0, random() * tau, 0)
+      dummy.scale.setScalar(0.95 + random() * 1.35)
+      dummy.updateMatrix()
+      boulderMesh.setMatrixAt(boulderMesh.count++, dummy.matrix)
+    }
+    for (let i = 0; i < 2800 && boulderMesh.count < 950; i++) {
+      const x = i % 3 !== 0 ? -680 - random() * 1700 : (random() - 0.5) * 3200
+      const z = (random() - 0.5) * 3200
+      const h = ch2SurfaceHeight(x, z)
+      if (h < 12 || h > 175 || !isClearLandmark(x, z)) continue
+      dummy.position.set(x, h - 0.5, z)
+      dummy.rotation.set(0, random() * tau, 0)
+      dummy.scale.setScalar(0.9 + random() * 1.55)
+      dummy.updateMatrix()
+      boulderMesh.setMatrixAt(boulderMesh.count++, dummy.matrix)
+    }
+
+    ch2GroveCapture?.({
+      highlandPine: packMesh(highlandPineMesh),
+      scrub: packMesh(scrubMesh),
+      olive: packMesh(oliveMesh),
+      desertScrub: packMesh(desertScrubMesh),
+      boulder: packMesh(boulderMesh),
+    })
   }
+
   highlandPineMesh.castShadow = true
   highlandPineMesh.receiveShadow = true
   scene.add(highlandPineMesh)
 
-  // 6b. Highland Heather, Golden Tussock Grass & Wildflower Scrub (2,400 lush ground tufts across West, Center & East!)
-  const scrubMesh = new T.InstancedMesh(buildHighlandScrubGeo(), foliage, 2400)
-  scrubMesh.count = 0
-  // Rich carpet right around the Airship Port mesa & plateau slopes
-  for (let i = 0; i < 160 && scrubMesh.count < 2400; i++) {
-    const a = random() * tau
-    const r = 88 + random() * 260
-    const x = -1760 + cos(a) * r
-    const z = -65 + sin(a) * r
-    const h = ch2SurfaceHeight(x, z)
-    if (h < 18 || !isClearLandmark(x, z)) continue
-    dummy.position.set(x, h - 0.35, z)
-    dummy.rotation.set(0, random() * tau, 0)
-    dummy.scale.setScalar(1.0 + random() * 1.25)
-    dummy.updateMatrix()
-    scrubMesh.setMatrixAt(scrubMesh.count++, dummy.matrix)
-  }
-  for (let i = 0; i < 6200 && scrubMesh.count < 2400; i++) {
-    const pickZone = i % 3
-    let x: number, z: number
-    if (pickZone === 0) {
-      x = -720 - random() * 1650
-      z = (random() - 0.5) * 2300
-    } else if (pickZone === 1) {
-      x = (random() - 0.5) * 1800
-      z = (random() - 0.5) * 1800
-    } else {
-      x = 680 + random() * 1150
-      z = (random() - 0.5) * 2200
-    }
-    const h = ch2SurfaceHeight(x, z)
-    if (h < 4.5 || h > 165 || !isClearLandmark(x, z)) continue
-    dummy.position.set(x, h - 0.35, z)
-    dummy.rotation.set(0, random() * tau, 0)
-    dummy.scale.setScalar(0.95 + random() * 1.45)
-    dummy.updateMatrix()
-    scrubMesh.setMatrixAt(scrubMesh.count++, dummy.matrix)
-  }
   scrubMesh.receiveShadow = true
   scrubMesh.layers.set(detailLayer)
   scene.add(scrubMesh)
 
-  // 6c. Sunlit Olive & Umbrella Trees (820 trees blanketing East Crimson Hills & Mirror Lake Shores!)
-  const oliveMesh = new T.InstancedMesh(buildOliveTreeGeo(), foliage, 820)
-  oliveMesh.count = 0
-  for (let i = 0; i < 2400 && oliveMesh.count < 820; i++) {
-    const eastSide = i % 3 !== 0
-    const x = eastSide ? 660 + random() * 1180 : (random() - 0.5) * 1550
-    const z = eastSide ? (random() - 0.5) * 2100 : (random() - 0.5) * 1500
-    const h = ch2SurfaceHeight(x, z)
-    if (h < 5.5 || h > 132 || !isClearLandmark(x, z)) continue
-    dummy.position.set(x, h - 0.85, z)
-    dummy.rotation.set(0, random() * tau, 0)
-    dummy.scale.setScalar(0.95 + random() * 1.1)
-    dummy.updateMatrix()
-    oliveMesh.setMatrixAt(oliveMesh.count++, dummy.matrix)
-  }
   oliveMesh.castShadow = true
   oliveMesh.receiveShadow = true
   scene.add(oliveMesh)
 
-  // 6d. Desert Sage Scrub & Sandstone Boulder Clusters (1,400 ground formations across North Golden Dune Sea!)
-  const desertScrubMesh = new T.InstancedMesh(buildDesertScrubGeo(), foliage, 1400)
-  desertScrubMesh.count = 0
-  const up = new T.Vector3(0, 1, 0), slope = new T.Vector3()
-  for (let i = 0; i < 3400 && desertScrubMesh.count < 1400; i++) {
-    const x = (random() - 0.5) * 2400
-    const z = -720 - random() * 1650
-    const h = ch2SurfaceHeight(x, z)
-    if (h < 5 || h > 158 || !isClearLandmark(x, z)) continue
-    const dx = ch2SurfaceHeight(x - 2, z) - ch2SurfaceHeight(x + 2, z)
-    const dz = ch2SurfaceHeight(x, z - 2) - ch2SurfaceHeight(x, z + 2)
-    if (hypot(dx, dz) > 3) continue
-    dummy.quaternion.setFromUnitVectors(up, slope.set(dx, 4, dz).normalize())
-    dummy.rotateY(random() * tau)
-    const scale = .95 + random() * 1.4
-    dummy.position.set(x, h - .26 * scale, z)
-    dummy.scale.setScalar(scale)
-    dummy.updateMatrix()
-    desertScrubMesh.setMatrixAt(desertScrubMesh.count++, dummy.matrix)
-  }
   desertScrubMesh.receiveShadow = true
   desertScrubMesh.layers.set(detailLayer)
   scene.add(desertScrubMesh)
 
-  // 6f. Sculpted Volcanic Basalt & Mossy Highland Boulder Outcrops (950 clusters across West Plateau & ridges!)
-  const boulderMesh = new T.InstancedMesh(buildMossyBoulderGeo(), hoodooMat, 950)
-  boulderMesh.count = 0
-  // Dramatic basalt boulder outcrops ringing the Airship Port cliffside & approaches
-  for (let i = 0; i < 70 && boulderMesh.count < 950; i++) {
-    const a = random() * tau
-    const r = 90 + random() * 195
-    const x = -1760 + cos(a) * r
-    const z = -65 + sin(a) * r
-    const h = ch2SurfaceHeight(x, z)
-    if (h < 22 || !isClearLandmark(x, z)) continue
-    dummy.position.set(x, h - 0.45, z)
-    dummy.rotation.set(0, random() * tau, 0)
-    dummy.scale.setScalar(0.95 + random() * 1.35)
-    dummy.updateMatrix()
-    boulderMesh.setMatrixAt(boulderMesh.count++, dummy.matrix)
-  }
-  for (let i = 0; i < 2800 && boulderMesh.count < 950; i++) {
-    const x = i % 3 !== 0 ? -680 - random() * 1700 : (random() - 0.5) * 3200
-    const z = (random() - 0.5) * 3200
-    const h = ch2SurfaceHeight(x, z)
-    if (h < 12 || h > 175 || !isClearLandmark(x, z)) continue
-    dummy.position.set(x, h - 0.5, z)
-    dummy.rotation.set(0, random() * tau, 0)
-    dummy.scale.setScalar(0.9 + random() * 1.55)
-    dummy.updateMatrix()
-    boulderMesh.setMatrixAt(boulderMesh.count++, dummy.matrix)
-  }
   boulderMesh.castShadow = true
   boulderMesh.receiveShadow = true
   boulderMesh.layers.set(detailLayer)

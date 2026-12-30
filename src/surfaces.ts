@@ -188,12 +188,13 @@ export function landscape(uniforms: Sky, snowCap = true) {
         : ''
     }
     // Soft drifting cloud shadows sweeping across sunlit hillsides and valleys.
-    vec2 cloudUv=(p+vec2(-windTime*14.,windTime*7.5))/420.;
-    float c1=texture2D(detailTex,cloudUv).b;
-    float c2=c1;
-    if(distanceFade>.001) c2=texture2D(detailTex,cloudUv*2.17+vec2(.31,-.19)).b;
-    float cloudShadow=smoothstep(.46,.76,c1*.6+c2*.4)*daylight*(1.-cloud*.72)*(1.-rain*.8);
-    diffuseColor.rgb*=1.-.22*cloudShadow;
+    if(distanceFade>.001){
+      vec2 cloudUv=(p+vec2(-windTime*14.,windTime*7.5))/420.;
+      float c1=texture2D(detailTex,cloudUv).b;
+      float c2=texture2D(detailTex,cloudUv*2.17+vec2(.31,-.19)).b;
+      float cloudShadow=smoothstep(.46,.76,c1*.6+c2*.4)*daylight*(1.-cloud*.72)*(1.-rain*.8)*distanceFade;
+      diffuseColor.rgb*=1.-.22*cloudShadow;
+    }
   `,
   )
 }
@@ -305,12 +306,13 @@ export function archipelagoGround(uniforms: Sky, farm=false) {
     }
 
     // Soft drifting tropical cloud shadows across islands and ridges
-    vec2 cloudUv=(p+vec2(-windTime*13.,windTime*7.2))/440.;
-    float c1=texture2D(detailTex,cloudUv).b;
-    float c2=c1;
-    if(distFade>.001) c2=texture2D(detailTex,cloudUv*2.17+vec2(.31,-.19)).b;
-    float cloudShadow=smoothstep(.46,.76,c1*.6+c2*.4)*daylight*(1.-cloud*.72)*(1.-rain*.8);
-    col*=1.-.21*cloudShadow;
+    if(distFade>.001){
+      vec2 cloudUv=(p+vec2(-windTime*13.,windTime*7.2))/440.;
+      float c1=texture2D(detailTex,cloudUv).b;
+      float c2=texture2D(detailTex,cloudUv*2.17+vec2(.31,-.19)).b;
+      float cloudShadow=smoothstep(.46,.76,c1*.6+c2*.4)*daylight*(1.-cloud*.72)*(1.-rain*.8)*distFade;
+      col*=1.-.21*cloudShadow;
+    }
     diffuseColor.rgb=col;
   `, farm,
   )

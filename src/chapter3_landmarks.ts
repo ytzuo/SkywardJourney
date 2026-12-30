@@ -17,6 +17,13 @@ import { buildChapter3Port, addSwallowtailRoof } from './chapter3_port'
 import { buildChapter3Shipping, addSampan } from './chapter3_ships'
 import type { Subject } from './world'
 import type { Flocks } from './soundscape'
+import type { BakedRiceData } from './bakedWorld'
+
+let riceCaptureHook: ((data: BakedRiceData) => void) | undefined
+
+export function setCh3RiceCapture(fn?: (data: BakedRiceData) => void) {
+  riceCaptureHook = fn
+}
 
 const { sin, cos, PI, hypot, abs } = Math
 
@@ -263,6 +270,7 @@ export function buildChapter3Landmarks(
   height: (x: number, z: number) => number,
   wavers: Waver[],
   weather: Record<string,T.IUniform>,
+  bakedRice?: BakedRiceData,
 ) {
   const root = group(scene)
   inlandWater(root,weather)
@@ -1042,48 +1050,79 @@ export function buildChapter3Landmarks(
       dx*0.49,0.68+0.2*sin(i*1.7),dz*0.49)
   }
   tuft.setAttribute('position',new T.Float32BufferAttribute(blades,3))
-  const plots=new Map<number,Point[]>()
-  for (let z=-188;z<154;z+=1.08) {
-    for (let x=1430;x<1830;x+=.91) {
-      if (farmMask(x,z)<0.999 || streamDistance(x,z)<5) continue
-      const u=fieldCoordinate(x,z), n=Math.floor(u)
-      if (u-n<0.17 || u-n>0.74) continue
-      const maturity=sin(n*2.3+(z>=creekZ(x)?2:0))
-      const key=Math.floor(x/64)*100+Math.floor(z/64)
-      if(!plots.has(key))plots.set(key,[])
-      plots.get(key)!.push([x+.07*sin(z*32+x),maturity,z+.06*sin(x*22)])
+  let riceData: BakedRiceData
+  if (bakedRice) {
+    riceData = bakedRice
+  } else {
+    const plots = new Map<number, Point[]>()
+    for (let z = -188; z < 154; z += 1.08) {
+      for (let x = 1430; x < 1830; x += .91) {
+        if (farmMask(x, z) < 0.999 || streamDistance(x, z) < 5) continue
+        const u = fieldCoordinate(x, z), n = Math.floor(u)
+        if (u - n < 0.17 || u - n > 0.74) continue
+        const maturity = sin(n * 2.3 + (z >= creekZ(x) ? 2 : 0))
+        const key = Math.floor(x / 64) * 100 + Math.floor(z / 64)
+        if (!plots.has(key)) plots.set(key, [])
+        plots.get(key)!.push([x + .07 * sin(z * 32 + x), maturity, z + .06 * sin(x * 22)])
+      }
     }
+    const plotList = [...plots.values()]
+    const total = plotList.reduce((n, p) => n + p.length, 0)
+    const plotOffsets = new Uint32Array(plotList.length + 1)
+    const xs = new Float32Array(total)
+    const ys = new Float32Array(total)
+    const zs = new Float32Array(total)
+    const mats = new Float32Array(total)
+    let off = 0
+    for (let pi = 0; pi < plotList.length; pi++) {
+      plotOffsets[pi] = off
+      for (const [px, maturity, pz] of plotList[pi]) {
+        xs[off] = px
+        ys[off] = height(px, pz)
+        zs[off] = pz
+        mats[off] = maturity
+        off++
+      }
+    }
+    plotOffsets[plotList.length] = off
+    riceData = { count: total, plotOffsets, x: xs, y: ys, z: zs, maturity: mats }
+    riceCaptureHook?.(riceData)
   }
+
   // Keep a cheap canopy at altitude and grow panicles only on ripe benches.
-  const shoots=[...plots.values()].flat()
-  const plants=new T.InstancedMesh(tuft,new T.MeshStandardMaterial({
-    flatShading:true,side:T.DoubleSide,roughness:.96,
-  }),shoots.length)
-  plants.name='rice-shoots'
-  plants.receiveShadow=true
+  const plants = new T.InstancedMesh(tuft, new T.MeshStandardMaterial({
+    flatShading: true, side: T.DoubleSide, roughness: .96,
+  }), riceData.count)
+  plants.name = 'rice-shoots'
+  plants.receiveShadow = true
   plants.layers.set(detailLayer)
   root.add(plants)
-  const ripe=plantGeometry('rice'), mat=plantMaterial(weather,126)
-  const matrix=new T.Matrix4(), tint=new T.Color(), size=new T.Vector3()
-  const heads:T.InstancedMesh[]=[]
-  let index=0
-  for(const plot of plots.values()) {
-    const grain=new T.InstancedMesh(ripe,mat,plot.length)
-    grain.name='rice-panicles'
-    grain.receiveShadow=true
+  const ripe = plantGeometry('rice'), mat = plantMaterial(weather, 126)
+  const matrix = new T.Matrix4(), tint = new T.Color(), size = new T.Vector3()
+  const heads: T.InstancedMesh[] = []
+  let index = 0
+  const plotCount = riceData.plotOffsets.length - 1
+  for (let pi = 0; pi < plotCount; pi++) {
+    const start = riceData.plotOffsets[pi]
+    const end = riceData.plotOffsets[pi + 1]
+    const len = end - start
+    const grain = new T.InstancedMesh(ripe, mat, len)
+    grain.name = 'rice-panicles'
+    grain.receiveShadow = true
     grain.layers.set(detailLayer)
-    grain.count=0
-    for(const [x,maturity,z] of plot){
-      const scale=.89+.13*sin(index*3.07)+.38*maturity
-      matrix.makeRotationY(index*2.4).scale(size.set(.86,scale,.86))
-      matrix.setPosition(x,height(x,z),z)
-      plants.setMatrixAt(index,matrix)
-      plants.setColorAt(index++,tint.setHex(maturity<-.32?0x7abb44:maturity<.35?0x97bc37:0xd5b544))
-      if(maturity>.12)grain.setMatrixAt(grain.count++,matrix)
+    grain.count = 0
+    for (let k = start; k < end; k++) {
+      const px = riceData.x[k], py = riceData.y[k], pz = riceData.z[k], maturity = riceData.maturity[k]
+      const scale = .89 + .13 * sin(index * 3.07) + .38 * maturity
+      matrix.makeRotationY(index * 2.4).scale(size.set(.86, scale, .86))
+      matrix.setPosition(px, py, pz)
+      plants.setMatrixAt(index, matrix)
+      plants.setColorAt(index++, tint.setHex(maturity < -.32 ? 0x7abb44 : maturity < .35 ? 0x97bc37 : 0xd5b544))
+      if (maturity > .12) grain.setMatrixAt(grain.count++, matrix)
     }
-    if(grain.count) {
+    if (grain.count) {
       grain.computeBoundingSphere()
-      grain.visible=false
+      grain.visible = false
       root.add(grain)
       heads.push(grain)
     }

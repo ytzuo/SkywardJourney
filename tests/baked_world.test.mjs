@@ -53,6 +53,17 @@ test('baked world pack serializes and parses zero-copy with full fidelity', () =
     scrub: {
       slope: { count: 1, matrices: scrubMat, colors: scrubCol },
     },
+    groves: {
+      crowns: { count: 1, matrices: scrubMat },
+    },
+    rice: {
+      count: 2,
+      plotOffsets: new Uint32Array([0, 2]),
+      x: new Float32Array([1500, 1501]),
+      y: new Float32Array([12, 12.5]),
+      z: new Float32Array([10, 11]),
+      maturity: new Float32Array([0.5, -0.2]),
+    },
   }
 
   const bytes = serializeBakedWorld(pack)
@@ -71,6 +82,11 @@ test('baked world pack serializes and parses zero-copy with full fidelity', () =
   assert.equal(parsed.scrub.slope.count, 1)
   assert.deepEqual([...parsed.scrub.slope.colors], [...scrubCol])
   assert.equal(parsed.scrub.snow, undefined)
+  assert.equal(parsed.groves.crowns.count, 1)
+  assert.deepEqual([...parsed.groves.crowns.matrices], [...scrubMat])
+  assert.equal(parsed.rice.count, 2)
+  assert.deepEqual([...parsed.rice.plotOffsets], [0, 2])
+  assert.deepEqual([...parsed.rice.maturity], [...pack.rice.maturity])
 })
 
 test('Ch1 hydrated from round-tripped baked pack matches procedural terrain and scrub counts', () => {
