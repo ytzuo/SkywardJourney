@@ -1,0 +1,61 @@
+name: Release Web Build
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release-web:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "pnpm"
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Run unit tests
+        run: pnpm test
+
+      - name: Build web dist
+        run: pnpm run build
+
+      - name: Package web archive
+        id: pkg
+        run: |
+          python3 tools/package-web.py | tee pkg.log
+          sha=$(grep '^SHA-256: ' pkg.log | awk '{print $2}')
+          echo "sha256=$sha" >> "$GITHUB_OUTPUT"
+          {
+            echo "### SkywardJourney Web Release"
+            echo ""
+            echo "- Tag: \`main-build-${{ github.run_number }}\`"
+            echo "- Asset: \`skyward-journey-web.zip\`"
+            echo "- SHA-256: \`$sha\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Publish GitHub prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA256: ${{ steps.pkg.outputs.sha256 }}
+        run: |
+          tag="main-build-${{ github.run_number }}"
+          notes=$(printf "Automated web release for \`%s\`.\n\n- Asset: \`skyward-journey-web.zip\`\n- SHA-256: \`%s\`\n" "$tag" "$SHA256")
+          gh release create "$tag" skyward-journey-web.zip \
+            --prerelease \
+            --title "$tag" \
+            --notes "$notes"

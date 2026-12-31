@@ -1287,6 +1287,12 @@ on('exitPhoto', togglePhoto)
 on('shutter', savePhoto)
 on('plus', () => zoomBy(0.5))
 on('minus', () => zoomBy(-0.5))
+const backToGames = document.getElementById('backToGames') as HTMLAnchorElement | null
+if (backToGames && location.pathname.startsWith('/games/')) {
+  backToGames.href = '/games/'
+  backToGames.hidden = false
+}
+
 on('fullscreen', async () => {
   try {
     if (document.fullscreenElement) await document.exitFullscreen()
